@@ -13,6 +13,10 @@
     <AssemblyVersion>1.0.0.0</AssemblyVersion>
     <FileVersion>1.0.0.0</FileVersion>
     <Product>Zapret Manager</Product>
+    <Authors>Beastiesss</Authors>
+    <Company>Beastiesss</Company>
+    <Copyright>Copyright (c) 2026 Beastiesss</Copyright>
+    <RepositoryUrl>https://github.com/Beastiesss/ZapretManager</RepositoryUrl>
     <Description>Standalone modern GUI manager for Flowseal/zapret-discord-youtube</Description>
   </PropertyGroup>
   <ItemGroup>

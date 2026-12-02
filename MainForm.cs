@@ -1486,29 +1486,36 @@ namespace ZapretManager
             Panel spacer2 = new Panel { Dock = DockStyle.Top, Height = 12 };
             Panel cardDirs = RegisterCard(Theme.CreateCard(14));
             cardDirs.Dock = DockStyle.Top;
-            cardDirs.Height = 104;
-            cardDirs.Controls.Add(RegisterPrimary(new Label { Text = "Служебные папки и информация", Font = new Font("Segoe UI Semibold", 10.2f), Location = new Point(14, 12), AutoSize = true }));
+            cardDirs.Height = 148;
+            cardDirs.Controls.Add(RegisterPrimary(new Label { Text = "Служебные папки и обновления Zapret Manager (v" + SelfUpdater.CurrentVersion + ")", Font = new Font("Segoe UI Semibold", 10.2f), Location = new Point(14, 12), AutoSize = true }));
 
-            FlowLayoutPanel dirFlow = new FlowLayoutPanel { Location = new Point(14, 46), Size = new Size(740, 40), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
+            FlowLayoutPanel dirFlow = new FlowLayoutPanel { Location = new Point(14, 46), Size = new Size(760, 86), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right, WrapContents = true };
+            Button btnSelfUpdate = RegisterButton(Theme.CreateButton("Обновить Zapret Manager", primary: true));
+            btnSelfUpdate.Width = 196;
+            btnSelfUpdate.Margin = new Padding(0, 0, 8, 8);
+            btnSelfUpdate.Click += delegate { RunSelfUpdate(btnSelfUpdate); };
+
             btnOpenAppDir = RegisterButton(Theme.CreateButton("Папка программы"));
-            btnOpenAppDir.Width = 148;
-            btnOpenAppDir.Margin = new Padding(0, 0, 8, 0);
+            btnOpenAppDir.Width = 142;
+            btnOpenAppDir.Margin = new Padding(0, 0, 8, 8);
             btnOpenAppDir.Click += delegate { OpenDir(Zapret.AppBaseDir); };
 
             btnOpenDataDir = RegisterButton(Theme.CreateButton("Папка версий и данных"));
-            btnOpenDataDir.Width = 176;
-            btnOpenDataDir.Margin = new Padding(0, 0, 8, 0);
+            btnOpenDataDir.Width = 172;
+            btnOpenDataDir.Margin = new Padding(0, 0, 8, 8);
             btnOpenDataDir.Click += delegate { Directory.CreateDirectory(Zapret.ManagerDataDir); OpenDir(Zapret.ManagerDataDir); };
 
             btnOpenLogsDir = RegisterButton(Theme.CreateButton("Папка логов"));
-            btnOpenLogsDir.Width = 124;
-            btnOpenLogsDir.Margin = new Padding(0, 0, 8, 0);
+            btnOpenLogsDir.Width = 116;
+            btnOpenLogsDir.Margin = new Padding(0, 0, 8, 8);
             btnOpenLogsDir.Click += delegate { Directory.CreateDirectory(Zapret.LogsDir); OpenDir(Zapret.LogsDir); };
 
             btnAbout = RegisterButton(Theme.CreateButton("О программе"));
-            btnAbout.Width = 124;
+            btnAbout.Width = 118;
+            btnAbout.Margin = new Padding(0, 0, 8, 8);
             btnAbout.Click += delegate { ShowAbout(); };
 
+            dirFlow.Controls.Add(btnSelfUpdate);
             dirFlow.Controls.Add(btnOpenAppDir);
             dirFlow.Controls.Add(btnOpenDataDir);
             dirFlow.Controls.Add(btnOpenLogsDir);
@@ -3101,12 +3108,76 @@ namespace ZapretManager
             catch (Exception ex) { Warn(ex.Message); }
         }
 
+        void RunSelfUpdate(Button btn)
+        {
+            if (btn != null) btn.Enabled = false;
+            SetStatusText("Проверка обновлений Zapret Manager…");
+            Task.Run(async delegate
+            {
+                try
+                {
+                    GitHubReleaseInfo rel = await SelfUpdater.CheckLatestAsync().ConfigureAwait(false);
+                    bool newer = VersionManager.IsNewerVersion(rel.CleanVersion, SelfUpdater.CurrentVersion);
+                    if (!newer)
+                    {
+                        BeginUi(delegate
+                        {
+                            SetStatusText("Zapret Manager актуален (v" + SelfUpdater.CurrentVersion + ")");
+                            MessageBox.Show(this,
+                                "У вас установлена актуальная версия Zapret Manager (v" + SelfUpdater.CurrentVersion + ").",
+                                "Обновление Zapret Manager", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        });
+                        return;
+                    }
+
+                    bool proceed = false;
+                    Invoke((Action)delegate
+                    {
+                        proceed = Confirm("Доступна новая версия Zapret Manager: " + rel.TagName +
+                            " (текущая v" + SelfUpdater.CurrentVersion + ").\n\nСкачать и установить обновление автоматически?\nПриложение перезапустится.");
+                    });
+                    if (!proceed)
+                    {
+                        BeginUi(() => SetStatusText("Обновление отменено"));
+                        return;
+                    }
+
+                    await SelfUpdater.DownloadAndStageUpdateAsync(
+                        rel,
+                        new Progress<int>(pct => BeginUi(() => SetStatusText("Скачивание Zapret Manager " + rel.TagName + ": " + pct + "%"))),
+                        msg => BeginUi(() => SetStatusText(msg))).ConfigureAwait(false);
+
+                    BeginUi(delegate
+                    {
+                        forceClose = true;
+                        Close();
+                    });
+                }
+                catch (Exception ex)
+                {
+                    Log.Write("Ошибка проверки обновлений Zapret Manager: " + ex.Message, LogKind.Err);
+                    BeginUi(delegate
+                    {
+                        SetStatusText("Ошибка проверки обновлений Zapret Manager");
+                        Warn("Не удалось проверить обновления Zapret Manager:\n\n" + ex.Message +
+                             "\n\nСтраница релизов: " + SelfUpdater.ReleasesUrl);
+                    });
+                }
+                finally
+                {
+                    BeginUi(delegate { if (btn != null && !btn.IsDisposed) btn.Enabled = true; });
+                }
+            });
+        }
+
         void ShowAbout()
         {
             MessageBox.Show(this,
-                "Zapret Manager\n\nНезависимая графическая оболочка для zapret-discord-youtube (Flowseal).\n" +
+                "Zapret Manager v" + SelfUpdater.CurrentVersion +
+                "\n\nНезависимая графическая оболочка для zapret-discord-youtube (Flowseal).\n" +
                 "Активная версия Zapret: " + Zapret.LocalVersion + "\n" +
                 "Хранилище данных: " + Zapret.ManagerDataDir + "\n" +
+                "GitHub Zapret Manager: " + SelfUpdater.RepoUrl + "\n" +
                 "GitHub Flowseal: " + Zapret.RepoUrl,
                 "О программе", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
