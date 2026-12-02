@@ -1,0 +1,1421 @@
+// Zapret Manager - core logic (port of service.bat from Flowseal/zapret-discord-youtube)
+// Written in C# 5 style so it compiles with the csc.exe that ships with Windows.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Net;
+using System.Security.Cryptography;
+using System.Security.Principal;
+using System.ServiceProcess;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using Microsoft.Win32;
+
+namespace ZapretManager
+{
+    public enum LogKind { Info, Ok, Warn, Err, Head }
+
+    public static class Log
+    {
+        public static event Action<string, LogKind> Message;
+
+        public static void Write(string text, LogKind kind)
+        {
+            DiskLog.Append("[" + kind + "] " + text);
+            Action<string, LogKind> h = Message;
+            if (h != null) h(text, kind);
+        }
+    }
+
+    public class StatusInfo
+    {
+        public bool ServiceInstalled;
+        public string ServiceState;      // Running, Stopped, StopPending ... or null
+        public string ServiceStrategy;   // from registry
+        public bool WinwsRunning;
+        public string WinDivertState;
+        public bool SysMissing;
+    }
+
+    public class GameFilter
+    {
+        public string Mode = "disabled";   // disabled | all | tcp | udp
+        public string TcpRange = "1024-65535";
+        public string UdpRange = "1024-65535";
+    }
+
+    class ServiceInfo
+    {
+        public string Name;
+        public string Display;
+    }
+
+    // ------------------------------------------------------------------
+    // Settings of the manager itself (%LocalAppData%\ZapretManager\manager.ini, key=value)
+    // ------------------------------------------------------------------
+    public static class Settings
+    {
+        static readonly Dictionary<string, string> data = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        static string FilePath { get { return Path.Combine(Zapret.ManagerDataDir, "manager.ini"); } }
+
+        static Settings()
+        {
+            try
+            {
+                if (File.Exists(FilePath))
+                {
+                    foreach (string line in File.ReadAllLines(FilePath))
+                    {
+                        int i = line.IndexOf('=');
+                        if (i <= 0) continue;
+                        data[line.Substring(0, i).Trim()] = line.Substring(i + 1).Trim();
+                    }
+                }
+            }
+            catch { }
+        }
+
+        public static string Get(string key, string def)
+        {
+            string v;
+            return data.TryGetValue(key, out v) ? v : def;
+        }
+
+        public static bool GetBool(string key, bool def)
+        {
+            string v = Get(key, null);
+            if (v == null) return def;
+            return v == "1" || v.Equals("true", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static void Set(string key, string value)
+        {
+            data[key] = value;
+            try
+            {
+                Directory.CreateDirectory(Zapret.ManagerDataDir);
+                List<string> lines = new List<string>();
+                foreach (KeyValuePair<string, string> kv in data) lines.Add(kv.Key + "=" + kv.Value);
+                File.WriteAllLines(FilePath, lines.ToArray());
+            }
+            catch { }
+        }
+
+        public static void SetBool(string key, bool value) { Set(key, value ? "1" : "0"); }
+    }
+
+    public static class DiskLog
+    {
+        static readonly object gate = new object();
+
+        public static void Append(string text)
+        {
+            try
+            {
+                lock (gate)
+                {
+                    Directory.CreateDirectory(Zapret.LogsDir);
+                    File.AppendAllText(Zapret.LogFile,
+                        DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + text + "\r\n", Encoding.UTF8);
+                }
+            }
+            catch { }
+        }
+
+        // Не даём журналу расти бесконечно: если больше ~2 МБ — обрезаем, оставляя последнюю часть.
+        public static void AutoRotate()
+        {
+            try
+            {
+                string f = Zapret.LogFile;
+                if (!File.Exists(f)) return;
+                FileInfo fi = new FileInfo(f);
+                if (fi.Length < 2 * 1024 * 1024) return;
+                string[] lines = File.ReadAllLines(f);
+                int keep = Math.Max(200, lines.Length / 2);
+                File.WriteAllLines(f, SubArray(lines, lines.Length - keep), Encoding.UTF8);
+            }
+            catch { }
+        }
+
+        static string[] SubArray(string[] src, int start)
+        {
+            if (start < 0) start = 0;
+            string[] r = new string[src.Length - start];
+            Array.Copy(src, start, r, 0, r.Length);
+            return r;
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Helpers to run external programs
+    // ------------------------------------------------------------------
+    public static class Sys
+    {
+        public static string Exe(string name) { return Path.Combine(Environment.SystemDirectory, name); }
+
+        static Encoding Oem()
+        {
+            try { return Encoding.GetEncoding(CultureInfo.InstalledUICulture.TextInfo.OEMCodePage); }
+            catch { return Encoding.Default; }
+        }
+
+        public static int Run(string file, string args, out string output, int timeoutMs)
+        {
+            ProcessStartInfo psi = new ProcessStartInfo(file, args);
+            psi.UseShellExecute = false;
+            psi.CreateNoWindow = true;
+            psi.RedirectStandardOutput = true;
+            psi.RedirectStandardError = true;
+            Encoding enc = Oem();
+            psi.StandardOutputEncoding = enc;
+            psi.StandardErrorEncoding = enc;
+            StringBuilder sb = new StringBuilder();
+            try
+            {
+                using (Process p = new Process())
+                {
+                    p.StartInfo = psi;
+                    DataReceivedEventHandler h = delegate(object o, DataReceivedEventArgs ev)
+                    {
+                        if (ev.Data != null) { lock (sb) { sb.AppendLine(ev.Data); } }
+                    };
+                    p.OutputDataReceived += h;
+                    p.ErrorDataReceived += h;
+                    p.Start();
+                    p.BeginOutputReadLine();
+                    p.BeginErrorReadLine();
+                    if (!p.WaitForExit(timeoutMs))
+                    {
+                        try { p.Kill(); } catch { }
+                        output = sb.ToString();
+                        return -1;
+                    }
+                    p.WaitForExit();
+                    output = sb.ToString();
+                    return p.ExitCode;
+                }
+            }
+            catch (Exception ex)
+            {
+                output = ex.Message;
+                return -2;
+            }
+        }
+
+        public static int Run(string file, string args)
+        {
+            string o;
+            return Run(file, args, out o, 60000);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Zapret logic
+    // ------------------------------------------------------------------
+    public static class Zapret
+    {
+        public const string ServiceName = "zapret";
+        public const string RegPath = @"HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\zapret";
+        public const string RegValue = "zapret-discord-youtube";
+        public const string TaskName = "ZapretManager";
+        public const string DummyIp = "203.0.113.113/32";
+
+        const string VersionUrl = "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/main/.service/version.txt";
+        public const string RepoUrl = "https://github.com/Flowseal/zapret-discord-youtube";
+        public const string ReleasesUrl = "https://github.com/Flowseal/zapret-discord-youtube/releases";
+        public const string ReleaseUrl = "https://github.com/Flowseal/zapret-discord-youtube/releases/tag/";
+        public const string DownloadUrl = "https://github.com/Flowseal/zapret-discord-youtube/releases/latest";
+        public const string LatestReleaseApiUrl = "https://api.github.com/repos/Flowseal/zapret-discord-youtube/releases/latest";
+        const string IpsetUrl = "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/refs/heads/main/.service/ipset-service.txt";
+        const string HostsUrl = "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/refs/heads/main/.service/hosts";
+
+        public static readonly string AppBaseDir = NormalizeDir(AppDomain.CurrentDomain.BaseDirectory);
+        public static readonly string ManagerDataDir = NormalizeDir(
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ZapretManager"));
+        public static string VersionsDir { get { return ManagerDataDir + "versions\\"; } }
+        public static string LogsDir { get { return ManagerDataDir + "logs\\"; } }
+        public static string LogFile { get { return LogsDir + "zapret-manager.log"; } }
+
+        static string activeRoot;
+        public static string Root
+        {
+            get
+            {
+                if (activeRoot == null) activeRoot = VersionManager.ResolveInitialRoot();
+                return activeRoot;
+            }
+        }
+        public static bool HasActiveVersion { get { return !string.IsNullOrEmpty(Root) && VersionManager.IsValidZapretFolder(Root); } }
+        public static string Bin { get { return string.IsNullOrEmpty(Root) ? "" : Root + "bin\\"; } }
+        public static string Lists { get { return string.IsNullOrEmpty(Root) ? "" : Root + "lists\\"; } }
+        public static string Utils { get { return string.IsNullOrEmpty(Root) ? "" : Root + "utils\\"; } }
+
+        static Zapret()
+        {
+            try { ServicePointManager.SecurityProtocol = ServicePointManager.SecurityProtocol | (SecurityProtocolType)3072; }
+            catch { }
+        }
+
+        public static string NormalizeDir(string dir)
+        {
+            if (string.IsNullOrWhiteSpace(dir)) return "";
+            try { dir = Path.GetFullPath(dir.Trim()); } catch { dir = dir.Trim(); }
+            if (!dir.EndsWith("\\")) dir += "\\";
+            return dir;
+        }
+
+        public static void SetActiveRoot(string dir)
+        {
+            activeRoot = NormalizeDir(dir);
+            Settings.Set("ActiveVersionPath", activeRoot);
+        }
+
+        public static string LocalVersion
+        {
+            get
+            {
+                if (string.IsNullOrEmpty(Root)) return "не выбрана";
+                try
+                {
+                    string f = Root + "service.bat";
+                    if (File.Exists(f))
+                    {
+                        Match m = Regex.Match(File.ReadAllText(f), "set \"LOCAL_VERSION=([^\"]+)\"");
+                        if (m.Success) return m.Groups[1].Value.Trim();
+                    }
+                }
+                catch { }
+                return "?";
+            }
+        }
+
+        // ---------------- strategies ----------------
+        static string NatKey(string s)
+        {
+            return Regex.Replace(s, "\\d+", delegate(Match m) { return m.Value.PadLeft(8, '0'); });
+        }
+
+        public static List<string> Strategies()
+        {
+            List<string> list = new List<string>();
+            if (string.IsNullOrEmpty(Root) || !Directory.Exists(Root)) return list;
+            try
+            {
+                foreach (string f in Directory.GetFiles(Root, "*.bat"))
+                {
+                    string n = Path.GetFileNameWithoutExtension(f);
+                    if (n.StartsWith("service", StringComparison.OrdinalIgnoreCase)) continue;
+                    list.Add(n);
+                }
+            }
+            catch { }
+            list.Sort(delegate(string a, string b) { return string.Compare(NatKey(a), NatKey(b), StringComparison.OrdinalIgnoreCase); });
+            return list;
+        }
+
+        public static string BatPath(string name) { return Root + name + ".bat"; }
+
+        // ---------------- user lists (service.bat :load_user_lists) ----------------
+        public static void LoadUserLists()
+        {
+            try
+            {
+                Directory.CreateDirectory(Lists);
+                string p1 = Lists + "ipset-exclude-user.txt";
+                if (!File.Exists(p1)) File.WriteAllText(p1, DummyIp + "\r\n", Encoding.ASCII);
+                string p2 = Lists + "list-general-user.txt";
+                if (!File.Exists(p2)) File.WriteAllText(p2, "# Never leave this file empty\r\ndomain.example.abc\r\n", Encoding.ASCII);
+                string p3 = Lists + "list-exclude-user.txt";
+                if (!File.Exists(p3)) File.WriteAllText(p3, "domain.example.abc\r\n", Encoding.ASCII);
+            }
+            catch (Exception ex) { Log.Write("Не удалось создать пользовательские списки: " + ex.Message, LogKind.Err); }
+        }
+
+        // ---------------- TCP timestamps ----------------
+        public static void EnableTcpTimestamps()
+        {
+            Sys.Run(Sys.Exe("netsh.exe"), "interface tcp set global timestamps=enabled");
+        }
+
+        // ---------------- game filter ----------------
+        static string GameFile { get { return Utils + "game_filter.enabled"; } }
+
+        public static string ValidateRange(string input)
+        {
+            if (input == null) return null;
+            input = input.Replace(" ", "");
+            if (input.Length == 0) return null;
+            foreach (string item in input.Split(','))
+            {
+                Match m = Regex.Match(item, "^([1-9][0-9]{0,4})(?:-([1-9][0-9]{0,4}))?$");
+                if (!m.Success) return null;
+                int a = int.Parse(m.Groups[1].Value);
+                int b = m.Groups[2].Success ? int.Parse(m.Groups[2].Value) : a;
+                if (a > 65535 || b > 65535 || a > b) return null;
+            }
+            return input;
+        }
+
+        public static GameFilter LoadGameFilter()
+        {
+            GameFilter g = new GameFilter();
+            if (!File.Exists(GameFile)) return g;
+            string tcpCand = null, udpCand = null;
+            try
+            {
+                foreach (string line in File.ReadAllLines(GameFile))
+                {
+                    int i = line.IndexOf('=');
+                    if (i < 0) continue;
+                    string k = line.Substring(0, i).Trim().ToLowerInvariant();
+                    string v = line.Substring(i + 1).Trim();
+                    if (k == "mode") g.Mode = v.ToLowerInvariant();
+                    else if (k == "all") g.Mode = "all";
+                    else if (k == "udp") { if (v.Length == 0) g.Mode = "udp"; else udpCand = v; }
+                    else if (k == "tcp") { if (v.Length == 0) g.Mode = "tcp"; else tcpCand = v; }
+                }
+            }
+            catch { }
+            string r = ValidateRange(tcpCand);
+            if (r != null) g.TcpRange = r;
+            r = ValidateRange(udpCand);
+            if (r != null) g.UdpRange = r;
+            if (g.Mode != "all" && g.Mode != "tcp" && g.Mode != "udp") g.Mode = "disabled";
+            return g;
+        }
+
+        public static void SaveGameFilter(GameFilter g)
+        {
+            Directory.CreateDirectory(Utils);
+            File.WriteAllText(GameFile, "mode=" + g.Mode + "\r\ntcp=" + g.TcpRange + "\r\nudp=" + g.UdpRange + "\r\n", Encoding.ASCII);
+        }
+
+        static void GameValues(out string tcp, out string udp)
+        {
+            GameFilter g = LoadGameFilter();
+            tcp = "12";
+            udp = "12";
+            if (g.Mode == "all") { tcp = g.TcpRange; udp = g.UdpRange; }
+            else if (g.Mode == "tcp") { tcp = g.TcpRange; }
+            else if (g.Mode == "udp") { udp = g.UdpRange; }
+        }
+
+        // ---------------- build winws arguments from a general*.bat ----------------
+        static string ReplaceVar(string s, string name, string value)
+        {
+            return Regex.Replace(s, Regex.Escape("%" + name + "%"), delegate(Match m) { return value; }, RegexOptions.IgnoreCase);
+        }
+
+        public static string BuildArgs(string name)
+        {
+            string gt, gu;
+            GameValues(out gt, out gu);
+            string[] lines = File.ReadAllLines(BatPath(name), Encoding.UTF8);
+            StringBuilder sb = new StringBuilder();
+            bool capture = false;
+            foreach (string raw in lines)
+            {
+                string line = raw.Trim();
+                if (!capture)
+                {
+                    int i = line.IndexOf("winws.exe", StringComparison.OrdinalIgnoreCase);
+                    if (i < 0) continue;
+                    capture = true;
+                    line = line.Substring(i + "winws.exe".Length);
+                    if (line.StartsWith("\"")) line = line.Substring(1);
+                }
+                bool cont = line.EndsWith("^");
+                if (cont) line = line.Substring(0, line.Length - 1);
+                line = line.Replace("^!", "!");
+                sb.Append(' ').Append(line.Trim());
+                if (!cont) break;
+            }
+            string args = sb.ToString().Trim();
+            args = ReplaceVar(args, "BIN", Bin);
+            args = ReplaceVar(args, "LISTS", Lists);
+            args = ReplaceVar(args, "GameFilterTCP", gt);
+            args = ReplaceVar(args, "GameFilterUDP", gu);
+            return args;
+        }
+
+        /// <summary>
+        /// Запускает изолированный тестовый экземпляр winws.exe, перехватывающий ТОЛЬКО локальные порты
+        /// [portStart..portEnd], чтобы тестирование стратегий НЕ затрагивало текущие подключения пользователя.
+        /// </summary>
+        public static Process StartIsolatedTestProcess(string strategy, int portStart, int portEnd)
+        {
+            LoadUserLists();
+            string args = BuildArgs(strategy);
+            if (string.IsNullOrEmpty(args)) return null;
+
+            // Удаляем глобальные --wf-tcp / --wf-udp / --wf-raw / --wf-raw-part,
+            // чтобы тестовый процесс не перехватывал основной трафик системы.
+            string cleaned = Regex.Replace(args, @"--wf-(?:tcp|udp|raw-part|raw)=(?:""[^""]*""|\S+)", "", RegexOptions.IgnoreCase).Trim();
+            string rawFilter = string.Format(
+                "((outbound and tcp and tcp.SrcPort >= {0} and tcp.SrcPort <= {1} and (tcp.DstPort == 80 or tcp.DstPort == 443 or tcp.DstPort == 8443)) or " +
+                "(inbound and tcp and tcp.DstPort >= {0} and tcp.DstPort <= {1} and (tcp.SrcPort == 80 or tcp.SrcPort == 443 or tcp.SrcPort == 8443)))",
+                portStart, portEnd);
+
+            string testArgs = "--wf-raw=\"" + rawFilter + "\" " + cleaned;
+            ProcessStartInfo psi = new ProcessStartInfo(Bin + "winws.exe", testArgs)
+            {
+                WorkingDirectory = Bin,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden
+            };
+            try
+            {
+                return Process.Start(psi);
+            }
+            catch (Exception ex)
+            {
+                Log.Write("Ошибка запуска тестового winws для " + strategy + ": " + ex.Message, LogKind.Warn);
+                return null;
+            }
+        }
+
+        // ---------------- status ----------------
+        public static string ServiceState(string name)
+        {
+            string o;
+            int rc = Sys.Run(Sys.Exe("sc.exe"), "query \"" + name + "\"", out o, 10000);
+            if (rc != 0 || string.IsNullOrEmpty(o)) return null;
+            // sc query печатает "STATE : 4 RUNNING" (EN) или "СОСТОЯНИЕ : 4 RUNNING" (RU)
+            foreach (string raw in o.Replace("\r", "").Split('\n'))
+            {
+                string line = raw.Trim();
+                int colon = line.IndexOf(':');
+                if (colon < 0) continue;
+                string key = line.Substring(0, colon).Trim();
+                bool isStateLine = key.Equals("STATE", StringComparison.OrdinalIgnoreCase)
+                    || key.Equals("СОСТОЯНИЕ", StringComparison.OrdinalIgnoreCase)
+                    || line.IndexOf("RUNNING", StringComparison.OrdinalIgnoreCase) >= 0
+                    || line.IndexOf("STOPPED", StringComparison.OrdinalIgnoreCase) >= 0
+                    || line.IndexOf("START_PENDING", StringComparison.OrdinalIgnoreCase) >= 0
+                    || line.IndexOf("STOP_PENDING", StringComparison.OrdinalIgnoreCase) >= 0;
+                if (!isStateLine) continue;
+
+                string rest = line.Substring(colon + 1).Trim();
+                string[] parts = rest.Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length == 0) continue;
+
+                // Проверяем и текстовое имя, и числовой код состояния SCM (работает на любой локали Windows)
+                string last = parts[parts.Length - 1].ToUpperInvariant();
+                switch (last)
+                {
+                    case "RUNNING": return "Running";
+                    case "STOPPED": return "Stopped";
+                    case "START_PENDING": return "StartPending";
+                    case "STOP_PENDING": return "StopPending";
+                    case "PAUSED": return "Paused";
+                    case "PAUSE_PENDING": return "PausePending";
+                    case "CONTINUE_PENDING": return "ContinuePending";
+                }
+                switch (parts[0])
+                {
+                    case "4": return "Running";
+                    case "1": return "Stopped";
+                    case "2": return "StartPending";
+                    case "3": return "StopPending";
+                    case "7": return "Paused";
+                    case "6": return "PausePending";
+                    case "5": return "ContinuePending";
+                }
+                return last;
+            }
+            return null;
+        }
+
+        public static StatusInfo GetStatus()
+        {
+            StatusInfo s = new StatusInfo();
+            s.ServiceState = ServiceState(ServiceName);
+            s.ServiceInstalled = s.ServiceState != null;
+            if (s.ServiceInstalled)
+            {
+                try { s.ServiceStrategy = Registry.GetValue(RegPath, RegValue, null) as string; } catch { }
+            }
+            s.WinDivertState = ServiceState("WinDivert");
+            s.WinwsRunning = IsWinwsRunning();
+            try { s.SysMissing = Directory.GetFiles(Bin, "*.sys").Length == 0; } catch { s.SysMissing = true; }
+            return s;
+        }
+
+        public static bool IsWinwsRunning()
+        {
+            Process[] ps = Process.GetProcessesByName("winws");
+            bool r = ps.Length > 0;
+            foreach (Process p in ps) p.Dispose();
+            return r;
+        }
+
+        public static string CurrentStrategy(StatusInfo st)
+        {
+            if (st != null && st.ServiceInstalled && !string.IsNullOrEmpty(st.ServiceStrategy)) return st.ServiceStrategy;
+            return Settings.Get("LastStrategy", "");
+        }
+
+        public static void PrintStatus()
+        {
+            Log.Write("Статус", LogKind.Head);
+            StatusInfo st = GetStatus();
+            if (st.ServiceInstalled)
+            {
+                if (!string.IsNullOrEmpty(st.ServiceStrategy))
+                    Log.Write("Служба установлена со стратегией \"" + st.ServiceStrategy + "\"", LogKind.Info);
+                if (st.ServiceState == "Running") Log.Write("Служба zapret: РАБОТАЕТ", LogKind.Ok);
+                else if (st.ServiceState == "StopPending") Log.Write("Служба zapret в состоянии STOP_PENDING — возможен конфликт с другим обходом. Запустите диагностику.", LogKind.Warn);
+                else Log.Write("Служба zapret: НЕ работает (" + st.ServiceState + ")", LogKind.Warn);
+            }
+            else Log.Write("Служба zapret не установлена", LogKind.Info);
+
+            if (st.WinDivertState == null) Log.Write("Служба WinDivert: не загружена", LogKind.Info);
+            else if (st.WinDivertState == "Running") Log.Write("Служба WinDivert: работает", LogKind.Ok);
+            else Log.Write("Служба WinDivert: " + st.WinDivertState, LogKind.Warn);
+
+            if (st.SysMissing) Log.Write("Файл WinDivert64.sys НЕ найден в папке bin.", LogKind.Err);
+
+            if (st.WinwsRunning) Log.Write("Обход (winws.exe) РАБОТАЕТ.", LogKind.Ok);
+            else Log.Write("Обход (winws.exe) НЕ запущен.", LogKind.Err);
+        }
+
+        // ---------------- processes / services helpers ----------------
+        public static int KillWinws()
+        {
+            int n = 0;
+            foreach (Process p in Process.GetProcessesByName("winws"))
+            {
+                try { p.Kill(); p.WaitForExit(3000); n++; }
+                catch { }
+                finally { p.Dispose(); }
+            }
+            return n;
+        }
+
+        static void CleanupWinDivert(bool verbose)
+        {
+            string o;
+            if (ServiceState("WinDivert") != null)
+            {
+                Sys.Run(Sys.Exe("net.exe"), "stop WinDivert", out o, 20000);
+                if (ServiceState("WinDivert") != null)
+                {
+                    Sys.Run(Sys.Exe("sc.exe"), "delete WinDivert", out o, 20000);
+                }
+                if (verbose) Log.Write("Драйвер WinDivert выгружен.", LogKind.Info);
+            }
+            Sys.Run(Sys.Exe("net.exe"), "stop WinDivert14", out o, 20000);
+            Sys.Run(Sys.Exe("sc.exe"), "delete WinDivert14", out o, 20000);
+        }
+
+        static bool WaitWinws(int ms)
+        {
+            int waited = 0;
+            while (waited < ms)
+            {
+                if (IsWinwsRunning()) return true;
+                Thread.Sleep(250);
+                waited += 250;
+            }
+            return IsWinwsRunning();
+        }
+
+        // ---------------- install / remove service ----------------
+        public static bool InstallService(string name)
+        {
+            Log.Write("Установка службы со стратегией: " + name, LogKind.Head);
+            if (string.IsNullOrEmpty(name) || !File.Exists(BatPath(name)))
+            {
+                Log.Write("Файл стратегии не найден: " + name + ".bat", LogKind.Err);
+                return false;
+            }
+            if (!File.Exists(Bin + "winws.exe"))
+            {
+                Log.Write("Не найден bin\\winws.exe", LogKind.Err);
+                return false;
+            }
+            LoadUserLists();
+            string args;
+            try { args = BuildArgs(name); }
+            catch (Exception ex) { Log.Write("Не удалось разобрать " + name + ".bat: " + ex.Message, LogKind.Err); return false; }
+            if (args.Length == 0)
+            {
+                Log.Write("В " + name + ".bat не найдена команда запуска winws.exe", LogKind.Err);
+                return false;
+            }
+            Log.Write("Аргументы: " + args, LogKind.Info);
+
+            EnableTcpTimestamps();
+            string o;
+            if (ServiceState(ServiceName) != null)
+            {
+                Sys.Run(Sys.Exe("net.exe"), "stop " + ServiceName, out o, 30000);
+                Sys.Run(Sys.Exe("sc.exe"), "delete " + ServiceName, out o, 30000);
+            }
+            KillWinws();
+
+            string binPath = "\"" + Bin + "winws.exe\" " + args;
+            string scArgs = "create " + ServiceName + " binPath= \"" + binPath.Replace("\"", "\\\"") + "\" DisplayName= \"zapret\" start= auto";
+            int rc = Sys.Run(Sys.Exe("sc.exe"), scArgs, out o, 30000);
+            if (rc != 0)
+            {
+                Log.Write("Не удалось создать службу (код " + rc + "): " + o.Trim(), LogKind.Err);
+                return false;
+            }
+            Sys.Run(Sys.Exe("sc.exe"), "description " + ServiceName + " \"Zapret DPI bypass software\"", out o, 15000);
+            try { Registry.SetValue(RegPath, RegValue, name, RegistryValueKind.String); }
+            catch (Exception ex) { Log.Write("Не удалось записать имя стратегии в реестр: " + ex.Message, LogKind.Warn); }
+            Settings.Set("LastStrategy", name);
+
+            Sys.Run(Sys.Exe("sc.exe"), "start " + ServiceName, out o, 30000);
+            if (WaitWinws(6000))
+                Log.Write("Служба zapret установлена и запущена (автозапуск при загрузке Windows включён).", LogKind.Ok);
+            else
+            {
+                Log.Write("Служба создана, но winws.exe не запустился. " + o.Trim(), LogKind.Warn);
+                Log.Write("Запустите диагностику — возможен конфликт с VPN/антивирусом/другим обходом.", LogKind.Warn);
+            }
+            return true;
+        }
+
+        public static void RemoveServices()
+        {
+            Log.Write("Удаление служб", LogKind.Head);
+            string o;
+            if (ServiceState(ServiceName) != null)
+            {
+                Sys.Run(Sys.Exe("net.exe"), "stop " + ServiceName, out o, 30000);
+                int rc = Sys.Run(Sys.Exe("sc.exe"), "delete " + ServiceName, out o, 30000);
+                if (rc == 0) Log.Write("Служба zapret удалена.", LogKind.Ok);
+                else Log.Write("Не удалось удалить службу zapret: " + o.Trim(), LogKind.Err);
+            }
+            else Log.Write("Служба zapret не установлена.", LogKind.Info);
+
+            if (KillWinws() > 0) Log.Write("Процесс winws.exe завершён.", LogKind.Info);
+            CleanupWinDivert(true);
+            Log.Write("Готово.", LogKind.Ok);
+        }
+
+        // ---------------- start / stop ----------------
+        public static bool StartStandalone(string name)
+        {
+            Log.Write("Запуск обхода (автономно): " + name, LogKind.Head);
+            string state = ServiceState(ServiceName);
+            if (state == "Running")
+            {
+                Log.Write("Служба zapret уже работает. Удалите службу, чтобы запускать обход автономно.", LogKind.Warn);
+                return false;
+            }
+            if (string.IsNullOrEmpty(name) || !File.Exists(BatPath(name)))
+            {
+                Log.Write("Файл стратегии не найден: " + name + ".bat", LogKind.Err);
+                return false;
+            }
+            if (!File.Exists(Bin + "winws.exe"))
+            {
+                Log.Write("Не найден bin\\winws.exe", LogKind.Err);
+                return false;
+            }
+            LoadUserLists();
+            EnableTcpTimestamps();
+            if (KillWinws() > 0) Thread.Sleep(500);
+            string args;
+            try { args = BuildArgs(name); }
+            catch (Exception ex) { Log.Write("Не удалось разобрать " + name + ".bat: " + ex.Message, LogKind.Err); return false; }
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo(Bin + "winws.exe", args);
+                psi.WorkingDirectory = Bin;
+                psi.UseShellExecute = false;
+                psi.CreateNoWindow = true;
+                psi.WindowStyle = ProcessWindowStyle.Hidden;
+                Process.Start(psi);
+            }
+            catch (Exception ex)
+            {
+                Log.Write("Не удалось запустить winws.exe: " + ex.Message, LogKind.Err);
+                return false;
+            }
+            Settings.Set("LastStrategy", name);
+            if (WaitWinws(4000))
+            {
+                Thread.Sleep(700);
+                if (IsWinwsRunning())
+                {
+                    Log.Write("Обход запущен.", LogKind.Ok);
+                    return true;
+                }
+            }
+            Log.Write("winws.exe завершился сразу после запуска. Проверьте диагностику (конфликты, VPN, антивирус).", LogKind.Err);
+            return false;
+        }
+
+        public static bool StartBypass(string name)
+        {
+            StatusInfo st = GetStatus();
+            if (st.ServiceInstalled)
+            {
+                Log.Write("Запуск службы zapret", LogKind.Head);
+                string o;
+                Sys.Run(Sys.Exe("net.exe"), "start " + ServiceName, out o, 30000);
+                if (WaitWinws(6000)) { Log.Write("Служба запущена.", LogKind.Ok); return true; }
+                Log.Write("Служба не запустила winws.exe. " + o.Trim(), LogKind.Err);
+                return false;
+            }
+            if (string.IsNullOrEmpty(name)) name = Settings.Get("LastStrategy", "");
+            if (string.IsNullOrEmpty(name))
+            {
+                List<string> all = Strategies();
+                if (all.Count > 0) name = all[0];
+            }
+            return StartStandalone(name);
+        }
+
+        public static void StopBypass()
+        {
+            Log.Write("Остановка обхода", LogKind.Head);
+            string o;
+            if (ServiceState(ServiceName) == "Running" || ServiceState(ServiceName) == "StartPending")
+            {
+                Sys.Run(Sys.Exe("net.exe"), "stop " + ServiceName, out o, 30000);
+                Log.Write("Служба zapret остановлена (она останется установленной и запустится при загрузке Windows).", LogKind.Info);
+            }
+            int n = KillWinws();
+            if (n > 0) Log.Write("Процесс winws.exe завершён.", LogKind.Info);
+            CleanupWinDivert(false);
+            Log.Write("Обход остановлен.", LogKind.Ok);
+        }
+
+        public static bool Restart()
+        {
+            StatusInfo st = GetStatus();
+            if (st.ServiceInstalled && !string.IsNullOrEmpty(st.ServiceStrategy) && File.Exists(BatPath(st.ServiceStrategy)))
+                return InstallService(st.ServiceStrategy);   // re-reads the .bat and game filter
+            StopBypass();
+            Thread.Sleep(500);
+            return StartBypass(Settings.Get("LastStrategy", ""));
+        }
+
+        // ---------------- game filter operations ----------------
+        public static void SetGameMode(string mode)
+        {
+            GameFilter g = LoadGameFilter();
+            g.Mode = mode;
+            SaveGameFilter(g);
+            Log.Write("Игровой фильтр: " + mode, LogKind.Ok);
+        }
+
+        public static void SetGamePorts(string tcp, string udp)
+        {
+            GameFilter g = LoadGameFilter();
+            g.TcpRange = tcp;
+            g.UdpRange = udp;
+            SaveGameFilter(g);
+            Log.Write("Порты игрового фильтра: TCP " + tcp + ", UDP " + udp, LogKind.Ok);
+        }
+
+        // ---------------- ipset ----------------
+        static string IpsetFile { get { return Lists + "ipset-all.txt"; } }
+        static string IpsetBackup { get { return Lists + "ipset-all.txt.backup"; } }
+
+        public static string IpsetStatus()
+        {
+            try
+            {
+                if (!File.Exists(IpsetFile)) return "none";
+                string raw = File.ReadAllText(IpsetFile);
+                if (string.IsNullOrWhiteSpace(raw)) return "any";
+                if (raw.Contains(DummyIp)) return "none";
+                return "loaded";
+            }
+            catch { return "none"; }
+        }
+
+        public static bool SetIpset(string target)
+        {
+            string cur = IpsetStatus();
+            if (cur == target) { Log.Write("IPSet уже в режиме " + target, LogKind.Info); return true; }
+            try
+            {
+                if (target == "none" || target == "any")
+                {
+                    if (cur == "loaded")
+                    {
+                        if (File.Exists(IpsetBackup)) File.Delete(IpsetBackup);
+                        File.Move(IpsetFile, IpsetBackup);
+                    }
+                    File.WriteAllText(IpsetFile, target == "none" ? DummyIp + "\r\n" : "", Encoding.ASCII);
+                }
+                else // loaded
+                {
+                    if (!File.Exists(IpsetBackup))
+                    {
+                        Log.Write("Нет резервной копии списка. Сначала выполните «Обновить IPSet».", LogKind.Err);
+                        return false;
+                    }
+                    if (File.Exists(IpsetFile)) File.Delete(IpsetFile);
+                    File.Move(IpsetBackup, IpsetFile);
+                }
+                Log.Write("IPSet фильтр: " + target, LogKind.Ok);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Log.Write("Ошибка переключения IPSet: " + ex.Message, LogKind.Err);
+                return false;
+            }
+        }
+
+        // ---------------- downloads ----------------
+        public static byte[] Download(string url, int timeoutMs)
+        {
+            using (System.Net.Http.HttpClientHandler handler = new System.Net.Http.HttpClientHandler { UseProxy = false, AllowAutoRedirect = true })
+            using (System.Net.Http.HttpClient client = new System.Net.Http.HttpClient(handler))
+            {
+                client.Timeout = TimeSpan.FromMilliseconds(timeoutMs);
+                client.DefaultRequestHeaders.UserAgent.ParseAdd("ZapretManager/2.0");
+                client.DefaultRequestHeaders.CacheControl = new System.Net.Http.Headers.CacheControlHeaderValue { NoCache = true };
+                return client.GetByteArrayAsync(url).GetAwaiter().GetResult();
+            }
+        }
+
+        public static bool UpdateIpset()
+        {
+            Log.Write("Обновление списка IPSet", LogKind.Head);
+            try
+            {
+                byte[] data = Download(IpsetUrl, 20000);
+                if (data.Length == 0) { Log.Write("Получен пустой файл.", LogKind.Err); return false; }
+                Directory.CreateDirectory(Lists);
+                File.WriteAllBytes(IpsetFile, data);
+                Log.Write("ipset-all.txt обновлён (" + data.Length + " байт).", LogKind.Ok);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Log.Write("Не удалось скачать список: " + ex.Message, LogKind.Err);
+                return false;
+            }
+        }
+
+        // ---------------- hosts ----------------
+        public static void UpdateHosts()
+        {
+            Log.Write("Проверка файла hosts", LogKind.Head);
+            string hostsFile = Path.Combine(Environment.SystemDirectory, "drivers\\etc\\hosts");
+            string url = HostsUrl + "?t=" + Guid.NewGuid().ToString("N");
+            string text;
+            try { text = Encoding.UTF8.GetString(Download(url, 20000)).TrimStart('\uFEFF'); }
+            catch (Exception ex)
+            {
+                Log.Write("Не удалось скачать hosts из репозитория: " + ex.Message, LogKind.Err);
+                Log.Write("Скопируйте вручную: " + HostsUrl, LogKind.Warn);
+                return;
+            }
+            string first = null, last = null;
+            foreach (string l in text.Replace("\r", "").Split('\n'))
+            {
+                string t = l.Trim();
+                if (t.Length == 0) continue;
+                if (first == null) first = t;
+                last = t;
+            }
+            if (first == null) { Log.Write("Скачанный файл пуст.", LogKind.Err); return; }
+            string cur = "";
+            try { cur = File.ReadAllText(hostsFile); } catch { }
+            bool need = false;
+            if (cur.IndexOf(first, StringComparison.Ordinal) < 0) { Log.Write("Первая строка из репозитория не найдена в hosts", LogKind.Info); need = true; }
+            if (cur.IndexOf(last, StringComparison.Ordinal) < 0) { Log.Write("Последняя строка из репозитория не найдена в hosts", LogKind.Info); need = true; }
+            if (need)
+            {
+                string tmp = Path.Combine(Path.GetTempPath(), "zapret_hosts.txt");
+                File.WriteAllText(tmp, text, new UTF8Encoding(false));
+                Log.Write("Файл hosts нужно обновить. Скопируйте содержимое открывшегося файла в hosts вручную.", LogKind.Warn);
+                try
+                {
+                    Process.Start("notepad.exe", "\"" + tmp + "\"");
+                    Process.Start("explorer.exe", "/select,\"" + hostsFile + "\"");
+                }
+                catch (Exception ex) { Log.Write("Не удалось открыть файлы: " + ex.Message, LogKind.Err); }
+            }
+            else Log.Write("Файл hosts актуален.", LogKind.Ok);
+        }
+
+        // ---------------- updates ----------------
+        // returns -1 error, 0 up to date, 1 newer version available
+        public static int CheckUpdates(out string latest)
+        {
+            latest = null;
+            try
+            {
+                latest = Encoding.UTF8.GetString(Download(VersionUrl, 6000)).Trim().TrimStart('\uFEFF');
+            }
+            catch { return -1; }
+            if (string.IsNullOrEmpty(latest)) return -1;
+            return string.Equals(latest, LocalVersion, StringComparison.Ordinal) ? 0 : 1;
+        }
+
+        // ---------------- auto-update flag ----------------
+        static string UpdFlag { get { return Utils + "check_updates.enabled"; } }
+        public static bool AutoUpdateEnabled() { return File.Exists(UpdFlag); }
+        public static void SetAutoUpdate(bool on)
+        {
+            try
+            {
+                Directory.CreateDirectory(Utils);
+                if (on) File.WriteAllText(UpdFlag, "ENABLED\r\n", Encoding.ASCII);
+                else if (File.Exists(UpdFlag)) File.Delete(UpdFlag);
+                Log.Write("Автопроверка обновлений: " + (on ? "включена" : "выключена"), LogKind.Ok);
+            }
+            catch (Exception ex) { Log.Write("Ошибка: " + ex.Message, LogKind.Err); }
+        }
+
+        // ---------------- active fakes ----------------
+        public static List<string> FakeFiles()
+        {
+            List<string> l = new List<string>();
+            try
+            {
+                foreach (string f in Directory.GetFiles(Bin, "*.bin"))
+                {
+                    string n = Path.GetFileNameWithoutExtension(f);
+                    if (n.StartsWith("ACTIVE_", StringComparison.OrdinalIgnoreCase)) continue;
+                    l.Add(n);
+                }
+            }
+            catch { }
+            l.Sort(StringComparer.OrdinalIgnoreCase);
+            return l;
+        }
+
+        static string Sha(string path)
+        {
+            using (SHA256 sha = SHA256.Create())
+            using (FileStream fs = File.OpenRead(path))
+            {
+                return BitConverter.ToString(sha.ComputeHash(fs));
+            }
+        }
+
+        // activeFile: "ACTIVE_DISCORD_UDP.bin" or "ACTIVE_GAME_UDP.bin"
+        public static string CurrentFake(string activeFile)
+        {
+            try
+            {
+                string ap = Bin + activeFile;
+                if (!File.Exists(ap)) return null;
+                string h = Sha(ap);
+                foreach (string n in FakeFiles())
+                    if (Sha(Bin + n + ".bin") == h) return n;
+            }
+            catch { }
+            return null;
+        }
+
+        public static bool ApplyFake(string activeFile, string fakeName)
+        {
+            try
+            {
+                string ap = Bin + activeFile;
+                string src = Bin + fakeName + ".bin";
+                if (File.Exists(ap)) File.Delete(ap);
+                File.Copy(src, ap, true);
+                Log.Write(activeFile + " ← " + fakeName + ".bin", LogKind.Ok);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Log.Write("Не удалось заменить " + activeFile + ": " + ex.Message, LogKind.Err);
+                return false;
+            }
+        }
+
+        // ---------------- tests ----------------
+        public static void OpenTests()
+        {
+            string script = Utils + "test zapret.ps1";
+            if (!File.Exists(script)) { Log.Write("Не найден utils\\test zapret.ps1", LogKind.Err); return; }
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell\\v1.0\\powershell.exe"),
+                    "-NoProfile -ExecutionPolicy Bypass -File \"" + script + "\"");
+                psi.UseShellExecute = true;
+                psi.WorkingDirectory = Root;
+                Process.Start(psi);
+                Log.Write("Тесты запущены в отдельном окне PowerShell.", LogKind.Ok);
+            }
+            catch (Exception ex) { Log.Write("Не удалось запустить тесты: " + ex.Message, LogKind.Err); }
+        }
+
+        // Пишет строку в файл журнала logs\zapret-manager.log (в дополнение к событию Log.Message).
+        public static void WriteLogFile(string text)
+        {
+            DiskLog.Append(text);
+        }
+
+        // ---------------- autostart of the manager (Task Scheduler) ----------------
+        static string XmlEsc(string s)
+        {
+            return s.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;");
+        }
+
+        public static bool AutostartEnabled()
+        {
+            string o;
+            return Sys.Run(Sys.Exe("schtasks.exe"), "/Query /TN \"" + TaskName + "\"", out o, 15000) == 0;
+        }
+
+        public static bool SetAutostart(bool on, string exePath)
+        {
+            string o;
+            if (!on)
+            {
+                int rc0 = Sys.Run(Sys.Exe("schtasks.exe"), "/Delete /TN \"" + TaskName + "\" /F", out o, 15000);
+                Log.Write(rc0 == 0 ? "Автозапуск приложения отключён." : "Автозапуск не был включён.", LogKind.Ok);
+                return true;
+            }
+            string user = WindowsIdentity.GetCurrent().Name;
+            string xml =
+                "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n" +
+                "<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n" +
+                "  <RegistrationInfo><Description>Zapret Manager (tray)</Description></RegistrationInfo>\r\n" +
+                "  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>" + XmlEsc(user) + "</UserId><Delay>PT5S</Delay></LogonTrigger></Triggers>\r\n" +
+                "  <Principals><Principal id=\"Author\"><UserId>" + XmlEsc(user) + "</UserId><LogonType>InteractiveToken</LogonType><RunLevel>HighestAvailable</RunLevel></Principal></Principals>\r\n" +
+                "  <Settings>\r\n" +
+                "    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\r\n" +
+                "    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\r\n" +
+                "    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\r\n" +
+                "    <AllowHardTerminate>true</AllowHardTerminate>\r\n" +
+                "    <StartWhenAvailable>false</StartWhenAvailable>\r\n" +
+                "    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>\r\n" +
+                "    <AllowStartOnDemand>true</AllowStartOnDemand>\r\n" +
+                "    <Enabled>true</Enabled>\r\n" +
+                "    <Hidden>false</Hidden>\r\n" +
+                "    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>\r\n" +
+                "    <Priority>7</Priority>\r\n" +
+                "  </Settings>\r\n" +
+                "  <Actions Context=\"Author\"><Exec><Command>" + XmlEsc(exePath) + "</Command><Arguments>--tray</Arguments><WorkingDirectory>" + XmlEsc(Root.TrimEnd('\\')) + "</WorkingDirectory></Exec></Actions>\r\n" +
+                "</Task>\r\n";
+            string tmp = Path.Combine(Path.GetTempPath(), "zapretmanager_task.xml");
+            try
+            {
+                File.WriteAllText(tmp, xml, Encoding.Unicode);
+                int rc = Sys.Run(Sys.Exe("schtasks.exe"), "/Create /TN \"" + TaskName + "\" /XML \"" + tmp + "\" /F", out o, 20000);
+                if (rc == 0)
+                {
+                    Log.Write("Автозапуск включён: приложение будет стартовать в трей при входе в Windows (с правами администратора, без запроса UAC).", LogKind.Ok);
+                    return true;
+                }
+                Log.Write("Не удалось создать задачу автозапуска: " + o.Trim(), LogKind.Err);
+                return false;
+            }
+            catch (Exception ex)
+            {
+                Log.Write("Не удалось создать задачу автозапуска: " + ex.Message, LogKind.Err);
+                return false;
+            }
+            finally
+            {
+                try { File.Delete(tmp); } catch { }
+            }
+        }
+
+        // ---------------- diagnostics ----------------
+        static List<ServiceInfo> ListServices()
+        {
+            List<ServiceInfo> l = new List<ServiceInfo>();
+            string o;
+            if (Sys.Run(Sys.Exe("sc.exe"), "query state= all", out o, 20000) != 0) return l;
+            foreach (string raw in o.Replace("\r", "").Split('\n'))
+            {
+                string line = raw.Trim();
+                if (!line.StartsWith("SERVICE_NAME:", StringComparison.OrdinalIgnoreCase)) continue;
+                ServiceInfo i = new ServiceInfo();
+                i.Name = line.Substring("SERVICE_NAME:".Length).Trim();
+                i.Display = i.Name;
+                l.Add(i);
+            }
+            return l;
+        }
+
+        static bool Contains(string s, string part)
+        {
+            return s != null && s.IndexOf(part, StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        static int CountDoh(RegistryKey k)
+        {
+            int c = 0;
+            try
+            {
+                object v = k.GetValue("DohFlags");
+                if (v != null && Convert.ToInt64(v) > 0) c++;
+            }
+            catch { }
+            foreach (string sub in k.GetSubKeyNames())
+            {
+                using (RegistryKey sk = k.OpenSubKey(sub))
+                {
+                    if (sk != null) c += CountDoh(sk);
+                }
+            }
+            return c;
+        }
+
+        static void OkL(string t) { Log.Write(t, LogKind.Ok); }
+        static void WarnL(string t) { Log.Write(t, LogKind.Warn); }
+        static void ErrL(string t) { Log.Write(t, LogKind.Err); }
+
+        public static void Diagnostics(Func<string, bool> ask)
+        {
+            Log.Write("Диагностика", LogKind.Head);
+            OkL("Zapret установлен в: " + Root);
+
+            List<ServiceInfo> svc = ListServices();
+
+            // BFE
+            if (ServiceState("BFE") == "Running") OkL("Base Filtering Engine: OK");
+            else ErrL("[X] Base Filtering Engine не запущена. Эта служба необходима для работы zapret");
+
+            // Proxy
+            try
+            {
+                object en = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings", "ProxyEnable", 0);
+                if (en != null && Convert.ToInt32(en) == 1)
+                {
+                    object ps = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings", "ProxyServer", "");
+                    WarnL("[?] Включён системный прокси: " + ps);
+                    WarnL("Убедитесь, что он нужен, иначе отключите его");
+                }
+                else OkL("Системный прокси: не используется");
+            }
+            catch { OkL("Системный прокси: не используется"); }
+
+            // TCP timestamps
+            string nsOut;
+            Sys.Run(Sys.Exe("netsh.exe"), "interface tcp set global timestamps=enabled", out nsOut, 15000);
+            OkL("TCP timestamps: включены");
+
+            // Adguard
+            if (Process.GetProcessesByName("AdguardSvc").Length > 0)
+            {
+                ErrL("[X] Найден процесс Adguard. Он может мешать Discord");
+                ErrL("https://github.com/Flowseal/zapret-discord-youtube/issues/417");
+            }
+            else OkL("Adguard: не обнаружен");
+
+            // Killer
+            bool found = false;
+            foreach (ServiceInfo s in svc) if (Contains(s.Name, "Killer") || Contains(s.Display, "Killer")) found = true;
+            if (found)
+            {
+                ErrL("[X] Найдены службы Killer. Killer конфликтует с zapret");
+                ErrL("https://github.com/Flowseal/zapret-discord-youtube/issues/2512#issuecomment-2821119513");
+            }
+            else OkL("Killer: не обнаружен");
+
+            // Intel Connectivity
+            found = false;
+            foreach (ServiceInfo s in svc)
+            {
+                string all = s.Name + " " + s.Display;
+                if (Contains(all, "Intel") && Contains(all, "Connectivity") && Contains(all, "Network")) found = true;
+            }
+            if (found)
+            {
+                ErrL("[X] Найдена служба Intel Connectivity Network Service. Она конфликтует с zapret");
+                ErrL("https://github.com/ValdikSS/GoodbyeDPI/issues/541#issuecomment-2661670982");
+            }
+            else OkL("Intel Connectivity: не обнаружен");
+
+            // Check Point
+            found = false;
+            foreach (ServiceInfo s in svc)
+            {
+                string all = s.Name + " " + s.Display;
+                if (Contains(all, "TracSrvWrapper") || Contains(all, "EPWD")) found = true;
+            }
+            if (found) ErrL("[X] Найдены службы Check Point. Они конфликтуют с zapret — попробуйте удалить Check Point");
+            else OkL("Check Point: не обнаружен");
+
+            // SmartByte
+            found = false;
+            foreach (ServiceInfo s in svc) if (Contains(s.Name, "SmartByte") || Contains(s.Display, "SmartByte")) found = true;
+            if (found) ErrL("[X] Найдены службы SmartByte. Они конфликтуют с zapret — удалите или отключите через services.msc");
+            else OkL("SmartByte: не обнаружен");
+
+            // Cyrillic path
+            if (Regex.IsMatch(Root, "[\u0430-\u044F\u0410-\u042F\u0451\u0401]"))
+            {
+                WarnL("[?] Путь установки содержит кириллицу");
+                WarnL("Если обход не работает, переместите папку, например, в C:\\zapret");
+            }
+            else OkL("Путь без кириллицы: OK");
+
+            // OneDrive
+            string od = Environment.GetEnvironmentVariable("OneDrive");
+            if (!string.IsNullOrEmpty(od) && Root.StartsWith(od + "\\", StringComparison.OrdinalIgnoreCase))
+            {
+                ErrL("[X] Zapret находится в папке OneDrive");
+                ErrL("Если обход не работает, переместите папку, например, в C:\\zapret");
+            }
+            else OkL("OneDrive: OK");
+
+            // WinDivert64.sys
+            try
+            {
+                if (Directory.GetFiles(Bin, "*.sys").Length == 0) ErrL("Файл WinDivert64.sys НЕ найден.");
+            }
+            catch { ErrL("Папка bin недоступна."); }
+
+            // VPN
+            List<string> vpn = new List<string>();
+            foreach (ServiceInfo s in svc)
+            {
+                string all = s.Name + " " + s.Display;
+                if (Contains(all, "VPN") || Contains(all, "HappService")) vpn.Add(s.Display);
+            }
+            if (vpn.Count > 0)
+            {
+                WarnL("[?] Найдены VPN-службы: " + string.Join(", ", vpn.ToArray()) + ". Некоторые VPN конфликтуют с zapret");
+                WarnL("Убедитесь, что все VPN отключены");
+            }
+            else OkL("VPN: не обнаружены");
+
+            // Secure DNS
+            int doh = 0;
+            try
+            {
+                using (RegistryKey k = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\Dnscache\InterfaceSpecificParameters"))
+                {
+                    if (k != null) doh = CountDoh(k);
+                }
+            }
+            catch { }
+            if (doh == 0)
+            {
+                WarnL("[?] Настройте защищённый DNS в браузере (не провайдерский).");
+                WarnL("В Windows 11 можно включить шифрованный DNS в Параметрах — тогда это предупреждение исчезнет");
+            }
+            else OkL("Защищённый DNS (DoH): настроен");
+
+            // hosts
+            try
+            {
+                string hosts = File.ReadAllText(Path.Combine(Environment.SystemDirectory, "drivers\\etc\\hosts"));
+                if (Contains(hosts, "youtube.com") || Contains(hosts, "youtu.be"))
+                    WarnL("[?] В файле hosts есть записи youtube.com / youtu.be — они могут мешать работе YouTube");
+            }
+            catch { }
+
+            // WinDivert leftovers
+            bool winws = IsWinwsRunning();
+            string wd = ServiceState("WinDivert");
+            if (!winws && (wd == "Running" || wd == "StopPending"))
+            {
+                WarnL("[?] winws.exe не запущен, но служба WinDivert активна. Пробую удалить WinDivert...");
+                string o;
+                Sys.Run(Sys.Exe("net.exe"), "stop WinDivert", out o, 20000);
+                Sys.Run(Sys.Exe("sc.exe"), "delete WinDivert", out o, 20000);
+                if (ServiceState("WinDivert") != null)
+                {
+                    ErrL("[X] Не удалось удалить WinDivert. Ищу конфликтующие службы...");
+                    if (ServiceState("GoodbyeDPI") != null)
+                    {
+                        WarnL("[?] Найдена конфликтующая служба GoodbyeDPI. Останавливаю и удаляю...");
+                        Sys.Run(Sys.Exe("net.exe"), "stop GoodbyeDPI", out o, 20000);
+                        Sys.Run(Sys.Exe("sc.exe"), "delete GoodbyeDPI", out o, 20000);
+                        Sys.Run(Sys.Exe("net.exe"), "stop WinDivert", out o, 20000);
+                        Sys.Run(Sys.Exe("sc.exe"), "delete WinDivert", out o, 20000);
+                        if (ServiceState("WinDivert") == null) OkL("WinDivert успешно удалён после удаления GoodbyeDPI");
+                        else ErrL("[X] WinDivert всё ещё не удаётся удалить. Проверьте вручную, какой обход его использует.");
+                    }
+                    else ErrL("[X] Конфликтующие службы не найдены. Проверьте вручную, какой обход использует WinDivert.");
+                }
+                else OkL("WinDivert успешно удалён");
+            }
+
+            // Conflicting bypasses
+            string[] conflicts = new string[] { "GoodbyeDPI", "discordfix_zapret", "winws1", "winws2" };
+            List<string> foundC = new List<string>();
+            foreach (string c in conflicts) if (ServiceState(c) != null) foundC.Add(c);
+            if (foundC.Count > 0)
+            {
+                ErrL("[X] Найдены конфликтующие службы обхода: " + string.Join(" ", foundC.ToArray()));
+                if (ask != null && ask("Найдены конфликтующие службы: " + string.Join(", ", foundC.ToArray()) + ".\nУдалить их?"))
+                {
+                    string o;
+                    foreach (string c in foundC)
+                    {
+                        WarnL("Останавливаю и удаляю службу: " + c);
+                        Sys.Run(Sys.Exe("net.exe"), "stop " + c, out o, 20000);
+                        int rc = Sys.Run(Sys.Exe("sc.exe"), "delete " + c, out o, 20000);
+                        if (rc == 0) OkL("Служба удалена: " + c);
+                        else ErrL("[X] Не удалось удалить службу: " + c);
+                    }
+                    Sys.Run(Sys.Exe("net.exe"), "stop WinDivert", out o, 20000);
+                    Sys.Run(Sys.Exe("sc.exe"), "delete WinDivert", out o, 20000);
+                    Sys.Run(Sys.Exe("net.exe"), "stop WinDivert14", out o, 20000);
+                    Sys.Run(Sys.Exe("sc.exe"), "delete WinDivert14", out o, 20000);
+                }
+            }
+
+            // Discord cache
+            if (ask != null && ask("Очистить кэш Discord (Stable, PTB, Canary, Development)?\nDiscord будет закрыт, если запущен."))
+                ClearDiscordCache();
+
+            Log.Write("Диагностика завершена.", LogKind.Head);
+        }
+
+        // Публичная версия очистки кэша Discord (используется кнопкой в интерфейсе).
+        public static void ClearDiscordCaches()
+        {
+            ClearDiscordCache();
+        }
+
+        static void ClearDiscordCache()
+        {
+            string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            string[][] items = new string[][]
+            {
+                new string[] { "Discord", "Discord", "discord" },
+                new string[] { "DiscordPTB", "Discord PTB", "discordptb" },
+                new string[] { "DiscordCanary", "Discord Canary", "discordcanary" },
+                new string[] { "DiscordDevelopment", "Discord Development", "discorddevelopment" }
+            };
+            bool any = false;
+            foreach (string[] it in items)
+            {
+                string dir = Path.Combine(appData, it[2]);
+                if (!Directory.Exists(dir)) continue;
+                any = true;
+                Process[] ps = Process.GetProcessesByName(it[0]);
+                if (ps.Length > 0)
+                {
+                    Log.Write(it[1] + " запущен, закрываю...", LogKind.Info);
+                    bool okKill = true;
+                    foreach (Process p in ps)
+                    {
+                        try { p.Kill(); } catch { okKill = false; }
+                        p.Dispose();
+                    }
+                    if (okKill) { OkL(it[1] + " закрыт"); Thread.Sleep(800); }
+                    else ErrL("Не удалось закрыть " + it[1]);
+                }
+                foreach (string sub in new string[] { "Cache", "Code Cache", "GPUCache" })
+                {
+                    string p2 = Path.Combine(dir, sub);
+                    if (!Directory.Exists(p2)) { ErrL(p2 + " не существует"); continue; }
+                    try { Directory.Delete(p2, true); OkL("Удалено: " + p2); }
+                    catch { ErrL("Не удалось удалить " + p2); }
+                }
+            }
+            if (!any) ErrL("Установки Discord не найдены");
+        }
+    }
+}

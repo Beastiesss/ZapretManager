@@ -1,0 +1,3135 @@
+// Zapret Manager — современный переработанный WinForms интерфейс (Dark / Light темы,
+// боковая навигация, менеджер версий, автообновление, Smart Auto-Select без разрыва сети,
+// редактор списков доменов, профиль и живые индикаторы пинга).
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace ZapretManager
+{
+    public sealed class MainForm : Form
+    {
+        // ---------- состояние и таймеры ----------
+        readonly bool startedInTray;
+        readonly bool autoSelectOnStart;
+        bool forceClose;
+        bool trayHintShown;
+        bool busy;
+        bool suppressSettingEvents;
+
+        readonly NotifyIcon tray;
+        ToolStripMenuItem trayToggle;
+        ToolStripMenuItem trayService;
+        ToolStripMenuItem trayStrategies;
+
+        readonly System.Windows.Forms.Timer statusTimer;
+        readonly System.Windows.Forms.Timer logTimer;
+        readonly System.Windows.Forms.Timer probeAutoTimer;
+        readonly System.Windows.Forms.Timer livePingTimer;
+        bool livePingBusy;
+
+        readonly StringWriter logBuffer = new StringWriter();
+        readonly object logLock = new object();
+
+        // ---------- каркас интерфейса ----------
+        ParticleHostPanel sidebarPanel;
+        ParticleHostPanel sidebarHeader;
+        PictureBox pbBrand;
+        Label lblBrandTitle;
+        Label lblBrandVer;
+        Label lblSideProbeSummary;
+        ParticleHostPanel sidebarNavPanel;
+        Panel navIndicator;
+        System.Windows.Forms.Timer navAnimTimer;
+        float navIndicatorY = 14f;
+        float navIndicatorTargetY = 14f;
+        ParticleHostPanel sidebarFooter;
+        AnimatedPowerButton btnSidePower;
+        Label lblSideStatus;
+        Label lblSideDetail;
+
+        ParticleHostPanel headerPanel;
+        Label lblPageTitle;
+        Label lblPageSubtitle;
+        Label lblPillDiscord;
+        Label lblPillYouTube;
+
+        ParticleHostPanel contentHost;
+        readonly ParticleField particles = new ParticleField();
+        ParticleOverlayForm particleOverlay;
+        StatusStrip statusBar;
+        ToolStripStatusLabel statusLeft;
+        ToolStripStatusLabel statusRight;
+
+        readonly List<NavEntry> navEntries = new List<NavEntry>();
+        int currentPageIndex = 0;
+
+        // ---------- страница 0: Обход ----------
+        Panel pageBypass;
+        AnimatedPowerButton btnHeroPower;
+        Label lblHeroStatus;
+        Label lblHeroDetail;
+        Button btnStart, btnStop, btnRestart, btnInstall, btnRemove, btnSmartSelect;
+        ListBox listStrategies;
+        Label lblStrategyPath;
+        ComboBox cmbFakeDiscord, cmbFakeGame;
+        Button btnApplyFakes;
+        CheckBox chkGameAll, chkGameTcp, chkGameUdp;
+        TextBox txtTcp, txtUdp;
+        Button btnGameApply;
+        ComboBox cmbIpset;
+        Button btnIpsetApply, btnIpsetUpdate;
+
+        // ---------- страница 1: Пинг и тест ----------
+        Panel pageProbe;
+        ListView lvProbe;
+        PingSparklineControl sparkline;
+        Button btnProbeRun, btnProbeCancel;
+        Label lblProbeSummary;
+        ListView lvStrategies;
+        Button btnCompareRun, btnCompareCancel, btnCompareApply;
+        CancellationTokenSource probeCts;
+        CancellationTokenSource compareCts;
+        readonly Dictionary<string, DateTime> trayAlerted = new Dictionary<string, DateTime>();
+        long lastProbeOk = -1, lastProbeTotal = -1;
+        long lastDiscordMs = -1, lastYouTubeMs = -1;
+        bool lastDiscordOk, lastYouTubeOk;
+        bool hasPingSnapshot;
+
+        // ---------- страница 2: Списки доменов ----------
+        Panel pageLists;
+        TextBox txtGeneralUser;
+        TextBox txtExcludeUser;
+        Button btnSaveGeneralUser, btnSaveExcludeUser;
+        Label lblListsHint;
+
+        // ---------- страница 3: Версии Zapret ----------
+        Panel pageVersions;
+        ListView lvVersions;
+        Button btnVerAddArchive, btnVerAddFolder, btnVerAutoUpdate;
+        Button btnVerActivate, btnVerOpenDir, btnVerDelete, btnVerRefresh;
+        LinkLabel lnkFlowseal;
+        ProgressBar pbUpdate;
+        Label lblUpdateStatus;
+        CancellationTokenSource updateCts;
+
+        // ---------- страница 4: Служба и система ----------
+        Panel pageService;
+        Label lblServiceDetails;
+        Button btnSvcRefresh, btnSvcStop;
+        Button btnSvcDiag, btnSvcTests, btnSvcHosts, btnSvcRestartDiscord, btnSvcCache;
+        Button btnProfileExport, btnProfileImport;
+
+        // ---------- страница 5: Настройки ----------
+        Panel pageSettings;
+        Button btnThemeDark, btnThemeLight, btnThemeNeuralDark, btnThemeNeuralLight;
+        TrackBar trkNeuralCount, trkNeuralOpacity, trkNeuralRadius;
+        Label lblNeuralCountVal, lblNeuralOpacityVal, lblNeuralRadiusVal;
+        CheckBox chkAutostart, chkAutoUpdate, chkProbeAuto, chkWatchdog;
+        Button btnOpenAppDir, btnOpenDataDir, btnOpenLogsDir, btnAbout;
+
+        // ---------- умный Watchdog ----------
+        int watchdogFailStreak;
+        bool watchdogRunning;
+        DateTime lastWatchdogNotify = DateTime.MinValue;
+        string pendingSuggestedStrategy;
+
+        // ---------- страница 6: Лог ----------
+        Panel pageLog;
+        RichTextBox txtLog;
+        Button btnLogSave, btnLogClear;
+
+        // ---------- справочные коллекции для темизации ----------
+        readonly List<Label> primaryLabels = new List<Label>();
+        readonly List<Label> secondaryLabels = new List<Label>();
+        readonly List<Button> allButtons = new List<Button>();
+        readonly List<Panel> cardPanels = new List<Panel>();
+        readonly List<Control> inputControls = new List<Control>();
+        readonly List<CheckBox> allCheckBoxes = new List<CheckBox>();
+
+        sealed class NavEntry
+        {
+            public string Title;
+            public string Subtitle;
+            public GlyphKind Icon;
+            public Button Button;
+            public Panel Page;
+        }
+
+        sealed class CompareRow
+        {
+            public string Name;
+            public bool Ok;
+            public bool DiscordOk;
+            public bool YouTubeOk;
+            public int OkCount;
+            public long AvgMs = -1;
+            public string State;
+        }
+
+        public MainForm(string[] args, bool runAutoSelectOnStart = false)
+        {
+            startedInTray = Array.IndexOf(args, "--tray") >= 0;
+            autoSelectOnStart = runAutoSelectOnStart;
+
+            Text = "Zapret Manager";
+            StartPosition = FormStartPosition.CenterScreen;
+            Size = new Size(1080, 720);
+            MinimumSize = new Size(920, 620);
+            Font = new Font("Segoe UI", 9.2f);
+            DoubleBuffered = true;
+            try { Icon = AppIcons.GetAppIcon(); } catch { }
+
+            BuildLayout();
+            BuildPages();
+            RegisterNavPages();
+
+            // Системный трей
+            tray = new NotifyIcon();
+            try { tray.Icon = AppIcons.GetTrayIcon(TrayIconState.Stopped); } catch { tray.Icon = SystemIcons.Application; }
+            tray.Text = "Zapret Manager";
+            tray.Visible = true;
+            tray.DoubleClick += delegate { ShowFromTray(); };
+            tray.BalloonTipClicked += delegate
+            {
+                if (!string.IsNullOrEmpty(pendingSuggestedStrategy))
+                {
+                    string pick = pendingSuggestedStrategy;
+                    pendingSuggestedStrategy = null;
+                    ApplyStrategyByName(pick);
+                }
+            };
+
+            ContextMenuStrip trayMenu = new ContextMenuStrip();
+            trayToggle = new ToolStripMenuItem("Запустить обход", null, delegate { TrayToggle(); });
+            trayService = new ToolStripMenuItem("Служба: …", null, delegate { TrayService(); });
+            trayStrategies = new ToolStripMenuItem("Стратегия");
+            trayStrategies.DropDownOpening += delegate { RebuildTrayStrategiesMenu(); };
+            trayMenu.Items.Add(new ToolStripMenuItem("Открыть окно", null, delegate { ShowFromTray(); }));
+            trayMenu.Items.Add(new ToolStripMenuItem("Статус", null, delegate { tray.ShowBalloonTip(5000, "Zapret Manager", BuildTrayStatusText(), ToolTipIcon.Info); }));
+            trayMenu.Items.Add(new ToolStripSeparator());
+            trayMenu.Items.Add(trayStrategies);
+            trayMenu.Items.Add(trayService);
+            trayMenu.Items.Add(trayToggle);
+            trayMenu.Items.Add(new ToolStripMenuItem("Проверить пинг сервисов", null, delegate { StartProbe(); }));
+            trayMenu.Items.Add(new ToolStripMenuItem("Перезапустить Discord", null, delegate { RunTask(ProfileManager.RestartDiscord, "Перезапуск Discord"); }));
+            trayMenu.Items.Add(new ToolStripSeparator());
+            trayMenu.Items.Add(new ToolStripMenuItem("Выход", null, delegate { forceClose = true; Close(); }));
+            tray.ContextMenuStrip = trayMenu;
+
+            // Таймеры
+            logTimer = new System.Windows.Forms.Timer { Interval = 150 };
+            logTimer.Tick += delegate { FlushLog(); };
+            logTimer.Start();
+            Log.Message += delegate(string t, LogKind k) { AppendLog(t, k); };
+
+            probeAutoTimer = new System.Windows.Forms.Timer { Interval = 5 * 60 * 1000 };
+            probeAutoTimer.Tick += delegate { if (chkProbeAuto != null && chkProbeAuto.Checked) StartProbe(); };
+            probeAutoTimer.Start();
+
+            statusTimer = new System.Windows.Forms.Timer { Interval = 3000 };
+            statusTimer.Tick += delegate { RefreshStatus(); };
+            statusTimer.Start();
+
+            livePingTimer = new System.Windows.Forms.Timer { Interval = 5000 };
+            livePingTimer.Tick += delegate { TickLivePing(); };
+            livePingTimer.Start();
+
+            HandleCreated += delegate { Theme.ApplyTitleBar(this, Theme.Current); };
+            Load += OnFormLoad;
+            FormClosing += OnFormClosing;
+            Resize += delegate { if (WindowState == FormWindowState.Minimized) HideToTray(); };
+
+            ApplyTheme();
+            SwitchPage(Zapret.HasActiveVersion ? 0 : 3);
+        }
+
+        void OnFormLoad(object sender, EventArgs e)
+        {
+            Theme.ApplyTitleBar(this, Theme.Current);
+            Theme.ApplyNativeScrollbars(this, Theme.Current);
+            LoadAllUiState();
+            RefreshStatus();
+            if (particleOverlay != null) particleOverlay.SyncVisibility();
+            Log.Write("Zapret Manager запущен (активная версия: " + Zapret.LocalVersion + ").", LogKind.Info);
+
+            // Автозапуск обхода выполняется ТОЛЬКО если пользователь сам ранее включил обход
+            if (Settings.GetBool("BypassDesired", false) && Zapret.HasActiveVersion)
+            {
+                string savedStrat = Settings.Get("LastStrategy", "");
+                if (!string.IsNullOrEmpty(savedStrat))
+                {
+                    Task.Run(delegate
+                    {
+                        if (!Zapret.IsWinwsRunning())
+                        {
+                            Log.Write("Восстановление включённого состояния обхода (" + savedStrat + ")…", LogKind.Info);
+                            Zapret.StartBypass(savedStrat);
+                            BeginUi(RefreshStatus);
+                        }
+                    });
+                }
+            }
+
+            if (!startedInTray)
+            {
+                if (autoSelectOnStart && Zapret.HasActiveVersion)
+                {
+                    System.Windows.Forms.Timer t = new System.Windows.Forms.Timer { Interval = 600 };
+                    t.Tick += delegate { t.Stop(); t.Dispose(); StartSmartAutoSelect(fromWizard: true); };
+                    t.Start();
+                }
+                else
+                {
+                    System.Windows.Forms.Timer t = new System.Windows.Forms.Timer { Interval = 1500 };
+                    t.Tick += delegate { t.Stop(); t.Dispose(); StartProbe(); };
+                    t.Start();
+                }
+            }
+        }
+
+        // =================================================================
+        // Базовый каркас: Sidebar + Header + Content + StatusStrip
+        // =================================================================
+        void BuildLayout()
+        {
+            // Нижняя строка состояния
+            statusBar = new StatusStrip { SizingGrip = false };
+            statusLeft = new ToolStripStatusLabel("Готово") { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
+            statusRight = new ToolStripStatusLabel("Zapret: " + Zapret.LocalVersion);
+            statusBar.Items.Add(statusLeft);
+            statusBar.Items.Add(statusRight);
+
+            // Боковая панель
+            sidebarPanel = new ParticleHostPanel { Dock = DockStyle.Left, Width = 228, Padding = new Padding(0) };
+
+            sidebarHeader = new ParticleHostPanel { Dock = DockStyle.Top, Height = 112, Padding = new Padding(14, 14, 10, 8) };
+            pbBrand = new PictureBox
+            {
+                Location = new Point(16, 16),
+                Size = new Size(38, 38),
+                SizeMode = PictureBoxSizeMode.Zoom,
+                BackColor = Color.Transparent,
+                Image = AppIcons.GetBrandBitmap(38)
+            };
+            lblBrandTitle = RegisterPrimary(new Label
+            {
+                Text = "Zapret Manager",
+                Font = new Font("Segoe UI Semibold", 11f),
+                Location = new Point(62, 16),
+                Size = new Size(154, 22),
+                BackColor = Color.Transparent
+            });
+            lblBrandVer = RegisterSecondary(new Label
+            {
+                Text = "v" + Zapret.LocalVersion,
+                Font = new Font("Segoe UI", 8.5f),
+                Location = new Point(62, 38),
+                Size = new Size(154, 18),
+                BackColor = Color.Transparent
+            });
+            lblSideProbeSummary = RegisterSecondary(new Label
+            {
+                Text = "Доступно: …\nDiscord: …  •  YT/Google: …",
+                Font = new Font("Segoe UI", 8.1f),
+                Location = new Point(16, 66),
+                Size = new Size(198, 36),
+                BackColor = Color.Transparent
+            });
+            sidebarHeader.Controls.Add(pbBrand);
+            sidebarHeader.Controls.Add(lblBrandTitle);
+            sidebarHeader.Controls.Add(lblBrandVer);
+            sidebarHeader.Controls.Add(lblSideProbeSummary);
+
+            sidebarFooter = new ParticleHostPanel { Dock = DockStyle.Bottom, Height = 92, Padding = new Padding(12), Cursor = Cursors.Hand };
+            btnSidePower = new AnimatedPowerButton
+            {
+                Location = new Point(12, 16),
+                Size = new Size(38, 38)
+            };
+            lblSideStatus = RegisterPrimary(new Label
+            {
+                Text = "Проверка…",
+                Font = new Font("Segoe UI Semibold", 9.5f),
+                Location = new Point(56, 15),
+                Size = new Size(160, 20),
+                BackColor = Color.Transparent,
+                Cursor = Cursors.Hand
+            });
+            lblSideDetail = RegisterSecondary(new Label
+            {
+                Text = "",
+                Font = new Font("Segoe UI", 8.2f),
+                Location = new Point(56, 36),
+                Size = new Size(160, 44),
+                BackColor = Color.Transparent,
+                Cursor = Cursors.Hand
+            });
+            EventHandler toggleClick = delegate { ToggleBypassQuick(); };
+            sidebarFooter.Click += toggleClick;
+            btnSidePower.Click += toggleClick;
+            lblSideStatus.Click += toggleClick;
+            lblSideDetail.Click += toggleClick;
+            sidebarFooter.Controls.Add(btnSidePower);
+            sidebarFooter.Controls.Add(lblSideStatus);
+            sidebarFooter.Controls.Add(lblSideDetail);
+
+            sidebarNavPanel = new ParticleHostPanel { Dock = DockStyle.Fill, Padding = new Padding(10, 6, 10, 6), AutoScroll = true };
+            navIndicator = new Panel { Size = new Size(3, 24), Location = new Point(4, 15), BackColor = Theme.Current.Accent };
+            sidebarNavPanel.Controls.Add(navIndicator);
+            navAnimTimer = new System.Windows.Forms.Timer { Interval = 16 };
+            navAnimTimer.Tick += delegate
+            {
+                float diff = navIndicatorTargetY - navIndicatorY;
+                if (Math.Abs(diff) < 0.6f)
+                {
+                    navIndicatorY = navIndicatorTargetY;
+                    navIndicator.Top = (int)Math.Round(navIndicatorY);
+                    navAnimTimer.Stop();
+                }
+                else
+                {
+                    navIndicatorY += diff * 0.28f;
+                    navIndicator.Top = (int)Math.Round(navIndicatorY);
+                }
+            };
+
+            sidebarPanel.Controls.Add(sidebarNavPanel);
+            sidebarPanel.Controls.Add(sidebarFooter);
+            sidebarPanel.Controls.Add(sidebarHeader);
+
+            // Правая часть (Header + Content)
+            Panel rightWrap = new Panel { Dock = DockStyle.Fill };
+
+            headerPanel = new ParticleHostPanel { Dock = DockStyle.Top, Height = 68, Padding = new Padding(20, 12, 20, 10) };
+            lblPageTitle = RegisterPrimary(new Label
+            {
+                Text = "Обход",
+                Font = new Font("Segoe UI Semibold", 14.5f),
+                Location = new Point(22, 10),
+                AutoSize = true,
+                BackColor = Color.Transparent
+            });
+            lblPageSubtitle = RegisterSecondary(new Label
+            {
+                Text = "Управление стратегиями и фильтрами zapret-discord-youtube",
+                Font = new Font("Segoe UI", 8.8f),
+                Location = new Point(23, 39),
+                AutoSize = true,
+                BackColor = Color.Transparent
+            });
+
+            lblPillYouTube = new Label
+            {
+                Text = "YouTube: …",
+                Font = new Font("Segoe UI Semibold", 8.6f),
+                Size = new Size(124, 28),
+                TextAlign = ContentAlignment.MiddleCenter,
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                Cursor = Cursors.Hand
+            };
+            lblPillYouTube.Click += delegate { SwitchPage(1); StartProbe(); };
+
+            lblPillDiscord = new Label
+            {
+                Text = "Discord: …",
+                Font = new Font("Segoe UI Semibold", 8.6f),
+                Size = new Size(124, 28),
+                TextAlign = ContentAlignment.MiddleCenter,
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                Cursor = Cursors.Hand
+            };
+            lblPillDiscord.Click += delegate { SwitchPage(1); StartProbe(); };
+
+            headerPanel.Controls.Add(lblPageTitle);
+            headerPanel.Controls.Add(lblPageSubtitle);
+            headerPanel.Controls.Add(lblPillDiscord);
+            headerPanel.Controls.Add(lblPillYouTube);
+            headerPanel.Resize += delegate
+            {
+                lblPillYouTube.Location = new Point(headerPanel.ClientSize.Width - 144, 20);
+                lblPillDiscord.Location = new Point(headerPanel.ClientSize.Width - 276, 20);
+            };
+
+            contentHost = new ParticleHostPanel { Dock = DockStyle.Fill, Padding = new Padding(18, 12, 18, 14) };
+            particleOverlay = new ParticleOverlayForm(this, particles) { OverlayOpacity = 0.54f };
+
+            rightWrap.Controls.Add(contentHost);
+            rightWrap.Controls.Add(headerPanel);
+
+            Controls.Add(rightWrap);
+            Controls.Add(sidebarPanel);
+            Controls.Add(statusBar);
+        }
+
+        void BuildPages()
+        {
+            pageBypass = BuildBypassPage();
+            pageProbe = BuildProbePage();
+            pageLists = BuildListsPage();
+            pageVersions = BuildVersionsPage();
+            pageService = BuildServicePage();
+            pageSettings = BuildSettingsPage();
+            pageLog = BuildLogPage();
+        }
+
+        void RegisterNavPages()
+        {
+            AddNav("Обход", "Управление стратегиями, службой и фильтрами обхода", GlyphKind.Shield, pageBypass);
+            AddNav("Пинг и тест", "Проверка доступности Discord / YouTube и безопасное сравнение стратегий", GlyphKind.Pulse, pageProbe);
+            AddNav("Списки доменов", "Пользовательские домены для обхода и исключения", GlyphKind.Folder, pageLists);
+            AddNav("Версии Zapret", "Установка, переключение и автообновление релизов Flowseal", GlyphKind.Package, pageVersions);
+            AddNav("Служба и система", "Диагностика, Discord, hosts и перенос профиля настроек", GlyphKind.Service, pageService);
+            AddNav("Настройки", "Тема оформления, автозапуск и фоновый мониторинг", GlyphKind.Settings, pageSettings);
+            AddNav("Лог", "Подробный журнал операций и ошибок", GlyphKind.Terminal, pageLog);
+        }
+
+        void AddNav(string title, string subtitle, GlyphKind icon, Panel page)
+        {
+            int idx = navEntries.Count;
+            Button btn = new Button
+            {
+                Text = "   " + title,
+                Tag = "nav",
+                Dock = DockStyle.Top,
+                Height = 42,
+                FlatStyle = FlatStyle.Flat,
+                TextAlign = ContentAlignment.MiddleLeft,
+                ImageAlign = ContentAlignment.MiddleLeft,
+                TextImageRelation = TextImageRelation.ImageBeforeText,
+                Padding = new Padding(12, 0, 8, 0),
+                Font = new Font("Segoe UI Semibold", 9.5f),
+                Cursor = Cursors.Hand
+            };
+            btn.FlatAppearance.BorderSize = 0;
+            btn.Click += delegate { SwitchPage(idx); };
+
+            // В WinForms DockStyle.Top укладывает элементы снизу вверх — добавляем в обратном порядке через BringToFront
+            sidebarNavPanel.Controls.Add(btn);
+            btn.BringToFront();
+
+            page.Dock = DockStyle.Fill;
+            page.Visible = false;
+            if (page is ParticleHostPanel php) php.Particles = null;
+            contentHost.Controls.Add(page);
+
+            navEntries.Add(new NavEntry
+            {
+                Title = title,
+                Subtitle = subtitle,
+                Icon = icon,
+                Button = btn,
+                Page = page
+            });
+        }
+
+        void SwitchPage(int index)
+        {
+            if (index < 0 || index >= navEntries.Count) return;
+            currentPageIndex = index;
+            for (int i = 0; i < navEntries.Count; i++)
+            {
+                bool active = i == index;
+                navEntries[i].Page.Visible = active;
+                if (active)
+                {
+                    lblPageTitle.Text = navEntries[i].Title;
+                    lblPageSubtitle.Text = navEntries[i].Subtitle;
+                    Theme.ApplyNativeScrollbars(navEntries[i].Page, Theme.Current);
+                }
+            }
+            UpdateNavStyles();
+            if (index == 2) LoadUserListsIntoUi();
+            if (index == 3) RefreshVersionsList();
+            if (index == 4) RefreshServiceDetails();
+        }
+
+        void UpdateNavStyles()
+        {
+            ThemePalette p = Theme.Current;
+            for (int i = 0; i < navEntries.Count; i++)
+            {
+                NavEntry e = navEntries[i];
+                bool active = i == currentPageIndex;
+                e.Button.BackColor = active ? p.BgSelected : p.BgSidebar;
+                e.Button.ForeColor = active ? p.Accent : p.TextSecondary;
+                e.Button.FlatAppearance.MouseOverBackColor = active ? p.BgSelected : p.BgHover;
+                Image old = e.Button.Image;
+                e.Button.Image = AppIcons.RenderGlyph(e.Icon, 18, active ? p.Accent : p.TextSecondary);
+                if (old != null) old.Dispose();
+            }
+            if (navIndicator != null && currentPageIndex >= 0 && currentPageIndex < navEntries.Count)
+            {
+                Button activeBtn = navEntries[currentPageIndex].Button;
+                navIndicator.BackColor = p.Accent;
+                navIndicator.BringToFront();
+                navIndicatorTargetY = activeBtn.Top + (activeBtn.Height - navIndicator.Height) / 2f;
+                if (!navAnimTimer.Enabled) navAnimTimer.Start();
+            }
+        }
+
+        // =================================================================
+        // Страница 0: Обход
+        // =================================================================
+        Panel BuildBypassPage()
+        {
+            Panel page = new ParticleHostPanel { AutoScroll = true, Particles = particles };
+
+            // Карточка быстрого управления и статуса
+            Panel heroCard = RegisterCard(Theme.CreateCard(14));
+            heroCard.Dock = DockStyle.Top;
+            heroCard.Height = 136;
+
+            btnHeroPower = new AnimatedPowerButton
+            {
+                Location = new Point(14, 16),
+                Size = new Size(52, 52)
+            };
+            btnHeroPower.Click += delegate { ToggleBypassQuick(); };
+            lblHeroStatus = RegisterPrimary(new Label
+            {
+                Text = "Обход выключен",
+                Font = new Font("Segoe UI Semibold", 13f),
+                Location = new Point(76, 14),
+                Size = new Size(340, 26)
+            });
+            lblHeroDetail = RegisterSecondary(new Label
+            {
+                Text = "Выберите стратегию или запустите автоподбор.",
+                Font = new Font("Segoe UI", 8.8f),
+                Location = new Point(76, 42),
+                Size = new Size(420, 34)
+            });
+
+            btnSmartSelect = RegisterButton(Theme.CreateButton("Автоподбор лучшей стратегии", primary: true));
+            btnSmartSelect.Size = new Size(246, 38);
+            btnSmartSelect.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnSmartSelect.Click += delegate { StartSmartAutoSelect(fromWizard: false); };
+
+            FlowLayoutPanel actionRow = new FlowLayoutPanel
+            {
+                Location = new Point(14, 86),
+                Height = 40,
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                WrapContents = false,
+                FlowDirection = FlowDirection.LeftToRight
+            };
+            btnStart = RegisterButton(Theme.CreateButton("Запустить", customAccent: Color.FromArgb(22, 163, 74)));
+            btnStart.Width = 118;
+            btnStart.Click += delegate { StartSelectedStrategy(); };
+
+            btnStop = RegisterButton(Theme.CreateButton("Остановить", customAccent: Color.FromArgb(220, 38, 38)));
+            btnStop.Width = 118;
+            btnStop.Click += delegate { Settings.SetBool("BypassDesired", false); RunTask(() => { Zapret.StopBypass(); return true; }, "Остановка обхода"); };
+
+            btnRestart = RegisterButton(Theme.CreateButton("Перезапустить"));
+            btnRestart.Width = 128;
+            btnRestart.Click += delegate { RunTask(Zapret.Restart, "Перезапуск обхода"); };
+
+            btnInstall = RegisterButton(Theme.CreateButton("Установить службу"));
+            btnInstall.Width = 150;
+            btnInstall.Click += delegate
+            {
+                if (listStrategies.SelectedItem != null)
+                {
+                    Settings.SetBool("BypassDesired", true);
+                    RunTask(() => Zapret.InstallService((string)listStrategies.SelectedItem), "Установка службы");
+                }
+            };
+
+            btnRemove = RegisterButton(Theme.CreateButton("Удалить службу"));
+            btnRemove.Width = 136;
+            btnRemove.Click += delegate
+            {
+                if (Confirm("Удалить службу zapret и выгрузить WinDivert?"))
+                    RunTask(() => { Zapret.RemoveServices(); return true; }, "Удаление службы");
+            };
+
+            foreach (Button b in new[] { btnStart, btnStop, btnRestart, btnInstall, btnRemove })
+            {
+                b.Margin = new Padding(0, 0, 8, 0);
+                actionRow.Controls.Add(b);
+            }
+
+            heroCard.Controls.Add(btnHeroPower);
+            heroCard.Controls.Add(lblHeroStatus);
+            heroCard.Controls.Add(lblHeroDetail);
+            heroCard.Controls.Add(btnSmartSelect);
+            heroCard.Controls.Add(actionRow);
+            heroCard.Resize += delegate
+            {
+                btnSmartSelect.Location = new Point(heroCard.ClientSize.Width - btnSmartSelect.Width - 16, 18);
+                actionRow.Width = heroCard.ClientSize.Width - 28;
+            };
+
+            // Нижняя сетка: Стратегии слева, фильтры справа
+            TableLayoutPanel grid = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 2,
+                RowCount = 1,
+                Padding = new Padding(0, 12, 0, 0)
+            };
+            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 46f));
+            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 54f));
+            grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+
+            // Карточка стратегий
+            Panel stratCard = RegisterCard(Theme.CreateCard(14));
+            stratCard.Dock = DockStyle.Fill;
+            stratCard.Margin = new Padding(0, 0, 10, 0);
+
+            Label lblStratHead = RegisterPrimary(new Label
+            {
+                Text = "Стратегии обхода (general*.bat)",
+                Font = new Font("Segoe UI Semibold", 10f),
+                Dock = DockStyle.Top,
+                Height = 26
+            });
+            lblStrategyPath = RegisterSecondary(new Label
+            {
+                Text = "",
+                Font = new Font("Segoe UI", 8.2f),
+                Dock = DockStyle.Bottom,
+                Height = 24,
+                TextAlign = ContentAlignment.BottomLeft
+            });
+            listStrategies = new ListBox
+            {
+                Dock = DockStyle.Fill,
+                BorderStyle = BorderStyle.FixedSingle,
+                IntegralHeight = false,
+                Font = new Font("Segoe UI", 9.5f)
+            };
+            inputControls.Add(listStrategies);
+            listStrategies.SelectedIndexChanged += delegate { UpdateStrategyInfo(); };
+            listStrategies.DoubleClick += delegate
+            {
+                if (listStrategies.SelectedItem != null)
+                    StartSelectedStrategy();
+            };
+
+            stratCard.Controls.Add(listStrategies);
+            stratCard.Controls.Add(lblStratHead);
+            stratCard.Controls.Add(lblStrategyPath);
+
+            // Правая колонка с тремя карточками: Fake, GameFilter, IPSet
+            TableLayoutPanel rightCol = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 3,
+                Margin = new Padding(0)
+            };
+            rightCol.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            rightCol.RowStyles.Add(new RowStyle(SizeType.Absolute, 134f));
+            rightCol.RowStyles.Add(new RowStyle(SizeType.Absolute, 138f));
+            rightCol.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+
+            // Карточка Fake-файлов
+            Panel fakeCard = RegisterCard(Theme.CreateCard(12));
+            fakeCard.Dock = DockStyle.Fill;
+            fakeCard.Margin = new Padding(0, 0, 0, 10);
+            fakeCard.Controls.Add(RegisterPrimary(new Label { Text = "Активные fake-пакеты (ACTIVE_*.bin)", Font = new Font("Segoe UI Semibold", 9.8f), Location = new Point(12, 10), AutoSize = true }));
+            fakeCard.Controls.Add(RegisterSecondary(new Label { Text = "Discord UDP:", Location = new Point(12, 42), AutoSize = true }));
+            cmbFakeDiscord = new ComboBox { Location = new Point(108, 38), Width = 190, DropDownStyle = ComboBoxStyle.DropDownList };
+            inputControls.Add(cmbFakeDiscord);
+            fakeCard.Controls.Add(cmbFakeDiscord);
+            fakeCard.Controls.Add(RegisterSecondary(new Label { Text = "Game UDP:", Location = new Point(12, 76), AutoSize = true }));
+            cmbFakeGame = new ComboBox { Location = new Point(108, 72), Width = 190, DropDownStyle = ComboBoxStyle.DropDownList };
+            inputControls.Add(cmbFakeGame);
+            fakeCard.Controls.Add(cmbFakeGame);
+            btnApplyFakes = RegisterButton(Theme.CreateButton("Применить"));
+            btnApplyFakes.Location = new Point(310, 52);
+            btnApplyFakes.Size = new Size(106, 34);
+            btnApplyFakes.Click += delegate { ApplyFakes(); };
+            fakeCard.Controls.Add(btnApplyFakes);
+
+            // Карточка игрового фильтра
+            Panel gameCard = RegisterCard(Theme.CreateCard(12));
+            gameCard.Dock = DockStyle.Fill;
+            gameCard.Margin = new Padding(0, 0, 0, 10);
+            gameCard.Controls.Add(RegisterPrimary(new Label { Text = "Игровой фильтр портов", Font = new Font("Segoe UI Semibold", 9.8f), Location = new Point(12, 10), AutoSize = true }));
+            chkGameAll = RegisterCheck(new CheckBox { Text = "TCP + UDP", Location = new Point(12, 38), AutoSize = true });
+            chkGameTcp = RegisterCheck(new CheckBox { Text = "TCP", Location = new Point(110, 38), AutoSize = true });
+            chkGameUdp = RegisterCheck(new CheckBox { Text = "UDP", Location = new Point(170, 38), AutoSize = true });
+            chkGameAll.CheckedChanged += delegate { if (chkGameAll.Checked) { chkGameTcp.Checked = true; chkGameUdp.Checked = true; } };
+            gameCard.Controls.Add(chkGameAll);
+            gameCard.Controls.Add(chkGameTcp);
+            gameCard.Controls.Add(chkGameUdp);
+            gameCard.Controls.Add(RegisterSecondary(new Label { Text = "TCP:", Location = new Point(12, 72), AutoSize = true }));
+            txtTcp = new TextBox { Location = new Point(48, 69), Width = 104, Text = "1024-65535", BorderStyle = BorderStyle.FixedSingle };
+            inputControls.Add(txtTcp);
+            gameCard.Controls.Add(txtTcp);
+            gameCard.Controls.Add(RegisterSecondary(new Label { Text = "UDP:", Location = new Point(164, 72), AutoSize = true }));
+            txtUdp = new TextBox { Location = new Point(202, 69), Width = 104, Text = "1024-65535", BorderStyle = BorderStyle.FixedSingle };
+            inputControls.Add(txtUdp);
+            gameCard.Controls.Add(txtUdp);
+            btnGameApply = RegisterButton(Theme.CreateButton("Применить"));
+            btnGameApply.Location = new Point(316, 63);
+            btnGameApply.Size = new Size(100, 34);
+            btnGameApply.Click += delegate { ApplyGameFilter(); };
+            gameCard.Controls.Add(btnGameApply);
+
+            // Карточка IPSet
+            Panel ipsetCard = RegisterCard(Theme.CreateCard(12));
+            ipsetCard.Dock = DockStyle.Fill;
+            ipsetCard.Controls.Add(RegisterPrimary(new Label { Text = "IPSet-фильтр", Font = new Font("Segoe UI Semibold", 9.8f), Location = new Point(12, 10), AutoSize = true }));
+            cmbIpset = new ComboBox { Location = new Point(12, 40), Width = 230, DropDownStyle = ComboBoxStyle.DropDownList };
+            cmbIpset.Items.AddRange(new object[] { "loaded — только из списка", "none — не фильтровать", "any — фильтровать всё" });
+            inputControls.Add(cmbIpset);
+            ipsetCard.Controls.Add(cmbIpset);
+            btnIpsetApply = RegisterButton(Theme.CreateButton("Применить"));
+            btnIpsetApply.Location = new Point(252, 36);
+            btnIpsetApply.Size = new Size(104, 32);
+            btnIpsetApply.Click += delegate { ApplyIpset(); };
+            ipsetCard.Controls.Add(btnIpsetApply);
+            btnIpsetUpdate = RegisterButton(Theme.CreateButton("Обновить IPSet с GitHub"));
+            btnIpsetUpdate.Location = new Point(12, 78);
+            btnIpsetUpdate.Size = new Size(200, 32);
+            btnIpsetUpdate.Click += delegate { RunTask(Zapret.UpdateIpset, "Обновление IPSet"); };
+            ipsetCard.Controls.Add(btnIpsetUpdate);
+
+            rightCol.Controls.Add(fakeCard, 0, 0);
+            rightCol.Controls.Add(gameCard, 0, 1);
+            rightCol.Controls.Add(ipsetCard, 0, 2);
+
+            grid.Controls.Add(stratCard, 0, 0);
+            grid.Controls.Add(rightCol, 1, 0);
+
+            page.Controls.Add(grid);
+            page.Controls.Add(heroCard);
+            return page;
+        }
+
+        // =================================================================
+        // Страница 1: Пинг и тест
+        // =================================================================
+        Panel BuildProbePage()
+        {
+            Panel page = new ParticleHostPanel { Particles = particles };
+
+            Panel topBar = RegisterCard(Theme.CreateCard(10));
+            topBar.Dock = DockStyle.Top;
+            topBar.Height = 64;
+
+            btnProbeRun = RegisterButton(Theme.CreateButton("Проверить сейчас", primary: true));
+            btnProbeRun.Location = new Point(12, 14);
+            btnProbeRun.Size = new Size(162, 34);
+            btnProbeRun.Click += delegate { StartProbe(); };
+
+            btnProbeCancel = RegisterButton(Theme.CreateButton("Отмена"));
+            btnProbeCancel.Location = new Point(182, 14);
+            btnProbeCancel.Size = new Size(92, 34);
+            btnProbeCancel.Enabled = false;
+            btnProbeCancel.Click += delegate { StopProbe(); };
+
+            lblProbeSummary = RegisterPrimary(new Label
+            {
+                Text = "Готово к проверке",
+                Font = new Font("Segoe UI Semibold", 9.5f),
+                Location = new Point(286, 21),
+                AutoSize = true
+            });
+
+            topBar.Controls.Add(btnProbeRun);
+            topBar.Controls.Add(btnProbeCancel);
+            topBar.Controls.Add(lblProbeSummary);
+
+            // Нижняя карточка: сравнение стратегий (лаконично, без лишнего текста)
+            Panel compareCard = RegisterCard(Theme.CreateCard(12));
+            compareCard.Dock = DockStyle.Bottom;
+            compareCard.Height = 224;
+
+            btnCompareRun = RegisterButton(Theme.CreateButton("Сравнить стратегии", primary: true));
+            btnCompareRun.Location = new Point(12, 10);
+            btnCompareRun.Size = new Size(176, 32);
+            btnCompareRun.Click += delegate { StartSmartAutoSelect(fromWizard: false); };
+
+            btnCompareCancel = RegisterButton(Theme.CreateButton("Остановить"));
+            btnCompareCancel.Location = new Point(196, 10);
+            btnCompareCancel.Size = new Size(106, 32);
+            btnCompareCancel.Enabled = false;
+            btnCompareCancel.Click += delegate { if (compareCts != null) compareCts.Cancel(); };
+
+            btnCompareApply = RegisterButton(Theme.CreateButton("Применить выбранную", customAccent: Color.FromArgb(22, 163, 74)));
+            btnCompareApply.Location = new Point(310, 10);
+            btnCompareApply.Size = new Size(176, 32);
+            btnCompareApply.Enabled = false;
+            btnCompareApply.Click += delegate { ApplySelectedBenchmarkedStrategy(); };
+
+            lvStrategies = new ListView
+            {
+                Location = new Point(12, 52),
+                Size = new Size(760, 158),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom,
+                View = View.Details,
+                FullRowSelect = true,
+                MultiSelect = false,
+                BorderStyle = BorderStyle.FixedSingle,
+                HeaderStyle = ColumnHeaderStyle.Nonclickable
+            };
+            lvStrategies.Columns.Add("#", 42);
+            lvStrategies.Columns.Add("Стратегия", 230);
+            lvStrategies.Columns.Add("Discord", 84);
+            lvStrategies.Columns.Add("YouTube", 84);
+            lvStrategies.Columns.Add("Средняя задержка", 126);
+            lvStrategies.Columns.Add("Состояние", 160);
+            lvStrategies.SelectedIndexChanged += delegate { btnCompareApply.Enabled = lvStrategies.SelectedItems.Count > 0 && !busy; };
+            lvStrategies.DoubleClick += delegate { ApplySelectedBenchmarkedStrategy(); };
+            Theme.ConfigureThemedListView(lvStrategies);
+            inputControls.Add(lvStrategies);
+
+            compareCard.Controls.Add(btnCompareRun);
+            compareCard.Controls.Add(btnCompareCancel);
+            compareCard.Controls.Add(btnCompareApply);
+            compareCard.Controls.Add(lvStrategies);
+
+            // Основная таблица сервисов
+            Panel probeWrap = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 10, 0, 10), BackColor = Color.Transparent };
+            lvProbe = new ListView
+            {
+                Dock = DockStyle.Fill,
+                View = View.Details,
+                FullRowSelect = true,
+                MultiSelect = false,
+                ShowGroups = true,
+                BorderStyle = BorderStyle.FixedSingle,
+                HeaderStyle = ColumnHeaderStyle.Nonclickable
+            };
+            lvProbe.Columns.Add("Сервис", 170);
+            lvProbe.Columns.Add("Адрес", 220);
+            lvProbe.Columns.Add("IP", 118);
+            lvProbe.Columns.Add("ICMP Ping", 82);
+            lvProbe.Columns.Add("HTTPS", 98);
+            lvProbe.Columns.Add("Детали", 180);
+            Theme.ConfigureThemedListView(lvProbe);
+            inputControls.Add(lvProbe);
+            probeWrap.Controls.Add(lvProbe);
+
+            // Мини-график пинга (Sparkline)
+            Panel sparkWrap = new Panel { Dock = DockStyle.Top, Height = 86, Padding = new Padding(0, 10, 0, 0), BackColor = Color.Transparent };
+            sparkline = new PingSparklineControl { Dock = DockStyle.Fill };
+            sparkWrap.Controls.Add(sparkline);
+
+            page.Controls.Add(probeWrap);
+            page.Controls.Add(compareCard);
+            page.Controls.Add(sparkWrap);
+            page.Controls.Add(topBar);
+            return page;
+        }
+
+        // =================================================================
+        // Страница 2: Списки доменов
+        // =================================================================
+        Panel BuildListsPage()
+        {
+            Panel page = new ParticleHostPanel { Particles = particles };
+
+            lblListsHint = RegisterSecondary(new Label
+            {
+                Text = "Вписывайте по одному домену на строку (например: discord.com, youtube.com). При обновлении версии Zapret эти списки автоматически переносятся в новую версию. После сохранения перезапустите обход.",
+                Dock = DockStyle.Top,
+                Height = 38,
+                Font = new Font("Segoe UI", 8.8f)
+            });
+
+            TableLayoutPanel split = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 2,
+                RowCount = 1,
+                Padding = new Padding(0, 6, 0, 0)
+            };
+            split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+            split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+            split.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+
+            // Карточка 1: Сайты для обхода (list-general-user.txt)
+            Panel cardGen = RegisterCard(Theme.CreateCard(12));
+            cardGen.Dock = DockStyle.Fill;
+            cardGen.Margin = new Padding(0, 0, 8, 0);
+            Label lblGen = RegisterPrimary(new Label
+            {
+                Text = "Сайты для обхода (list-general-user.txt)",
+                Font = new Font("Segoe UI Semibold", 10f),
+                Dock = DockStyle.Top,
+                Height = 28
+            });
+            Panel genFoot = new Panel { Dock = DockStyle.Bottom, Height = 42, Padding = new Padding(0, 8, 0, 0) };
+            btnSaveGeneralUser = RegisterButton(Theme.CreateButton("Сохранить список", primary: true));
+            btnSaveGeneralUser.Location = new Point(0, 8);
+            btnSaveGeneralUser.Size = new Size(152, 32);
+            btnSaveGeneralUser.Click += delegate
+            {
+                if (ProfileManager.SaveUserList(ProfileManager.GeneralUserList, txtGeneralUser.Text))
+                    SetStatusText("Сохранён list-general-user.txt — перезапустите обход для применения");
+            };
+
+            Button btnAddPreset = RegisterButton(Theme.CreateButton("Добавить сервис ▾"));
+            btnAddPreset.Location = new Point(160, 8);
+            btnAddPreset.Size = new Size(162, 32);
+            btnAddPreset.Click += delegate
+            {
+                ServicePresetPopup popup = new ServicePresetPopup(preset =>
+                {
+                    int added;
+                    txtGeneralUser.Text = ServicePresets.MergeDomains(txtGeneralUser.Text, preset, out added);
+                    if (added > 0)
+                    {
+                        ProfileManager.SaveUserList(ProfileManager.GeneralUserList, txtGeneralUser.Text);
+                        SetStatusText(string.Format("Добавлено {0} дом. ({1}) — перезапустите обход", added, preset.Title));
+                    }
+                    else
+                    {
+                        SetStatusText("Все домены " + preset.Title + " уже есть в списке");
+                    }
+                });
+                popup.Show(btnAddPreset, new Point(0, btnAddPreset.Height + 2));
+            };
+
+            genFoot.Controls.Add(btnSaveGeneralUser);
+            genFoot.Controls.Add(btnAddPreset);
+
+            txtGeneralUser = new TextBox
+            {
+                Dock = DockStyle.Fill,
+                Multiline = true,
+                ScrollBars = ScrollBars.Both,
+                WordWrap = false,
+                Font = new Font("Consolas", 9.5f),
+                BorderStyle = BorderStyle.FixedSingle
+            };
+            inputControls.Add(txtGeneralUser);
+            cardGen.Controls.Add(txtGeneralUser);
+            cardGen.Controls.Add(lblGen);
+            cardGen.Controls.Add(genFoot);
+
+            // Карточка 2: Исключения из обхода (list-exclude-user.txt)
+            Panel cardExc = RegisterCard(Theme.CreateCard(12));
+            cardExc.Dock = DockStyle.Fill;
+            cardExc.Margin = new Padding(8, 0, 0, 0);
+            Label lblExc = RegisterPrimary(new Label
+            {
+                Text = "Исключения из обхода (list-exclude-user.txt)",
+                Font = new Font("Segoe UI Semibold", 10f),
+                Dock = DockStyle.Top,
+                Height = 28
+            });
+            Panel excFoot = new Panel { Dock = DockStyle.Bottom, Height = 42, Padding = new Padding(0, 8, 0, 0) };
+            btnSaveExcludeUser = RegisterButton(Theme.CreateButton("Сохранить исключения", primary: true));
+            btnSaveExcludeUser.Size = new Size(180, 32);
+            btnSaveExcludeUser.Click += delegate
+            {
+                if (ProfileManager.SaveUserList(ProfileManager.ExcludeUserList, txtExcludeUser.Text))
+                    SetStatusText("Сохранён list-exclude-user.txt — перезапустите обход для применения");
+            };
+            excFoot.Controls.Add(btnSaveExcludeUser);
+
+            txtExcludeUser = new TextBox
+            {
+                Dock = DockStyle.Fill,
+                Multiline = true,
+                ScrollBars = ScrollBars.Both,
+                WordWrap = false,
+                Font = new Font("Consolas", 9.5f),
+                BorderStyle = BorderStyle.FixedSingle
+            };
+            inputControls.Add(txtExcludeUser);
+            cardExc.Controls.Add(txtExcludeUser);
+            cardExc.Controls.Add(lblExc);
+            cardExc.Controls.Add(excFoot);
+
+            split.Controls.Add(cardGen, 0, 0);
+            split.Controls.Add(cardExc, 1, 0);
+
+            page.Controls.Add(split);
+            page.Controls.Add(lblListsHint);
+            return page;
+        }
+
+        // =================================================================
+        // Страница 3: Версии Zapret (независимость + Flowseal + Автообновление)
+        // =================================================================
+        Panel BuildVersionsPage()
+        {
+            Panel page = new ParticleHostPanel { Particles = particles };
+
+            Panel topCard = RegisterCard(Theme.CreateCard(14));
+            topCard.Dock = DockStyle.Top;
+            topCard.Height = 148;
+
+            topCard.Controls.Add(RegisterPrimary(new Label
+            {
+                Text = "Оригинальный zapret-discord-youtube от Flowseal",
+                Font = new Font("Segoe UI Semibold", 10.5f),
+                Location = new Point(14, 12),
+                AutoSize = true
+            }));
+
+            lnkFlowseal = new LinkLabel
+            {
+                Text = Zapret.ReleasesUrl,
+                Location = new Point(14, 36),
+                AutoSize = true,
+                Font = new Font("Segoe UI", 9.2f)
+            };
+            lnkFlowseal.LinkClicked += delegate { OpenUrl(Zapret.ReleasesUrl); };
+            topCard.Controls.Add(lnkFlowseal);
+
+            FlowLayoutPanel btnRow = new FlowLayoutPanel
+            {
+                Location = new Point(14, 66),
+                Size = new Size(760, 40),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                WrapContents = false
+            };
+
+            btnVerAutoUpdate = RegisterButton(Theme.CreateButton("Автообновление с GitHub", primary: true));
+            btnVerAutoUpdate.Width = 210;
+            btnVerAutoUpdate.Margin = new Padding(0, 0, 8, 0);
+            btnVerAutoUpdate.Click += delegate { RunGitHubAutoUpdate(); };
+
+            btnVerAddArchive = RegisterButton(Theme.CreateButton("Добавить версию (архив .zip)"));
+            btnVerAddArchive.Width = 210;
+            btnVerAddArchive.Margin = new Padding(0, 0, 8, 0);
+            btnVerAddArchive.Click += delegate { AddVersionFromArchive(); };
+
+            btnVerAddFolder = RegisterButton(Theme.CreateButton("Добавить папку"));
+            btnVerAddFolder.Width = 138;
+            btnVerAddFolder.Margin = new Padding(0, 0, 8, 0);
+            btnVerAddFolder.Click += delegate { AddVersionFromFolder(); };
+
+            btnRow.Controls.Add(btnVerAutoUpdate);
+            btnRow.Controls.Add(btnVerAddArchive);
+            btnRow.Controls.Add(btnVerAddFolder);
+            topCard.Controls.Add(btnRow);
+
+            pbUpdate = new ProgressBar
+            {
+                Location = new Point(14, 114),
+                Size = new Size(240, 14),
+                Visible = false
+            };
+            lblUpdateStatus = RegisterSecondary(new Label
+            {
+                Text = "Скачайте архив с GitHub Flowseal и нажмите «Добавить версию», либо используйте «Автообновление».",
+                Location = new Point(14, 112),
+                Size = new Size(740, 22),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                Font = new Font("Segoe UI", 8.5f)
+            });
+            topCard.Controls.Add(pbUpdate);
+            topCard.Controls.Add(lblUpdateStatus);
+
+            // Список установленных версий
+            Panel listWrap = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 12, 0, 10) };
+            lvVersions = new ListView
+            {
+                Dock = DockStyle.Fill,
+                View = View.Details,
+                FullRowSelect = true,
+                MultiSelect = false,
+                BorderStyle = BorderStyle.FixedSingle,
+                HeaderStyle = ColumnHeaderStyle.Nonclickable
+            };
+            lvVersions.Columns.Add("Версия", 210);
+            lvVersions.Columns.Add("Стратегий", 85);
+            lvVersions.Columns.Add("Статус", 100);
+            lvVersions.Columns.Add("Путь", 380);
+            lvVersions.DoubleClick += delegate { ActivateSelectedVersion(); };
+            Theme.ConfigureThemedListView(lvVersions);
+            inputControls.Add(lvVersions);
+            listWrap.Controls.Add(lvVersions);
+
+            // Кнопки управления версиями
+            FlowLayoutPanel foot = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Bottom,
+                Height = 44,
+                Padding = new Padding(0, 4, 0, 0)
+            };
+            btnVerActivate = RegisterButton(Theme.CreateButton("Сделать активной", customAccent: Color.FromArgb(22, 163, 74)));
+            btnVerActivate.Width = 160;
+            btnVerActivate.Margin = new Padding(0, 0, 8, 0);
+            btnVerActivate.Click += delegate { ActivateSelectedVersion(); };
+
+            btnVerOpenDir = RegisterButton(Theme.CreateButton("Открыть папку"));
+            btnVerOpenDir.Width = 135;
+            btnVerOpenDir.Margin = new Padding(0, 0, 8, 0);
+            btnVerOpenDir.Click += delegate
+            {
+                ZapretVersionInfo v = SelectedVersionInfo();
+                if (v != null) OpenDir(v.Path);
+            };
+
+            btnVerDelete = RegisterButton(Theme.CreateButton("Удалить версию"));
+            btnVerDelete.Width = 140;
+            btnVerDelete.Margin = new Padding(0, 0, 8, 0);
+            btnVerDelete.Click += delegate { DeleteSelectedVersion(); };
+
+            btnVerRefresh = RegisterButton(Theme.CreateButton("Обновить список"));
+            btnVerRefresh.Width = 140;
+            btnVerRefresh.Click += delegate { RefreshVersionsList(); };
+
+            foot.Controls.Add(btnVerActivate);
+            foot.Controls.Add(btnVerOpenDir);
+            foot.Controls.Add(btnVerDelete);
+            foot.Controls.Add(btnVerRefresh);
+
+            page.Controls.Add(listWrap);
+            page.Controls.Add(foot);
+            page.Controls.Add(topCard);
+            return page;
+        }
+
+        // =================================================================
+        // Страница 4: Служба и система
+        // =================================================================
+        Panel BuildServicePage()
+        {
+            Panel page = new ParticleHostPanel { AutoScroll = true, Particles = particles };
+
+            // Карточка 1: Служба zapret (полноценное управление)
+            Panel cardSvc = RegisterCard(Theme.CreateCard(14));
+            cardSvc.Dock = DockStyle.Top;
+            cardSvc.Height = 166;
+            cardSvc.Controls.Add(RegisterPrimary(new Label { Text = "Состояние службы Windows (zapret)", Font = new Font("Segoe UI Semibold", 10.2f), Location = new Point(14, 12), AutoSize = true }));
+            lblServiceDetails = RegisterSecondary(new Label { Location = new Point(14, 40), Size = new Size(740, 72), Font = new Font("Segoe UI", 9.2f) });
+            cardSvc.Controls.Add(lblServiceDetails);
+
+            FlowLayoutPanel svcBtns = new FlowLayoutPanel
+            {
+                Location = new Point(14, 118),
+                Size = new Size(760, 38),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                WrapContents = false
+            };
+
+            Button btnSvcInstall = RegisterButton(Theme.CreateButton("Установить службу", primary: true));
+            btnSvcInstall.Width = 152;
+            btnSvcInstall.Margin = new Padding(0, 0, 8, 0);
+            btnSvcInstall.Click += delegate
+            {
+                string strat = listStrategies.SelectedItem as string ?? Settings.Get("LastStrategy", "");
+                if (string.IsNullOrEmpty(strat)) { Warn("Сначала выберите стратегию на вкладке «Обход»."); return; }
+                RunTask(() => Zapret.InstallService(strat), "Установка службы (" + strat + ")");
+            };
+
+            Button btnSvcRestart = RegisterButton(Theme.CreateButton("Перезапустить"));
+            btnSvcRestart.Width = 128;
+            btnSvcRestart.Margin = new Padding(0, 0, 8, 0);
+            btnSvcRestart.Click += delegate { RunTask(Zapret.Restart, "Перезапуск службы"); };
+
+            btnSvcStop = RegisterButton(Theme.CreateButton("Остановить"));
+            btnSvcStop.Width = 114;
+            btnSvcStop.Margin = new Padding(0, 0, 8, 0);
+            btnSvcStop.Click += delegate { Settings.SetBool("BypassDesired", false); RunTask(() => { Zapret.StopBypass(); return true; }, "Остановка службы"); };
+
+            Button btnSvcRemove = RegisterButton(Theme.CreateButton("Удалить службу"));
+            btnSvcRemove.Width = 136;
+            btnSvcRemove.Margin = new Padding(0, 0, 8, 0);
+            btnSvcRemove.Click += delegate
+            {
+                if (Confirm("Удалить службу zapret и выгрузить WinDivert?"))
+                    RunTask(() => { Zapret.RemoveServices(); return true; }, "Удаление службы");
+            };
+
+            btnSvcRefresh = RegisterButton(Theme.CreateButton("Обновить статус"));
+            btnSvcRefresh.Width = 138;
+            btnSvcRefresh.Click += delegate { RefreshServiceDetails(); RefreshStatus(); };
+
+            svcBtns.Controls.Add(btnSvcInstall);
+            svcBtns.Controls.Add(btnSvcRestart);
+            svcBtns.Controls.Add(btnSvcStop);
+            svcBtns.Controls.Add(btnSvcRemove);
+            svcBtns.Controls.Add(btnSvcRefresh);
+            cardSvc.Controls.Add(svcBtns);
+
+            // Карточка 2: Диагностика, hosts и Discord
+            Panel spacer1 = new Panel { Dock = DockStyle.Top, Height = 12 };
+            Panel cardTools = RegisterCard(Theme.CreateCard(14));
+            cardTools.Dock = DockStyle.Top;
+            cardTools.Height = 148;
+            cardTools.Controls.Add(RegisterPrimary(new Label { Text = "Системные инструменты и Discord", Font = new Font("Segoe UI Semibold", 10.2f), Location = new Point(14, 12), AutoSize = true }));
+
+            FlowLayoutPanel toolsFlow = new FlowLayoutPanel { Location = new Point(14, 44), Size = new Size(760, 44), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
+            btnSvcDiag = RegisterButton(Theme.CreateButton("Диагностика"));
+            btnSvcDiag.Width = 124;
+            btnSvcDiag.Margin = new Padding(0, 0, 8, 0);
+            btnSvcDiag.Click += delegate { RunDiagnostics(); };
+
+            btnSvcTests = RegisterButton(Theme.CreateButton("Тесты (PowerShell)"));
+            btnSvcTests.Width = 152;
+            btnSvcTests.Margin = new Padding(0, 0, 8, 0);
+            btnSvcTests.Click += delegate { RunTask(() => { Zapret.OpenTests(); return true; }, "Тесты"); };
+
+            btnSvcHosts = RegisterButton(Theme.CreateButton("Обновить hosts"));
+            btnSvcHosts.Width = 136;
+            btnSvcHosts.Margin = new Padding(0, 0, 8, 0);
+            btnSvcHosts.Click += delegate { RunTask(() => { Zapret.UpdateHosts(); return true; }, "Обновление hosts"); };
+
+            btnSvcRestartDiscord = RegisterButton(Theme.CreateButton("Перезапустить Discord", primary: true));
+            btnSvcRestartDiscord.Width = 178;
+            btnSvcRestartDiscord.Margin = new Padding(0, 0, 8, 0);
+            btnSvcRestartDiscord.Click += delegate { RunTask(ProfileManager.RestartDiscord, "Перезапуск Discord"); };
+
+            btnSvcCache = RegisterButton(Theme.CreateButton("Очистить кэш Discord"));
+            btnSvcCache.Width = 166;
+            btnSvcCache.Click += delegate { ClearCache(); };
+
+            toolsFlow.Controls.Add(btnSvcDiag);
+            toolsFlow.Controls.Add(btnSvcTests);
+            toolsFlow.Controls.Add(btnSvcHosts);
+            toolsFlow.Controls.Add(btnSvcRestartDiscord);
+            toolsFlow.Controls.Add(btnSvcCache);
+            cardTools.Controls.Add(toolsFlow);
+            cardTools.Controls.Add(RegisterSecondary(new Label
+            {
+                Text = "После смены стратегии нажмите «Перезапустить Discord», чтобы клиент быстро переподключился с новыми параметрами.",
+                Location = new Point(14, 98),
+                Size = new Size(740, 32),
+                Font = new Font("Segoe UI", 8.5f)
+            }));
+
+            // Карточка 3: Профиль настроек (Экспорт / Импорт)
+            Panel spacer2 = new Panel { Dock = DockStyle.Top, Height = 12 };
+            Panel cardProfile = RegisterCard(Theme.CreateCard(14));
+            cardProfile.Dock = DockStyle.Top;
+            cardProfile.Height = 124;
+            cardProfile.Controls.Add(RegisterPrimary(new Label { Text = "Экспорт и импорт профиля настроек", Font = new Font("Segoe UI Semibold", 10.2f), Location = new Point(14, 12), AutoSize = true }));
+            cardProfile.Controls.Add(RegisterSecondary(new Label
+            {
+                Text = "Сохраняет выбранную стратегию, игровой фильтр, IPSet, тему и пользовательские списки доменов в один JSON-файл.",
+                Location = new Point(14, 38),
+                Size = new Size(740, 22),
+                Font = new Font("Segoe UI", 8.6f)
+            }));
+
+            btnProfileExport = RegisterButton(Theme.CreateButton("Экспорт профиля (.json)"));
+            btnProfileExport.Location = new Point(14, 70);
+            btnProfileExport.Size = new Size(188, 34);
+            btnProfileExport.Click += delegate { ExportProfileUi(); };
+
+            btnProfileImport = RegisterButton(Theme.CreateButton("Импорт профиля (.json)"));
+            btnProfileImport.Location = new Point(210, 70);
+            btnProfileImport.Size = new Size(188, 34);
+            btnProfileImport.Click += delegate { ImportProfileUi(); };
+
+            cardProfile.Controls.Add(btnProfileExport);
+            cardProfile.Controls.Add(btnProfileImport);
+
+            page.Controls.Add(cardProfile);
+            page.Controls.Add(spacer2);
+            page.Controls.Add(cardTools);
+            page.Controls.Add(spacer1);
+            page.Controls.Add(cardSvc);
+            return page;
+        }
+
+        // =================================================================
+        // Страница 5: Настройки (4 темы + Автозапуск + Папки)
+        // =================================================================
+        Panel BuildSettingsPage()
+        {
+            Panel page = new ParticleHostPanel { AutoScroll = true, Particles = particles };
+
+            // Карточка выбора темы (4 варианта)
+            Panel cardTheme = RegisterCard(Theme.CreateCard(14));
+            cardTheme.Dock = DockStyle.Top;
+            cardTheme.Height = 122;
+            cardTheme.Controls.Add(RegisterPrimary(new Label { Text = "Тема оформления", Font = new Font("Segoe UI Semibold", 10.2f), Location = new Point(14, 12), AutoSize = true }));
+            cardTheme.Controls.Add(RegisterSecondary(new Label { Text = "Переключается мгновенно и сохраняется между запусками.", Location = new Point(14, 36), AutoSize = true, Font = new Font("Segoe UI", 8.6f) }));
+
+            FlowLayoutPanel themeFlow = new FlowLayoutPanel
+            {
+                Location = new Point(14, 66),
+                Size = new Size(760, 40),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                WrapContents = false
+            };
+
+            btnThemeDark = RegisterButton(Theme.CreateButton("Тёмная"));
+            btnThemeDark.Width = 110;
+            btnThemeDark.Margin = new Padding(0, 0, 8, 0);
+            btnThemeDark.Click += delegate { SwitchTheme(AppThemeMode.Dark); };
+
+            btnThemeLight = RegisterButton(Theme.CreateButton("Светлая"));
+            btnThemeLight.Width = 110;
+            btnThemeLight.Margin = new Padding(0, 0, 8, 0);
+            btnThemeLight.Click += delegate { SwitchTheme(AppThemeMode.Light); };
+
+            btnThemeNeuralDark = RegisterButton(Theme.CreateButton("Нейросеть (Тёмная)"));
+            btnThemeNeuralDark.Width = 166;
+            btnThemeNeuralDark.Margin = new Padding(0, 0, 8, 0);
+            btnThemeNeuralDark.Click += delegate { SwitchTheme(AppThemeMode.NeuralDark); };
+
+            btnThemeNeuralLight = RegisterButton(Theme.CreateButton("Нейросеть (Светлая)"));
+            btnThemeNeuralLight.Width = 172;
+            btnThemeNeuralLight.Click += delegate { SwitchTheme(AppThemeMode.NeuralLight); };
+
+            themeFlow.Controls.Add(btnThemeDark);
+            themeFlow.Controls.Add(btnThemeLight);
+            themeFlow.Controls.Add(btnThemeNeuralDark);
+            themeFlow.Controls.Add(btnThemeNeuralLight);
+            cardTheme.Controls.Add(themeFlow);
+
+            // Карточка настроек темы «Нейросеть»
+            Panel spacerNeural = new Panel { Dock = DockStyle.Top, Height = 12 };
+            Panel cardNeural = RegisterCard(Theme.CreateCard(14));
+            cardNeural.Dock = DockStyle.Top;
+            cardNeural.Height = 178;
+            cardNeural.Controls.Add(RegisterPrimary(new Label { Text = "Настройки темы «Нейросеть»", Font = new Font("Segoe UI Semibold", 10.2f), Location = new Point(14, 12), AutoSize = true }));
+
+            cardNeural.Controls.Add(RegisterSecondary(new Label { Text = "Количество точек:", Location = new Point(14, 48), Size = new Size(155, 22) }));
+            trkNeuralCount = new TrackBar { Location = new Point(172, 42), Size = new Size(250, 32), Minimum = 15, Maximum = 80, TickStyle = TickStyle.None, Value = 46 };
+            lblNeuralCountVal = RegisterPrimary(new Label { Text = "46", Location = new Point(430, 48), Size = new Size(56, 22) });
+            trkNeuralCount.Scroll += delegate { ApplyNeuralSliders(save: true); };
+
+            cardNeural.Controls.Add(RegisterSecondary(new Label { Text = "Прозрачность оверлея:", Location = new Point(14, 86), Size = new Size(155, 22) }));
+            trkNeuralOpacity = new TrackBar { Location = new Point(172, 80), Size = new Size(250, 32), Minimum = 15, Maximum = 90, TickStyle = TickStyle.None, Value = 54 };
+            lblNeuralOpacityVal = RegisterPrimary(new Label { Text = "54%", Location = new Point(430, 86), Size = new Size(56, 22) });
+            trkNeuralOpacity.Scroll += delegate { ApplyNeuralSliders(save: true); };
+
+            cardNeural.Controls.Add(RegisterSecondary(new Label { Text = "Радиус курсора:", Location = new Point(14, 124), Size = new Size(155, 22) }));
+            trkNeuralRadius = new TrackBar { Location = new Point(172, 118), Size = new Size(250, 32), Minimum = 60, Maximum = 200, TickStyle = TickStyle.None, Value = 115 };
+            lblNeuralRadiusVal = RegisterPrimary(new Label { Text = "115 px", Location = new Point(430, 124), Size = new Size(64, 22) });
+            trkNeuralRadius.Scroll += delegate { ApplyNeuralSliders(save: true); };
+
+            Button btnNeuralReset = RegisterButton(Theme.CreateButton("Сбросить"));
+            btnNeuralReset.Location = new Point(512, 80);
+            btnNeuralReset.Size = new Size(104, 32);
+            btnNeuralReset.Click += delegate
+            {
+                trkNeuralCount.Value = 46;
+                trkNeuralOpacity.Value = 54;
+                trkNeuralRadius.Value = 115;
+                ApplyNeuralSliders(save: true);
+            };
+
+            cardNeural.Controls.Add(trkNeuralCount);
+            cardNeural.Controls.Add(lblNeuralCountVal);
+            cardNeural.Controls.Add(trkNeuralOpacity);
+            cardNeural.Controls.Add(lblNeuralOpacityVal);
+            cardNeural.Controls.Add(trkNeuralRadius);
+            cardNeural.Controls.Add(lblNeuralRadiusVal);
+            cardNeural.Controls.Add(btnNeuralReset);
+
+            // Карточка поведения
+            Panel spacer1 = new Panel { Dock = DockStyle.Top, Height = 12 };
+            Panel cardBehavior = RegisterCard(Theme.CreateCard(14));
+            cardBehavior.Dock = DockStyle.Top;
+            cardBehavior.Height = 178;
+            cardBehavior.Controls.Add(RegisterPrimary(new Label { Text = "Автозапуск и мониторинг", Font = new Font("Segoe UI Semibold", 10.2f), Location = new Point(14, 12), AutoSize = true }));
+
+            chkAutostart = RegisterCheck(new CheckBox
+            {
+                Text = "Запускать Zapret Manager в трее при входе в Windows",
+                Location = new Point(14, 44),
+                AutoSize = true
+            });
+            chkAutostart.CheckedChanged += delegate
+            {
+                if (suppressSettingEvents) return;
+                bool on = chkAutostart.Checked;
+                Task.Run(() => Zapret.SetAutostart(on, Application.ExecutablePath));
+            };
+
+            chkAutoUpdate = RegisterCheck(new CheckBox
+            {
+                Text = "Проверять обновления zapret-discord-youtube при запуске",
+                Location = new Point(14, 74),
+                AutoSize = true
+            });
+            chkAutoUpdate.CheckedChanged += delegate
+            {
+                if (suppressSettingEvents) return;
+                Zapret.SetAutoUpdate(chkAutoUpdate.Checked);
+            };
+
+            chkProbeAuto = RegisterCheck(new CheckBox
+            {
+                Text = "Автоматически проверять пинг каждые 5 минут в трее",
+                Location = new Point(14, 104),
+                AutoSize = true
+            });
+            chkProbeAuto.CheckedChanged += delegate
+            {
+                if (suppressSettingEvents) return;
+                Settings.SetBool("ProbeEvery5Min", chkProbeAuto.Checked);
+            };
+
+            chkWatchdog = RegisterCheck(new CheckBox
+            {
+                Text = "Умный Watchdog: предлагать рабочую стратегию через уведомление Windows при сбое обхода",
+                Location = new Point(14, 134),
+                AutoSize = true
+            });
+            chkWatchdog.CheckedChanged += delegate
+            {
+                if (suppressSettingEvents) return;
+                Settings.SetBool("SmartWatchdog", chkWatchdog.Checked);
+            };
+
+            cardBehavior.Controls.Add(chkAutostart);
+            cardBehavior.Controls.Add(chkAutoUpdate);
+            cardBehavior.Controls.Add(chkProbeAuto);
+            cardBehavior.Controls.Add(chkWatchdog);
+
+            // Карточка папок и справки
+            Panel spacer2 = new Panel { Dock = DockStyle.Top, Height = 12 };
+            Panel cardDirs = RegisterCard(Theme.CreateCard(14));
+            cardDirs.Dock = DockStyle.Top;
+            cardDirs.Height = 104;
+            cardDirs.Controls.Add(RegisterPrimary(new Label { Text = "Служебные папки и информация", Font = new Font("Segoe UI Semibold", 10.2f), Location = new Point(14, 12), AutoSize = true }));
+
+            FlowLayoutPanel dirFlow = new FlowLayoutPanel { Location = new Point(14, 46), Size = new Size(740, 40), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
+            btnOpenAppDir = RegisterButton(Theme.CreateButton("Папка программы"));
+            btnOpenAppDir.Width = 148;
+            btnOpenAppDir.Margin = new Padding(0, 0, 8, 0);
+            btnOpenAppDir.Click += delegate { OpenDir(Zapret.AppBaseDir); };
+
+            btnOpenDataDir = RegisterButton(Theme.CreateButton("Папка версий и данных"));
+            btnOpenDataDir.Width = 176;
+            btnOpenDataDir.Margin = new Padding(0, 0, 8, 0);
+            btnOpenDataDir.Click += delegate { Directory.CreateDirectory(Zapret.ManagerDataDir); OpenDir(Zapret.ManagerDataDir); };
+
+            btnOpenLogsDir = RegisterButton(Theme.CreateButton("Папка логов"));
+            btnOpenLogsDir.Width = 124;
+            btnOpenLogsDir.Margin = new Padding(0, 0, 8, 0);
+            btnOpenLogsDir.Click += delegate { Directory.CreateDirectory(Zapret.LogsDir); OpenDir(Zapret.LogsDir); };
+
+            btnAbout = RegisterButton(Theme.CreateButton("О программе"));
+            btnAbout.Width = 124;
+            btnAbout.Click += delegate { ShowAbout(); };
+
+            dirFlow.Controls.Add(btnOpenAppDir);
+            dirFlow.Controls.Add(btnOpenDataDir);
+            dirFlow.Controls.Add(btnOpenLogsDir);
+            dirFlow.Controls.Add(btnAbout);
+            cardDirs.Controls.Add(dirFlow);
+
+            page.Controls.Add(cardDirs);
+            page.Controls.Add(spacer2);
+            page.Controls.Add(cardBehavior);
+            page.Controls.Add(spacer1);
+            page.Controls.Add(cardNeural);
+            page.Controls.Add(spacerNeural);
+            page.Controls.Add(cardTheme);
+            return page;
+        }
+
+        // =================================================================
+        // Страница 6: Лог
+        // =================================================================
+        Panel BuildLogPage()
+        {
+            Panel page = new ParticleHostPanel { Particles = particles };
+            Panel bar = new Panel { Dock = DockStyle.Top, Height = 44, Padding = new Padding(0, 0, 0, 8) };
+
+            btnLogSave = RegisterButton(Theme.CreateButton("Сохранить в файл…"));
+            btnLogSave.Location = new Point(0, 0);
+            btnLogSave.Size = new Size(156, 32);
+            btnLogSave.Click += delegate { SaveLog(); };
+
+            btnLogClear = RegisterButton(Theme.CreateButton("Очистить"));
+            btnLogClear.Location = new Point(164, 0);
+            btnLogClear.Size = new Size(104, 32);
+            btnLogClear.Click += delegate { txtLog.Clear(); };
+
+            bar.Controls.Add(btnLogSave);
+            bar.Controls.Add(btnLogClear);
+
+            txtLog = new RichTextBox
+            {
+                Dock = DockStyle.Fill,
+                ReadOnly = true,
+                BorderStyle = BorderStyle.FixedSingle,
+                Font = new Font("Consolas", 9.2f),
+                WordWrap = false,
+                ScrollBars = RichTextBoxScrollBars.Both,
+                DetectUrls = false
+            };
+
+            page.Controls.Add(txtLog);
+            page.Controls.Add(bar);
+            return page;
+        }
+
+        // =================================================================
+        // Темизация (Dark / Light)
+        // =================================================================
+        void SwitchTheme(AppThemeMode mode)
+        {
+            Theme.SetMode(mode);
+            ApplyTheme();
+            Log.Write("Тема интерфейса изменена: " + mode, LogKind.Info);
+        }
+
+        void ApplyTheme()
+        {
+            ThemePalette p = Theme.Current;
+            Theme.ApplyTitleBar(this, p);
+            Theme.ApplyNativeScrollbars(this, p);
+
+            BackColor = p.BgMain;
+            ForeColor = p.TextPrimary;
+
+            sidebarPanel.BackColor = p.BgSidebar;
+            sidebarHeader.BackColor = p.BgSidebar;
+            sidebarNavPanel.BackColor = p.BgSidebar;
+            sidebarFooter.BackColor = p.BgSidebar;
+
+            headerPanel.BackColor = p.BgMain;
+            contentHost.BackColor = p.BgMain;
+
+            statusBar.BackColor = p.BgSidebar;
+            statusBar.ForeColor = p.TextSecondary;
+            statusLeft.ForeColor = p.TextSecondary;
+            statusRight.ForeColor = p.TextMuted;
+
+            foreach (NavEntry e in navEntries)
+                e.Page.BackColor = p.BgMain;
+
+            foreach (Panel c in cardPanels)
+            {
+                c.BackColor = p.BgCard;
+                c.Invalidate();
+            }
+
+            foreach (Label l in primaryLabels) l.ForeColor = p.TextPrimary;
+            foreach (Label l in secondaryLabels) l.ForeColor = p.TextSecondary;
+            foreach (CheckBox cb in allCheckBoxes) cb.ForeColor = p.TextPrimary;
+
+            foreach (Control inp in inputControls)
+            {
+                inp.BackColor = p.BgInput;
+                inp.ForeColor = p.TextPrimary;
+            }
+
+            if (txtLog != null)
+            {
+                txtLog.BackColor = p.LogBg;
+                txtLog.ForeColor = p.TextPrimary;
+            }
+
+            if (lnkFlowseal != null)
+            {
+                lnkFlowseal.LinkColor = p.Accent;
+                lnkFlowseal.ActiveLinkColor = p.AccentHover;
+                lnkFlowseal.VisitedLinkColor = p.Accent;
+            }
+
+            // Кнопки переключения темы подсвечиваем активным акцентом
+            if (btnThemeDark != null && btnThemeLight != null)
+            {
+                btnThemeDark.Tag = p.Mode == AppThemeMode.Dark ? "primary" : "secondary";
+                btnThemeLight.Tag = p.Mode == AppThemeMode.Light ? "primary" : "secondary";
+                if (btnThemeNeuralDark != null) btnThemeNeuralDark.Tag = p.Mode == AppThemeMode.NeuralDark ? "primary" : "secondary";
+                if (btnThemeNeuralLight != null) btnThemeNeuralLight.Tag = p.Mode == AppThemeMode.NeuralLight ? "primary" : "secondary";
+            }
+
+            if (p.HasParticles)
+            {
+                bool wasEnabled = particles.Enabled;
+                particles.PointColor = p.ParticlePoint;
+                particles.LineColor = p.ParticleLine;
+                particles.CursorLineColor = p.ParticleCursor;
+                particles.Resize(ClientSize.Width, ClientSize.Height);
+                if (!wasEnabled) particles.ResetFadeIn();
+                particles.Start();
+                if (particleOverlay != null)
+                {
+                    ApplyNeuralSliders(save: false);
+                    particleOverlay.SyncVisibility();
+                }
+            }
+            else
+            {
+                particles.Pause();
+                if (particleOverlay != null) particleOverlay.SyncVisibility();
+            }
+
+            if (trkNeuralCount != null) trkNeuralCount.BackColor = p.BgCard;
+            if (trkNeuralOpacity != null) trkNeuralOpacity.BackColor = p.BgCard;
+            if (trkNeuralRadius != null) trkNeuralRadius.BackColor = p.BgCard;
+
+            foreach (Button b in allButtons) Theme.StyleButton(b, p);
+            if (lvProbe != null) lvProbe.Invalidate();
+            if (lvStrategies != null) lvStrategies.Invalidate();
+            if (lvVersions != null) lvVersions.Invalidate();
+            if (sparkline != null) sparkline.Invalidate();
+            UpdateNavStyles();
+            UpdatePingPills();
+        }
+
+        void ApplyNeuralSliders(bool save)
+        {
+            if (trkNeuralCount == null || trkNeuralOpacity == null || trkNeuralRadius == null) return;
+            int cnt = trkNeuralCount.Value;
+            int pct = trkNeuralOpacity.Value;
+            int rad = trkNeuralRadius.Value;
+
+            lblNeuralCountVal.Text = cnt.ToString();
+            lblNeuralOpacityVal.Text = pct + "%";
+            lblNeuralRadiusVal.Text = rad + " px";
+
+            particles.MaxParticles = cnt;
+            particles.MaxCursorDistance = rad;
+            particles.Resize(ClientSize.Width, ClientSize.Height);
+            if (particleOverlay != null)
+                particleOverlay.OverlayOpacity = pct / 100f;
+
+            if (save)
+            {
+                Settings.Set("NeuralCount", cnt.ToString());
+                Settings.Set("NeuralOpacity", pct.ToString());
+                Settings.Set("NeuralRadius", rad.ToString());
+            }
+        }
+
+        // =================================================================
+        // Загрузка состояния в UI
+        // =================================================================
+        void LoadAllUiState()
+        {
+            suppressSettingEvents = true;
+            try
+            {
+                lblBrandVer.Text = "Zapret: " + Zapret.LocalVersion;
+                statusRight.Text = "Zapret: " + Zapret.LocalVersion;
+
+                RefreshStrategies();
+                RefreshVersionsList();
+                RefreshServiceDetails();
+                LoadUserListsIntoUi();
+
+                cmbFakeDiscord.Items.Clear();
+                cmbFakeGame.Items.Clear();
+                if (Zapret.HasActiveVersion)
+                {
+                    string curD = Zapret.CurrentFake("ACTIVE_DISCORD_UDP.bin");
+                    string curG = Zapret.CurrentFake("ACTIVE_GAME_UDP.bin");
+                    foreach (string f in Zapret.FakeFiles())
+                    {
+                        cmbFakeDiscord.Items.Add(f);
+                        cmbFakeGame.Items.Add(f);
+                    }
+                    int sd = cmbFakeDiscord.Items.IndexOf(curD);
+                    int sg = cmbFakeGame.Items.IndexOf(curG);
+                    if (sd < 0 && cmbFakeDiscord.Items.Count > 0) sd = 0;
+                    if (sg < 0 && cmbFakeGame.Items.Count > 0) sg = 0;
+                    if (sd >= 0) cmbFakeDiscord.SelectedIndex = sd;
+                    if (sg >= 0) cmbFakeGame.SelectedIndex = sg;
+
+                    GameFilter g = Zapret.LoadGameFilter();
+                    chkGameAll.Checked = g.Mode == "all";
+                    chkGameTcp.Checked = g.Mode == "all" || g.Mode == "tcp";
+                    chkGameUdp.Checked = g.Mode == "all" || g.Mode == "udp";
+                    txtTcp.Text = g.TcpRange;
+                    txtUdp.Text = g.UdpRange;
+
+                    string st = Zapret.IpsetStatus();
+                    cmbIpset.SelectedIndex = st == "loaded" ? 0 : st == "none" ? 1 : 2;
+                    chkAutoUpdate.Checked = Zapret.AutoUpdateEnabled();
+                }
+
+                chkProbeAuto.Checked = Settings.GetBool("ProbeEvery5Min", false);
+                if (chkWatchdog != null) chkWatchdog.Checked = Settings.GetBool("SmartWatchdog", true);
+                if (trkNeuralCount != null)
+                {
+                    int c; if (int.TryParse(Settings.Get("NeuralCount", "46"), out c)) trkNeuralCount.Value = Math.Max(trkNeuralCount.Minimum, Math.Min(trkNeuralCount.Maximum, c));
+                    int o; if (int.TryParse(Settings.Get("NeuralOpacity", "54"), out o)) trkNeuralOpacity.Value = Math.Max(trkNeuralOpacity.Minimum, Math.Min(trkNeuralOpacity.Maximum, o));
+                    int r; if (int.TryParse(Settings.Get("NeuralRadius", "115"), out r)) trkNeuralRadius.Value = Math.Max(trkNeuralRadius.Minimum, Math.Min(trkNeuralRadius.Maximum, r));
+                    ApplyNeuralSliders(save: false);
+                }
+                BuildProbeList();
+            }
+            finally
+            {
+                suppressSettingEvents = false;
+            }
+        }
+
+        void LoadUserListsIntoUi()
+        {
+            if (txtGeneralUser == null || txtExcludeUser == null) return;
+            txtGeneralUser.Text = ProfileManager.ReadUserList(ProfileManager.GeneralUserList);
+            txtExcludeUser.Text = ProfileManager.ReadUserList(ProfileManager.ExcludeUserList);
+        }
+
+        // =================================================================
+        // Статус обхода, трей и пинг-индикаторы
+        // =================================================================
+        void RefreshStatus()
+        {
+            Task.Run(delegate
+            {
+                StatusInfo st;
+                try { st = Zapret.GetStatus(); }
+                catch { return; }
+                if (IsDisposed) return;
+                BeginUi(delegate { UpdateStatusUi(st); });
+            });
+        }
+
+        void UpdateStatusUi(StatusInfo st)
+        {
+            bool running = st.WinwsRunning;
+            string strategy = Zapret.CurrentStrategy(st);
+            TrayIconState iconState = busy ? TrayIconState.Busy : (running ? TrayIconState.Running : TrayIconState.Stopped);
+
+            if (btnHeroPower != null) btnHeroPower.SetState(iconState);
+            if (btnSidePower != null) btnSidePower.SetState(iconState);
+
+            ThemePalette p = Theme.Current;
+            if (!Zapret.HasActiveVersion)
+            {
+                lblHeroStatus.Text = "Версия Zapret не выбрана";
+                lblHeroStatus.ForeColor = p.Warning;
+                lblHeroDetail.Text = "Перейдите во вкладку «Версии Zapret», чтобы скачать релиз Flowseal или добавить архив.";
+                lblSideStatus.Text = "Нет версии Zapret";
+                lblSideStatus.ForeColor = p.Warning;
+                lblSideDetail.Text = "Добавьте версию";
+            }
+            else if (running)
+            {
+                lblHeroStatus.Text = "Обход работает";
+                lblHeroStatus.ForeColor = p.Success;
+                lblHeroDetail.Text = "Стратегия: " + (strategy.Length > 0 ? strategy : "не определена") +
+                    "  •  " + (st.ServiceInstalled ? "Служба Windows (" + st.ServiceState + ")" : "Автономный режим");
+                lblSideStatus.Text = "Обход активен";
+                lblSideStatus.ForeColor = p.Success;
+                lblSideDetail.Text = (strategy.Length > 0 ? strategy : "winws.exe") +
+                    (IsAdmin() ? "" : "\nНет прав админа!");
+            }
+            else
+            {
+                lblHeroStatus.Text = "Обход выключен";
+                lblHeroStatus.ForeColor = p.Danger;
+                lblHeroDetail.Text = (strategy.Length > 0 ? "Выбранная стратегия: " + strategy : "Выберите стратегию или запустите автоподбор") +
+                    (IsAdmin() ? "" : "  •  Запустите от имени администратора для службы");
+                lblSideStatus.Text = "Обход выключен";
+                lblSideStatus.ForeColor = p.Danger;
+                lblSideDetail.Text = IsAdmin() ? "Готов к запуску" : "Без прав админа";
+            }
+
+            bool hasVer = Zapret.HasActiveVersion;
+            btnStart.Enabled = hasVer && !running && !busy;
+            btnStop.Enabled = running && !busy;
+            btnRestart.Enabled = hasVer && !busy;
+            btnInstall.Enabled = hasVer && !busy && listStrategies.SelectedItem != null;
+            btnRemove.Enabled = !busy && st.ServiceInstalled && !running;
+            btnSmartSelect.Enabled = hasVer && !busy;
+
+            lblBrandVer.Text = "Zapret: " + Zapret.LocalVersion;
+            statusRight.Text = "Zapret: " + Zapret.LocalVersion;
+
+            if (tray != null)
+            {
+                tray.Icon = AppIcons.GetTrayIcon(iconState);
+                trayToggle.Text = running ? "Остановить обход" : "Запустить обход";
+                trayService.Text = st.ServiceInstalled
+                    ? "Удалить службу zapret (" + st.ServiceState + ")"
+                    : "Установить службу (автозапуск)";
+                UpdateTrayTooltip(running, strategy);
+            }
+        }
+
+        void UpdateTrayTooltip(bool running, string strategy)
+        {
+            if (tray == null) return;
+            string shortStrat = string.IsNullOrEmpty(strategy) ? "" : strategy.Replace("general ", "").Trim();
+            StringBuilder sb = new StringBuilder();
+            sb.Append("Zapret: ").Append(running ? "ВКЛ" : "ВЫКЛ");
+            if (shortStrat.Length > 0) sb.Append(" (").Append(shortStrat).Append(")");
+            if (hasPingSnapshot)
+            {
+                sb.Append(" | DC:");
+                sb.Append(lastDiscordOk && lastDiscordMs >= 0 ? lastDiscordMs + "ms" : "×");
+                sb.Append(" YT:");
+                sb.Append(lastYouTubeOk && lastYouTubeMs >= 0 ? lastYouTubeMs + "ms" : "×");
+            }
+            string tip = sb.ToString();
+            if (tip.Length > 63) tip = tip.Substring(0, 63);
+            tray.Text = tip;
+        }
+
+        void UpdatePingPills()
+        {
+            ThemePalette p = Theme.Current;
+            ApplyPillStyle(lblPillDiscord, "Discord", hasPingSnapshot, lastDiscordOk, lastDiscordMs, p);
+            ApplyPillStyle(lblPillYouTube, "YouTube", hasPingSnapshot, lastYouTubeOk, lastYouTubeMs, p);
+        }
+
+        static void ApplyPillStyle(Label pill, string name, bool ready, bool ok, long ms, ThemePalette p)
+        {
+            if (pill == null) return;
+            pill.BackColor = p.BgCard;
+            if (!ready)
+            {
+                pill.Text = name + ": …";
+                pill.ForeColor = p.TextMuted;
+            }
+            else if (ok)
+            {
+                pill.Text = name + ": " + (ms >= 0 ? ms + " мс" : "OK");
+                pill.ForeColor = ms > 250 ? p.Warning : p.Success;
+            }
+            else
+            {
+                pill.Text = name + ": нет";
+                pill.ForeColor = p.Danger;
+            }
+        }
+
+        // =================================================================
+        // Управление стратегиями и фильтрами
+        // =================================================================
+        void RefreshStrategies()
+        {
+            string prev = listStrategies.SelectedItem as string ?? Settings.Get("LastStrategy", "");
+            List<string> sorted = StrategyStats.SortStrategies(Zapret.Strategies());
+            listStrategies.BeginUpdate();
+            listStrategies.Items.Clear();
+            foreach (string s in sorted) listStrategies.Items.Add(s);
+            listStrategies.EndUpdate();
+            int idx = listStrategies.Items.IndexOf(prev);
+            if (idx < 0 && listStrategies.Items.Count > 0) idx = 0;
+            if (idx >= 0) listStrategies.SelectedIndex = idx;
+            UpdateStrategyInfo();
+        }
+
+        void UpdateStrategyInfo()
+        {
+            string s = listStrategies.SelectedItem as string;
+            if (s == null)
+            {
+                lblStrategyPath.Text = "Стратегии не найдены";
+                return;
+            }
+            StrategyStatEntry st = StrategyStats.Get(s);
+            lblStrategyPath.Text = st != null && st.HasData
+                ? s + ".bat   •   " + st.FormatSummary()
+                : "Файл: " + s + ".bat";
+        }
+
+        void RebuildTrayStrategiesMenu()
+        {
+            if (trayStrategies == null) return;
+            trayStrategies.DropDownItems.Clear();
+            if (!Zapret.HasActiveVersion)
+            {
+                ToolStripMenuItem empty = new ToolStripMenuItem("Нет активной версии Zapret") { Enabled = false };
+                trayStrategies.DropDownItems.Add(empty);
+                return;
+            }
+
+            List<string> sorted = StrategyStats.SortStrategies(Zapret.Strategies());
+            if (sorted.Count == 0)
+            {
+                ToolStripMenuItem empty = new ToolStripMenuItem("Стратегии не найдены") { Enabled = false };
+                trayStrategies.DropDownItems.Add(empty);
+                return;
+            }
+
+            string active = Settings.Get("LastStrategy", "");
+            foreach (string s in sorted)
+            {
+                string stratName = s;
+                StrategyStatEntry stat = StrategyStats.Get(stratName);
+                string label = stat != null && stat.HasData
+                    ? stratName + "   [" + stat.FormatSummary() + "]"
+                    : stratName;
+                ToolStripMenuItem item = new ToolStripMenuItem(label)
+                {
+                    Checked = string.Equals(stratName, active, StringComparison.OrdinalIgnoreCase)
+                };
+                item.Click += delegate { ApplyStrategyByName(stratName); };
+                trayStrategies.DropDownItems.Add(item);
+            }
+        }
+
+        void StartSelectedStrategy()
+        {
+            string strat = listStrategies.SelectedItem as string ?? Settings.Get("LastStrategy", "");
+            if (string.IsNullOrEmpty(strat))
+            {
+                Warn("Выберите стратегию в списке.");
+                return;
+            }
+            Settings.Set("LastStrategy", strat);
+            Settings.SetBool("BypassDesired", true);
+            RunTask(() => Zapret.StartBypass(strat), "Запуск " + strat);
+        }
+
+        void ApplyFakes()
+        {
+            string d = cmbFakeDiscord.SelectedItem as string;
+            string g = cmbFakeGame.SelectedItem as string;
+            if (d == null || g == null) return;
+            bool ok = Zapret.ApplyFake("ACTIVE_DISCORD_UDP.bin", d) & Zapret.ApplyFake("ACTIVE_GAME_UDP.bin", g);
+            if (ok) Log.Write("Fake-файлы применены. Перезапустите обход.", LogKind.Info);
+        }
+
+        void ApplyGameFilter()
+        {
+            string tcp = Zapret.ValidateRange(txtTcp.Text);
+            string udp = Zapret.ValidateRange(txtUdp.Text);
+            if (chkGameTcp.Checked && tcp == null) { Warn("Неверный диапазон TCP."); return; }
+            if (chkGameUdp.Checked && udp == null) { Warn("Неверный диапазон UDP."); return; }
+            GameFilter g = Zapret.LoadGameFilter();
+            g.Mode = chkGameAll.Checked ? "all" : chkGameTcp.Checked && chkGameUdp.Checked ? "all" : chkGameTcp.Checked ? "tcp" : chkGameUdp.Checked ? "udp" : "disabled";
+            if (tcp != null) g.TcpRange = tcp;
+            if (udp != null) g.UdpRange = udp;
+            try
+            {
+                Zapret.SaveGameFilter(g);
+                Log.Write("Игровой фильтр сохранён: " + g.Mode + ", TCP " + g.TcpRange + ", UDP " + g.UdpRange, LogKind.Ok);
+            }
+            catch (Exception ex) { Log.Write("Ошибка сохранения: " + ex.Message, LogKind.Err); }
+        }
+
+        void ApplyIpset()
+        {
+            string status = cmbIpset.SelectedIndex == 0 ? "loaded" : cmbIpset.SelectedIndex == 1 ? "none" : "any";
+            if (Zapret.SetIpset(status))
+                Log.Write("Режим IPSet изменён. Перезапустите обход.", LogKind.Info);
+        }
+
+        // =================================================================
+        // Проверка пинга и доступности сервисов
+        // =================================================================
+        void BuildProbeList(IList<ProbeTarget> targets = null)
+        {
+            if (targets == null) targets = NetworkProbe.AllTargets();
+            lvProbe.BeginUpdate();
+            lvProbe.Items.Clear();
+            lvProbe.Groups.Clear();
+            Dictionary<string, ListViewGroup> groups = new Dictionary<string, ListViewGroup>();
+            foreach (ProbeTarget t in targets)
+            {
+                if (!groups.ContainsKey(t.Group))
+                {
+                    ListViewGroup g = new ListViewGroup(t.Group);
+                    lvProbe.Groups.Add(g);
+                    groups[t.Group] = g;
+                }
+                ListViewItem it = new ListViewItem(new string[] { t.Name, t.Address, "", "…", "…", "" }, groups[t.Group]);
+                it.Tag = t;
+                lvProbe.Items.Add(it);
+            }
+            lvProbe.EndUpdate();
+        }
+
+        void StartProbe()
+        {
+            if (probeCts != null) return;
+            List<ProbeTarget> targets = NetworkProbe.AllTargets();
+            if (targets.Count == 0) return;
+
+            BuildProbeList(targets);
+            probeCts = new CancellationTokenSource();
+            CancellationToken token = probeCts.Token;
+            btnProbeRun.Enabled = false;
+            btnProbeCancel.Enabled = true;
+            lblProbeSummary.Text = "Проверка… 0 / " + targets.Count;
+            lblProbeSummary.ForeColor = Theme.Current.TextPrimary;
+
+            int total = targets.Count;
+            int ok = 0, done = 0;
+
+            Action<ProbeResult> report = delegate(ProbeResult r)
+            {
+                if (IsDisposed) return;
+                BeginUi(delegate
+                {
+                    if (token.IsCancellationRequested) return;
+                    ApplyProbeResult(r);
+                    done++;
+                    if (ProbeReachable(r)) ok++;
+                    lblProbeSummary.Text = "Проверка… " + done + " / " + total + "  (доступно: " + ok + ")";
+                });
+            };
+
+            Task.Run(async delegate
+            {
+                List<ProbeResult> all;
+                try { all = await NetworkProbe.RunAsync(targets, report, token).ConfigureAwait(false); }
+                catch { all = null; }
+                BeginUi(delegate { EndProbe(all, total); });
+            });
+        }
+
+        void TickLivePing()
+        {
+            if (IsDisposed || !Visible || WindowState == FormWindowState.Minimized) return;
+            if (livePingBusy || probeCts != null || compareCts != null || busy) return;
+
+            List<ProbeTarget> all = NetworkProbe.AllTargets();
+            List<ProbeTarget> pair = new List<ProbeTarget>(2);
+            foreach (ProbeTarget t in all)
+            {
+                if (t.Name == "DiscordMain" || t.Name == "YouTubeWeb")
+                    pair.Add(t);
+            }
+            if (pair.Count == 0) return;
+
+            livePingBusy = true;
+            Task.Run(async delegate
+            {
+                try
+                {
+                    List<ProbeResult> res = await NetworkProbe.RunAsync(pair, null, CancellationToken.None).ConfigureAwait(false);
+                    long dcMs = -1, ytMs = -1;
+                    bool dcOk = false, ytOk = false;
+                    foreach (ProbeResult r in res)
+                    {
+                        bool good = ProbeReachable(r);
+                        long ms = r.PingOk && r.PingMs >= 0 ? r.PingMs : r.HttpMs;
+                        if (r.Target.Name == "DiscordMain") { dcOk = good; dcMs = ms; }
+                        else if (r.Target.Name == "YouTubeWeb") { ytOk = good; ytMs = ms; }
+                    }
+                    BeginUi(delegate
+                    {
+                        hasPingSnapshot = true;
+                        lastDiscordOk = dcOk;
+                        lastDiscordMs = dcMs;
+                        lastYouTubeOk = ytOk;
+                        lastYouTubeMs = ytMs;
+                        UpdatePingPills();
+                        if (sparkline != null) sparkline.AddSample(dcMs, dcOk, ytMs, ytOk);
+                    });
+                }
+                catch { }
+                finally { livePingBusy = false; }
+            });
+        }
+
+        void StopProbe()
+        {
+            if (probeCts != null) probeCts.Cancel();
+        }
+
+        static bool ProbeReachable(ProbeResult r)
+        {
+            return r.Target != null && (r.Target.PingOnly ? r.PingOk : r.HttpOk);
+        }
+
+        void ApplyProbeResult(ProbeResult r)
+        {
+            if (r == null || r.Target == null) return;
+            ListViewItem it = null;
+            foreach (ListViewItem i in lvProbe.Items)
+            {
+                if (ReferenceEquals(i.Tag, r.Target)) { it = i; break; }
+                ProbeTarget t = i.Tag as ProbeTarget;
+                if (t != null && string.Equals(t.Name, r.Target.Name, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(t.Address, r.Target.Address, StringComparison.OrdinalIgnoreCase))
+                {
+                    it = i;
+                    break;
+                }
+            }
+            if (it == null) return;
+            it.SubItems[2].Text = r.Ip ?? "";
+            it.SubItems[3].Text = r.PingOk ? r.PingMs + " мс" : (r.Target.PingOnly ? "нет" : "—");
+            it.SubItems[4].Text = r.Target.PingOnly ? "—" : (r.HttpOk ? "OK (" + r.HttpMs + " мс)" : "нет");
+            it.SubItems[5].Text = r.Detail ?? "";
+            bool good = ProbeReachable(r);
+            it.ForeColor = good ? Theme.Current.Success : Theme.Current.Danger;
+        }
+
+        void EndProbe(List<ProbeResult> all, int total)
+        {
+            if (probeCts != null) { probeCts.Dispose(); probeCts = null; }
+            btnProbeRun.Enabled = true;
+            btnProbeCancel.Enabled = false;
+
+            if (all == null)
+            {
+                lblProbeSummary.Text = "Проверка прервана";
+                return;
+            }
+
+            int ok = 0, okDiscord = 0, nDiscord = 0, okYouTube = 0, nYouTube = 0, okGoogle = 0, nGoogle = 0;
+            bool discordBad = false, googleBad = false;
+            long dcMs = -1, ytMs = -1;
+            long pingSum = 0; int pingCnt = 0;
+            bool dcOk = false, ytOk = false;
+
+            foreach (ProbeResult r in all)
+            {
+                ApplyProbeResult(r);
+                bool good = ProbeReachable(r);
+                if (good)
+                {
+                    ok++;
+                    long m = r.PingOk && r.PingMs >= 0 ? r.PingMs : r.HttpMs;
+                    if (m >= 0) { pingSum += m; pingCnt++; }
+                }
+                string g = r.Target.Group ?? "";
+                if (g.StartsWith("Discord", StringComparison.OrdinalIgnoreCase))
+                {
+                    nDiscord++;
+                    if (good) okDiscord++;
+                    if (r.Target.Name == "DiscordMain")
+                    {
+                        dcOk = good;
+                        dcMs = r.PingOk ? r.PingMs : r.HttpMs;
+                    }
+                    if (r.Target.Name == "DiscordMain" || r.Target.Name == "DiscordCDN") { if (!good) discordBad = true; }
+                }
+                else if (g.StartsWith("YouTube", StringComparison.OrdinalIgnoreCase))
+                {
+                    nYouTube++;
+                    nGoogle++;
+                    if (good) { okYouTube++; okGoogle++; }
+                    if (r.Target.Name == "YouTubeWeb")
+                    {
+                        ytOk = good;
+                        ytMs = r.PingOk ? r.PingMs : r.HttpMs;
+                    }
+                    if (r.Target.Name == "YouTubeWeb") { if (!good) googleBad = true; }
+                }
+                else if (g.StartsWith("Google", StringComparison.OrdinalIgnoreCase))
+                {
+                    nGoogle++;
+                    if (good) okGoogle++;
+                    if (r.Target.Name == "GoogleMain") { if (!good) googleBad = true; }
+                }
+            }
+
+            // Сохраняем живую статистику для текущей активной стратегии
+            string activeStrat = Settings.Get("LastStrategy", "");
+            if (!string.IsNullOrEmpty(activeStrat) && Zapret.IsWinwsRunning())
+            {
+                long avg = pingCnt > 0 ? pingSum / pingCnt : -1;
+                StrategyStats.Record(activeStrat, okYouTube, nYouTube, okDiscord, nDiscord, avg);
+                UpdateStrategyInfo();
+            }
+
+            hasPingSnapshot = true;
+            lastDiscordOk = dcOk || okDiscord > 0;
+            lastDiscordMs = dcMs;
+            lastYouTubeOk = ytOk || okGoogle > 0;
+            lastYouTubeMs = ytMs;
+            UpdatePingPills();
+            if (sparkline != null) sparkline.AddSample(lastDiscordMs, lastDiscordOk, lastYouTubeMs, lastYouTubeOk);
+
+            ThemePalette p = Theme.Current;
+            lblProbeSummary.Text = string.Format("Доступно: {0}/{1}   •   Discord: {2}/{3}   •   YouTube/Google: {4}/{5}",
+                ok, all.Count, okDiscord, nDiscord, okGoogle, nGoogle);
+            lblProbeSummary.ForeColor = ok == all.Count ? p.Success : (ok == 0 ? p.Danger : p.Warning);
+            if (lblSideProbeSummary != null)
+            {
+                lblSideProbeSummary.Text = string.Format("Доступно: {0}/{1}\nDiscord: {2}/{3}  •  YT/Google: {4}/{5}",
+                    ok, all.Count, okDiscord, nDiscord, okGoogle, nGoogle);
+            }
+            if (lvProbe != null) lvProbe.Invalidate();
+
+            DateTime now = DateTime.Now;
+            if (chkProbeAuto.Checked && lastProbeTotal > 0)
+            {
+                if (lastProbeOk > 0) NotifyIfBecameUnavailable("Discord", discordBad, now);
+                NotifyIfBecameUnavailable("YouTube/Google", googleBad, now);
+            }
+            lastProbeOk = ok;
+            lastProbeTotal = all.Count;
+            EvaluateWatchdog(all);
+            RefreshStatus();
+        }
+
+        void EvaluateWatchdog(List<ProbeResult> all)
+        {
+            if (chkWatchdog == null || !chkWatchdog.Checked) return;
+            if (!Zapret.HasActiveVersion || busy || watchdogRunning) return;
+
+            WatchdogReport rep = SmartWatchdog.Evaluate(all);
+            if (rep.Verdict == WatchdogVerdict.InternetDown)
+            {
+                watchdogFailStreak = 0;
+                Log.Write("Watchdog: " + rep.Reason + " — смена стратегии не предлагается.", LogKind.Info);
+                return;
+            }
+            if (rep.Verdict == WatchdogVerdict.AllHealthy)
+            {
+                watchdogFailStreak = 0;
+                return;
+            }
+
+            watchdogFailStreak++;
+            bool confirmedByDiscordLogs = rep.Verdict == WatchdogVerdict.BypassFailureDiscordLogs;
+            if (!confirmedByDiscordLogs && watchdogFailStreak < 2) return;
+            if ((DateTime.Now - lastWatchdogNotify).TotalMinutes < 20) return;
+
+            watchdogRunning = true;
+            lastWatchdogNotify = DateTime.Now;
+            Log.Write("Watchdog: " + rep.Reason + " — тихий поиск рабочей стратегии…", LogKind.Warn);
+
+            Task.Run(async delegate
+            {
+                string active = Settings.Get("LastStrategy", "");
+                List<string> candidates = StrategyStats.SortStrategies(Zapret.Strategies());
+                List<ProbeTarget> keyTargets = KeyTargets();
+                string bestFound = null;
+                const int PortStart = 58200;
+                const int PortEnd = 58299;
+
+                try
+                {
+                    int tried = 0;
+                    foreach (string name in candidates)
+                    {
+                        if (string.Equals(name, active, StringComparison.OrdinalIgnoreCase)) continue;
+                        if (tried++ >= 8) break; // проверяем до 8 лучших кандидатов, чтобы не затягивать
+
+                        Process proc = null;
+                        try
+                        {
+                            proc = Zapret.StartIsolatedTestProcess(name, PortStart, PortEnd);
+                            if (proc == null) continue;
+                            await Task.Delay(650).ConfigureAwait(false);
+                            if (proc.HasExited) continue;
+
+                            List<ProbeResult> res = await NetworkProbe.QuickIsolatedAsync(keyTargets, PortStart, PortEnd, CancellationToken.None).ConfigureAwait(false);
+                            int dcOk = 0, dcTot = 0, ytOk = 0, ytTot = 0;
+                            long sumMs = 0; int msCnt = 0;
+                            foreach (ProbeResult r in res)
+                            {
+                                bool g = ProbeReachable(r);
+                                string grp = r.Target.Group ?? "";
+                                if (grp.StartsWith("Discord", StringComparison.OrdinalIgnoreCase)) { dcTot++; if (g) dcOk++; }
+                                else if (grp.StartsWith("YouTube", StringComparison.OrdinalIgnoreCase)) { ytTot++; if (g) ytOk++; }
+                                if (g)
+                                {
+                                    long m = r.PingOk && r.PingMs >= 0 ? r.PingMs : r.HttpMs;
+                                    if (m >= 0) { sumMs += m; msCnt++; }
+                                }
+                            }
+                            StrategyStats.Record(name, ytOk, ytTot, dcOk, dcTot, msCnt > 0 ? sumMs / msCnt : -1);
+                            if (dcOk > 0 && ytOk > 0)
+                            {
+                                bestFound = name;
+                                break;
+                            }
+                        }
+                        catch { }
+                        finally
+                        {
+                            if (proc != null)
+                            {
+                                try { if (!proc.HasExited) proc.Kill(); } catch { }
+                                finally { proc.Dispose(); }
+                            }
+                        }
+                    }
+                }
+                finally
+                {
+                    watchdogRunning = false;
+                }
+
+                if (!string.IsNullOrEmpty(bestFound))
+                {
+                    BeginUi(delegate
+                    {
+                        pendingSuggestedStrategy = bestFound;
+                        Log.Write("Watchdog предлагает переключиться на стратегию: " + bestFound, LogKind.Ok);
+                        tray.ShowBalloonTip(
+                            12000,
+                            "Zapret Manager — найден рабочий конфиг",
+                            rep.Reason + "\nРекомендуется: " + bestFound + "\nНажмите на это уведомление, чтобы переключиться.",
+                            ToolTipIcon.Info);
+                    });
+                }
+            });
+        }
+
+        void NotifyIfBecameUnavailable(string name, bool bad, DateTime now)
+        {
+            if (!bad) { trayAlerted.Remove(name); return; }
+            DateTime prev;
+            if (trayAlerted.TryGetValue(name, out prev) && (now - prev).TotalMinutes < 15) return;
+            trayAlerted[name] = now;
+            tray.ShowBalloonTip(8000, "Zapret Manager", name + ": сервисы недоступны.\nПопробуйте автоподбор стратегии.", ToolTipIcon.Warning);
+        }
+
+        // =================================================================
+        // Smart Auto-Select / Изолированное сравнение стратегий (БЕЗ разрыва сети!)
+        // =================================================================
+        void StartSmartAutoSelect(bool fromWizard)
+        {
+            if (busy || compareCts != null) return;
+            if (!Zapret.HasActiveVersion)
+            {
+                Warn("Сначала добавьте или скачайте версию Zapret на вкладке «Версии Zapret».");
+                SwitchPage(3);
+                return;
+            }
+            List<string> all = Zapret.Strategies();
+            if (all.Count == 0)
+            {
+                Warn("Стратегии не найдены в активной версии Zapret.");
+                return;
+            }
+
+            SwitchPage(1);
+            busy = true;
+            compareCts = new CancellationTokenSource();
+            CancellationToken token = compareCts.Token;
+            btnCompareRun.Enabled = false;
+            btnSmartSelect.Enabled = false;
+            btnCompareCancel.Enabled = true;
+            btnCompareApply.Enabled = false;
+            lvStrategies.Items.Clear();
+            SetStatusText("Подбор стратегии…");
+
+            const int PortStart = 58200;
+            const int PortEnd = 58299;
+
+            Task.Run(async delegate
+            {
+                List<ProbeTarget> keyTargets = KeyTargets();
+                List<CompareRow> rows = new List<CompareRow>();
+
+                try
+                {
+                    for (int i = 0; i < all.Count; i++)
+                    {
+                        if (token.IsCancellationRequested) break;
+                        string name = all[i];
+                        BeginUi(delegate
+                        {
+                            SetStatusText(string.Format("Тестирование ({0}/{1}): {2}", i + 1, all.Count, name));
+                            ListViewItem live = new ListViewItem(new string[] { "", name, "…", "…", "…", "проверка…" });
+                            live.Tag = name;
+                            live.ForeColor = Theme.Current.TextMuted;
+                            lvStrategies.Items.Add(live);
+                            live.EnsureVisible();
+                        });
+
+                        Process testProc = null;
+                        try
+                        {
+                            // Запускаем изолированный winws.exe ТОЛЬКО для портов 58200..58299!
+                            // Активный winws.exe / служба пользователя НЕ останавливаются.
+                            testProc = Zapret.StartIsolatedTestProcess(name, PortStart, PortEnd);
+                            if (testProc == null)
+                            {
+                                rows.Add(new CompareRow { Name = name, State = "не запустился" });
+                                continue;
+                            }
+                            await Task.Delay(700, token).ConfigureAwait(false);
+                            if (testProc.HasExited)
+                            {
+                                rows.Add(new CompareRow { Name = name, State = "завершился с ошибкой" });
+                                continue;
+                            }
+
+                            List<ProbeResult> res = await NetworkProbe.QuickIsolatedAsync(keyTargets, PortStart, PortEnd, token).ConfigureAwait(false);
+                            int okCount = 0, dcCnt = 0, dcTot = 0, ytCnt = 0, ytTot = 0;
+                            long sumMs = 0;
+                            int msCount = 0;
+                            foreach (ProbeResult r in res)
+                            {
+                                bool good = ProbeReachable(r);
+                                string grp = r.Target.Group ?? "";
+                                if (grp.StartsWith("Discord", StringComparison.OrdinalIgnoreCase)) { dcTot++; if (good) dcCnt++; }
+                                else if (grp.StartsWith("YouTube", StringComparison.OrdinalIgnoreCase)) { ytTot++; if (good) ytCnt++; }
+
+                                if (good)
+                                {
+                                    okCount++;
+                                    long m = r.PingOk && r.PingMs >= 0 ? r.PingMs : r.HttpMs;
+                                    if (m >= 0) { sumMs += m; msCount++; }
+                                }
+                            }
+                            long avgMs = msCount > 0 ? sumMs / msCount : -1;
+                            StrategyStats.Record(name, ytCnt, ytTot, dcCnt, dcTot, avgMs);
+                            bool dcOk = dcCnt > 0;
+                            bool ytOk = ytCnt > 0;
+                            CompareRow cr = new CompareRow
+                            {
+                                Name = name,
+                                Ok = dcOk && ytOk,
+                                DiscordOk = dcOk,
+                                YouTubeOk = ytOk,
+                                OkCount = okCount,
+                                AvgMs = avgMs,
+                                State = string.Format("Y:{0}/{1}  D:{2}/{3}", ytCnt, ytTot, dcCnt, dcTot)
+                            };
+                            rows.Add(cr);
+                        }
+                        catch (OperationCanceledException) { break; }
+                        catch (Exception ex)
+                        {
+                            rows.Add(new CompareRow { Name = name, State = "ошибка: " + ex.Message });
+                        }
+                        finally
+                        {
+                            // Останавливаем ТОЛЬКО изолированный тестовый PID
+                            if (testProc != null)
+                            {
+                                try { if (!testProc.HasExited) testProc.Kill(); } catch { }
+                                finally { testProc.Dispose(); }
+                            }
+                        }
+                    }
+
+                    rows.Sort(delegate(CompareRow a, CompareRow b)
+                    {
+                        int both = b.Ok.CompareTo(a.Ok);
+                        if (both != 0) return both;
+                        int cnt = b.OkCount.CompareTo(a.OkCount);
+                        if (cnt != 0) return cnt;
+                        long pa = a.AvgMs < 0 ? long.MaxValue : a.AvgMs;
+                        long pb = b.AvgMs < 0 ? long.MaxValue : b.AvgMs;
+                        return pa.CompareTo(pb);
+                    });
+                }
+                finally
+                {
+                    BeginUi(delegate
+                    {
+                        if (compareCts != null) { compareCts.Dispose(); compareCts = null; }
+                        busy = false;
+                        btnCompareRun.Enabled = true;
+                        btnSmartSelect.Enabled = Zapret.HasActiveVersion;
+                        btnCompareCancel.Enabled = false;
+
+                        lvStrategies.BeginUpdate();
+                        lvStrategies.Items.Clear();
+                        int rank = 1;
+                        foreach (CompareRow r in rows)
+                        {
+                            ListViewItem it = new ListViewItem(new string[]
+                            {
+                                rank++ + ".",
+                                r.Name,
+                                r.DiscordOk ? "OK" : "нет",
+                                r.YouTubeOk ? "OK" : "нет",
+                                r.AvgMs >= 0 ? r.AvgMs + " мс" : "—",
+                                r.State
+                            });
+                            it.Tag = r.Name;
+                            it.ForeColor = r.Ok ? Theme.Current.Success : (r.OkCount > 0 ? Theme.Current.Warning : Theme.Current.Danger);
+                            lvStrategies.Items.Add(it);
+                        }
+                        lvStrategies.EndUpdate();
+
+                        if (rows.Count > 0)
+                        {
+                            lvStrategies.Items[0].Selected = true;
+                            btnCompareApply.Enabled = true;
+                        }
+
+                        RefreshStrategies();
+                        RefreshStatus();
+                        CompareRow best = rows.Count > 0 ? rows[0] : null;
+                        if (best != null && (best.Ok || best.OkCount > 0) && !token.IsCancellationRequested)
+                        {
+                            SetStatusText("Лучшая стратегия: " + best.Name + (best.AvgMs >= 0 ? " (" + best.AvgMs + " мс)" : ""));
+                            if (Confirm("Лучшая стратегия: " + best.Name +
+                                "\nDiscord: " + (best.DiscordOk ? "доступен" : "нет") +
+                                "   •   YouTube: " + (best.YouTubeOk ? "доступен" : "нет") +
+                                (best.AvgMs >= 0 ? "\nСредний отклик: " + best.AvgMs + " мс" : "") +
+                                "\n\nПрименить и запустить эту стратегию сейчас?"))
+                            {
+                                ApplyStrategyByName(best.Name);
+                            }
+                        }
+                        else if (token.IsCancellationRequested)
+                        {
+                            SetStatusText("Автоподбор остановлен пользователем.");
+                        }
+                        else
+                        {
+                            SetStatusText("Автоподбор завершён — рабочая стратегия не найдена.");
+                        }
+                    });
+                }
+            });
+        }
+
+        void ApplySelectedBenchmarkedStrategy()
+        {
+            if (lvStrategies.SelectedItems.Count == 0) return;
+            string name = lvStrategies.SelectedItems[0].Tag as string;
+            if (!string.IsNullOrEmpty(name)) ApplyStrategyByName(name);
+        }
+
+        void ApplyStrategyByName(string name)
+        {
+            int idx = listStrategies.Items.IndexOf(name);
+            if (idx >= 0) listStrategies.SelectedIndex = idx;
+            Settings.Set("LastStrategy", name);
+            Settings.SetBool("BypassDesired", true);
+            RunTask(() => Zapret.StartBypass(name), "Запуск " + name);
+        }
+
+        List<ProbeTarget> KeyTargets()
+        {
+            List<ProbeTarget> l = new List<ProbeTarget>();
+            foreach (ProbeTarget t in NetworkProbe.AllTargets())
+            {
+                string g = t.Group ?? "";
+                if (g.StartsWith("Discord", StringComparison.OrdinalIgnoreCase)
+                    || g.StartsWith("YouTube", StringComparison.OrdinalIgnoreCase))
+                    l.Add(t);
+            }
+            return l;
+        }
+
+        // =================================================================
+        // Менеджер версий и Автообновление с GitHub
+        // =================================================================
+        void RefreshVersionsList()
+        {
+            if (lvVersions == null) return;
+            List<ZapretVersionInfo> list = VersionManager.ListVersions();
+            lvVersions.BeginUpdate();
+            lvVersions.Items.Clear();
+            foreach (ZapretVersionInfo v in list)
+            {
+                ListViewItem it = new ListViewItem(new string[]
+                {
+                    v.DisplayName,
+                    v.StrategyCount.ToString(),
+                    v.IsActive ? "Активна" : "—",
+                    v.Path
+                });
+                it.Tag = v;
+                it.ForeColor = v.IsActive ? Theme.Current.Success : Theme.Current.TextPrimary;
+                lvVersions.Items.Add(it);
+            }
+            lvVersions.EndUpdate();
+        }
+
+        ZapretVersionInfo SelectedVersionInfo()
+        {
+            if (lvVersions.SelectedItems.Count == 0) return null;
+            return lvVersions.SelectedItems[0].Tag as ZapretVersionInfo;
+        }
+
+        void ActivateSelectedVersion()
+        {
+            ZapretVersionInfo v = SelectedVersionInfo();
+            if (v == null) { Warn("Выберите версию в списке."); return; }
+            try
+            {
+                VersionManager.SelectVersion(v);
+                LoadAllUiState();
+                RefreshStatus();
+                SetStatusText("Активная версия переключена на " + v.DisplayName);
+            }
+            catch (Exception ex) { Warn(ex.Message); }
+        }
+
+        void DeleteSelectedVersion()
+        {
+            ZapretVersionInfo v = SelectedVersionInfo();
+            if (v == null) { Warn("Выберите версию для удаления."); return; }
+            if (v.IsLocalAdjacent)
+            {
+                Warn("Локальную папку рядом с ZapretManager.exe нельзя удалить из программы.");
+                return;
+            }
+            if (!Confirm("Удалить версию «" + v.DisplayName + "»?\n" + v.Path)) return;
+            if (VersionManager.DeleteVersion(v))
+            {
+                LoadAllUiState();
+                RefreshStatus();
+            }
+        }
+
+        void AddVersionFromArchive()
+        {
+            using (OpenFileDialog d = new OpenFileDialog
+            {
+                Title = "Выберите скачанный архив zapret-discord-youtube",
+                Filter = "Архивы (*.zip;*.rar;*.7z)|*.zip;*.rar;*.7z|Все файлы (*.*)|*.*"
+            })
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                string file = d.FileName;
+                lblUpdateStatus.Text = "Импорт архива…";
+                Task.Run(delegate
+                {
+                    try
+                    {
+                        ZapretVersionInfo v = VersionManager.ImportFromArchive(file, s => BeginUi(() => lblUpdateStatus.Text = s));
+                        VersionManager.SelectVersion(v);
+                        BeginUi(delegate
+                        {
+                            lblUpdateStatus.Text = "Добавлена и активирована версия: " + v.DisplayName;
+                            LoadAllUiState();
+                            RefreshStrategies();
+                        RefreshStatus();
+                        });
+                    }
+                    catch (Exception ex)
+                    {
+                        BeginUi(delegate
+                        {
+                            lblUpdateStatus.Text = "Ошибка импорта: " + ex.Message;
+                            Warn("Не удалось добавить версию:\n\n" + ex.Message);
+                        });
+                    }
+                });
+            }
+        }
+
+        void AddVersionFromFolder()
+        {
+            using (FolderBrowserDialog d = new FolderBrowserDialog
+            {
+                Description = "Выберите распакованную папку zapret-discord-youtube"
+            })
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                string dir = d.SelectedPath;
+                Task.Run(delegate
+                {
+                    try
+                    {
+                        ZapretVersionInfo v = VersionManager.ImportFromFolder(dir, copyToManaged: true);
+                        VersionManager.SelectVersion(v);
+                        BeginUi(delegate
+                        {
+                            lblUpdateStatus.Text = "Добавлена и активирована версия: " + v.DisplayName;
+                            LoadAllUiState();
+                            RefreshStrategies();
+                        RefreshStatus();
+                        });
+                    }
+                    catch (Exception ex)
+                    {
+                        BeginUi(delegate { Warn("Не удалось добавить папку:\n\n" + ex.Message); });
+                    }
+                });
+            }
+        }
+
+        void RunGitHubAutoUpdate()
+        {
+            if (updateCts != null) return;
+            updateCts = new CancellationTokenSource();
+            CancellationToken token = updateCts.Token;
+
+            btnVerAutoUpdate.Enabled = false;
+            pbUpdate.Value = 0;
+            pbUpdate.Visible = true;
+            lblUpdateStatus.Location = new Point(264, 112);
+            lblUpdateStatus.Text = "Проверка последнего релиза Flowseal на GitHub…";
+
+            Progress<int> prog = new Progress<int>(pct =>
+            {
+                if (!IsDisposed) pbUpdate.Value = Math.Max(0, Math.Min(100, pct));
+            });
+
+            Task.Run(async delegate
+            {
+                try
+                {
+                    GitHubReleaseInfo rel = await VersionManager.GetLatestReleaseAsync(token).ConfigureAwait(false);
+                    bool newer = VersionManager.IsNewerVersion(rel.CleanVersion, Zapret.LocalVersion);
+                    if (!newer && Zapret.HasActiveVersion)
+                    {
+                        bool reinstall = false;
+                        Invoke((Action)delegate
+                        {
+                            reinstall = Confirm("У вас уже установлена актуальная версия (" + Zapret.LocalVersion + ").\nВсё равно скачать и переустановить " + rel.TagName + "?");
+                        });
+                        if (!reinstall)
+                        {
+                            BeginUi(() => lblUpdateStatus.Text = "Установлена актуальная версия: " + Zapret.LocalVersion);
+                            return;
+                        }
+                    }
+
+                    ZapretVersionInfo installed = await VersionManager.DownloadAndInstallLatestAsync(
+                        prog,
+                        msg => BeginUi(() => lblUpdateStatus.Text = msg),
+                        token).ConfigureAwait(false);
+
+                    BeginUi(delegate
+                    {
+                        lblUpdateStatus.Text = "Установлена и активирована версия " + installed.Version + " (списки доменов перенесены).";
+                        LoadAllUiState();
+                        RefreshStrategies();
+                        RefreshStatus();
+                    });
+                }
+                catch (Exception ex)
+                {
+                    Log.Write("Ошибка автообновления: " + ex.Message, LogKind.Err);
+                    BeginUi(delegate
+                    {
+                        lblUpdateStatus.Text = "Ошибка автообновления: " + ex.Message;
+                        Warn("Не удалось выполнить автообновление:\n\n" + ex.Message + "\n\nВы можете скачать .zip вручную по ссылке Flowseal выше и нажать «Добавить версию».");
+                    });
+                }
+                finally
+                {
+                    BeginUi(delegate
+                    {
+                        if (updateCts != null) { updateCts.Dispose(); updateCts = null; }
+                        btnVerAutoUpdate.Enabled = true;
+                        pbUpdate.Visible = false;
+                        lblUpdateStatus.Location = new Point(14, 112);
+                    });
+                }
+            });
+        }
+
+        // =================================================================
+        // Служба, профиль, диагностика, лог
+        // =================================================================
+        void RefreshServiceDetails()
+        {
+            Task.Run(delegate
+            {
+                StatusInfo st;
+                try { st = Zapret.GetStatus(); }
+                catch { return; }
+                string d = "Установлена: " + (st.ServiceInstalled ? "да" : "нет") +
+                           "   •   Состояние: " + (st.ServiceState ?? "—") + "\n" +
+                           "Стратегия службы: " + (st.ServiceStrategy ?? "—") + "\n" +
+                           "Драйвер WinDivert: " + (st.WinDivertState ?? "не загружен") +
+                           "   •   Процесс winws.exe: " + (st.WinwsRunning ? "запущен" : "не запущен");
+                bool autoStart = Zapret.AutostartEnabled();
+                bool autoUpd = Zapret.HasActiveVersion && Zapret.AutoUpdateEnabled();
+                BeginUi(delegate
+                {
+                    if (lblServiceDetails != null) lblServiceDetails.Text = d;
+                    suppressSettingEvents = true;
+                    try
+                    {
+                        if (chkAutostart != null) chkAutostart.Checked = autoStart;
+                        if (chkAutoUpdate != null) chkAutoUpdate.Checked = autoUpd;
+                    }
+                    finally { suppressSettingEvents = false; }
+                });
+            });
+        }
+
+        void ExportProfileUi()
+        {
+            using (SaveFileDialog d = new SaveFileDialog
+            {
+                Filter = "Профиль Zapret Manager (*.json)|*.json",
+                FileName = "zapret-profile-" + DateTime.Now.ToString("yyyyMMdd") + ".json"
+            })
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                try
+                {
+                    ProfileManager.ExportProfile(d.FileName);
+                    SetStatusText("Профиль сохранён: " + Path.GetFileName(d.FileName));
+                }
+                catch (Exception ex) { Warn("Ошибка экспорта: " + ex.Message); }
+            }
+        }
+
+        void ImportProfileUi()
+        {
+            using (OpenFileDialog d = new OpenFileDialog
+            {
+                Filter = "Профиль Zapret Manager (*.json)|*.json"
+            })
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                try
+                {
+                    ProfileManager.ImportProfile(d.FileName);
+                    Theme.LoadSaved();
+                    ApplyTheme();
+                    LoadAllUiState();
+                    SetStatusText("Профиль успешно импортирован.");
+                }
+                catch (Exception ex) { Warn("Ошибка импорта: " + ex.Message); }
+            }
+        }
+
+        void ClearCache()
+        {
+            if (!Confirm("Очистить кэш Discord (Stable/PTB/Canary/Development)?\nDiscord будет закрыт, если запущен.")) return;
+            RunTask(delegate { Zapret.ClearDiscordCaches(); return true; }, "Очистка кэша Discord");
+        }
+
+        void RunDiagnostics()
+        {
+            RunTask(delegate { Zapret.Diagnostics(AskOnUi); return true; }, "Диагностика");
+        }
+
+        void AppendLog(string text, LogKind kind)
+        {
+            string stamp = DateTime.Now.ToString("HH:mm:ss");
+            string tag = kind == LogKind.Err ? "[ERR] " : kind == LogKind.Warn ? "[WARN] " : kind == LogKind.Ok ? "[OK] " : "";
+            lock (logBuffer) logBuffer.WriteLine(stamp + "  " + tag + text);
+        }
+
+        void FlushLog()
+        {
+            string chunk;
+            lock (logBuffer)
+            {
+                chunk = logBuffer.ToString();
+                logBuffer.GetStringBuilder().Clear();
+            }
+            if (chunk.Length == 0 || txtLog == null) return;
+            ThemePalette p = Theme.Current;
+            string[] lines = chunk.Replace("\r", "").Split('\n');
+            txtLog.SelectionStart = txtLog.TextLength;
+            foreach (string line in lines)
+            {
+                if (line.Length == 0) continue;
+                Color c = p.TextPrimary;
+                if (line.Contains("[ERR]") || line.Contains("Ошибка") || line.Contains("[X]")) c = p.Danger;
+                else if (line.Contains("[WARN]") || line.Contains("[?]")) c = p.Warning;
+                else if (line.Contains("[OK]")) c = p.Success;
+                txtLog.SelectionColor = c;
+                txtLog.AppendText(line + "\n");
+            }
+            txtLog.SelectionColor = p.TextPrimary;
+            txtLog.ScrollToCaret();
+        }
+
+        void SaveLog()
+        {
+            using (SaveFileDialog d = new SaveFileDialog { Filter = "Текст (*.txt)|*.txt", FileName = "zapret-manager-" + DateTime.Now.ToString("yyyyMMdd-HHmm") + ".txt" })
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                try { File.WriteAllText(d.FileName, txtLog.Text, Encoding.UTF8); }
+                catch (Exception ex) { Warn(ex.Message); }
+            }
+        }
+
+        // =================================================================
+        // Общие хелперы и трей
+        // =================================================================
+        void RunTask(Func<bool> work, string title)
+        {
+            if (busy) return;
+            busy = true;
+            SetStatusText(title + "…");
+            RefreshStatus();
+            Task.Run(delegate
+            {
+                bool ok;
+                try { ok = work(); }
+                catch (Exception ex) { Log.Write(title + ": " + ex.Message, LogKind.Err); ok = false; }
+                BeginUi(delegate
+                {
+                    busy = false;
+                    SetStatusText(title + (ok ? " — готово" : " — ошибка, см. лог"));
+                    if (startedInTray || !Visible)
+                        tray.ShowBalloonTip(4000, "Zapret Manager", title + (ok ? " — готово" : " — ошибка"), ok ? ToolTipIcon.Info : ToolTipIcon.Error);
+                    RefreshStatus();
+                    RefreshServiceDetails();
+                });
+            });
+        }
+
+        void ToggleBypassQuick()
+        {
+            if (busy) return;
+            if (!Zapret.HasActiveVersion)
+            {
+                Warn("Сначала добавьте или скачайте версию Zapret на вкладке «Версии Zapret».");
+                SwitchPage(3);
+                return;
+            }
+            if (btnSidePower != null) btnSidePower.SetState(TrayIconState.Busy);
+            if (btnHeroPower != null) btnHeroPower.SetState(TrayIconState.Busy);
+            lblSideStatus.Text = "Переключение…";
+            lblSideStatus.ForeColor = Theme.Current.Accent;
+
+            RunTask(delegate
+            {
+                StatusInfo st = Zapret.GetStatus();
+                if (st.WinwsRunning)
+                {
+                    Settings.SetBool("BypassDesired", false);
+                    Zapret.StopBypass();
+                    return true;
+                }
+                string strat = Settings.Get("LastStrategy", "");
+                if (string.IsNullOrEmpty(strat))
+                {
+                    List<string> sorted = StrategyStats.SortStrategies(Zapret.Strategies());
+                    if (sorted.Count > 0) strat = sorted[0];
+                }
+                if (string.IsNullOrEmpty(strat)) return false;
+                Settings.Set("LastStrategy", strat);
+                Settings.SetBool("BypassDesired", true);
+                return Zapret.StartBypass(strat);
+            }, "Переключение обхода");
+        }
+
+        void TrayToggle()
+        {
+            ToggleBypassQuick();
+        }
+
+        void TrayService()
+        {
+            Task.Run(delegate
+            {
+                StatusInfo st = Zapret.GetStatus();
+                if (st.ServiceInstalled) Zapret.RemoveServices();
+                else
+                {
+                    string s = Zapret.CurrentStrategy(st);
+                    if (s.Length == 0) { List<string> all = Zapret.Strategies(); if (all.Count > 0) s = all[0]; }
+                    if (s.Length > 0) Zapret.InstallService(s);
+                }
+                BeginUi(RefreshStatus);
+            });
+        }
+
+        static string BuildTrayStatusText()
+        {
+            StringBuilder sb = new StringBuilder();
+            try
+            {
+                StatusInfo st = Zapret.GetStatus();
+                sb.AppendLine("Обход: " + (st.WinwsRunning ? "работает" : "выключен"));
+                string s = Zapret.CurrentStrategy(st);
+                if (s.Length > 0) sb.AppendLine("Стратегия: " + s);
+                sb.AppendLine("Версия Zapret: " + Zapret.LocalVersion);
+                sb.AppendLine(st.ServiceInstalled ? "Служба: " + st.ServiceState : "Служба: не установлена");
+            }
+            catch { }
+            return sb.ToString();
+        }
+
+        static bool IsAdmin()
+        {
+            try
+            {
+                using (System.Security.Principal.WindowsIdentity id = System.Security.Principal.WindowsIdentity.GetCurrent())
+                    return new System.Security.Principal.WindowsPrincipal(id).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+            }
+            catch { return false; }
+        }
+
+        public void HideToTray()
+        {
+            particles.Pause();
+            if (particleOverlay != null) particleOverlay.Hide();
+            Hide();
+            ShowInTaskbar = false;
+            if (!trayHintShown)
+            {
+                trayHintShown = true;
+                tray.ShowBalloonTip(3000, "Zapret Manager", "Приложение свёрнуто в трей и продолжает работать.", ToolTipIcon.Info);
+            }
+        }
+
+        void ShowFromTray()
+        {
+            Show();
+            ShowInTaskbar = true;
+            WindowState = FormWindowState.Normal;
+            Activate();
+            if (Theme.Current.HasParticles)
+            {
+                particles.Start();
+                if (particleOverlay != null) particleOverlay.SyncVisibility();
+            }
+        }
+
+        void OnFormClosing(object sender, FormClosingEventArgs e)
+        {
+            if (!forceClose && e.CloseReason == CloseReason.UserClosing)
+            {
+                e.Cancel = true;
+                HideToTray();
+                return;
+            }
+            if (probeCts != null) probeCts.Cancel();
+            if (compareCts != null) compareCts.Cancel();
+            if (updateCts != null) updateCts.Cancel();
+            if (particleOverlay != null) particleOverlay.Dispose();
+            if (navAnimTimer != null) navAnimTimer.Dispose();
+            particles.Dispose();
+            statusTimer.Stop();
+            logTimer.Stop();
+            probeAutoTimer.Stop();
+            livePingTimer.Stop();
+            tray.Visible = false;
+            tray.Dispose();
+        }
+
+        void BeginUi(Action action)
+        {
+            if (IsDisposed) return;
+            try { BeginInvoke(action); } catch { }
+        }
+
+        void SetStatusText(string text)
+        {
+            if (InvokeRequired) { BeginUi(() => SetStatusText(text)); return; }
+            if (statusLeft != null) statusLeft.Text = text;
+        }
+
+        bool AskOnUi(string text)
+        {
+            if (InvokeRequired) return (bool)Invoke(new Func<string, bool>(AskOnUi), text);
+            return Confirm(text);
+        }
+
+        bool Confirm(string text) { return MessageBox.Show(this, text, "Zapret Manager", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes; }
+        void Warn(string text) { if (InvokeRequired) { BeginUi(() => Warn(text)); return; } MessageBox.Show(this, text, "Zapret Manager", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+
+        static void OpenUrl(string url)
+        {
+            try { Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true }); } catch { }
+        }
+
+        void OpenDir(string dir)
+        {
+            try { Process.Start("explorer.exe", "\"" + dir.TrimEnd('\\') + "\""); }
+            catch (Exception ex) { Warn(ex.Message); }
+        }
+
+        void ShowAbout()
+        {
+            MessageBox.Show(this,
+                "Zapret Manager\n\nНезависимая графическая оболочка для zapret-discord-youtube (Flowseal).\n" +
+                "Активная версия Zapret: " + Zapret.LocalVersion + "\n" +
+                "Хранилище данных: " + Zapret.ManagerDataDir + "\n" +
+                "GitHub Flowseal: " + Zapret.RepoUrl,
+                "О программе", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        Label RegisterPrimary(Label l) { primaryLabels.Add(l); return l; }
+        Label RegisterSecondary(Label l) { secondaryLabels.Add(l); return l; }
+        Button RegisterButton(Button b) { allButtons.Add(b); return b; }
+        Panel RegisterCard(Panel c)
+        {
+            cardPanels.Add(c);
+            return c;
+        }
+
+        static bool IsDescendantOf(Control child, Control ancestor)
+        {
+            Control cur = child;
+            while (cur != null)
+            {
+                if (cur == ancestor) return true;
+                cur = cur.Parent;
+            }
+            return false;
+        }
+        CheckBox RegisterCheck(CheckBox c) { allCheckBoxes.Add(c); return c; }
+    }
+}
