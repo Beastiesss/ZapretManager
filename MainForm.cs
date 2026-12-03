@@ -1614,14 +1614,18 @@ namespace ZapretManager
                 Location = new Point(81, 44),
                 AutoSize = true
             }));
-            cardDesc.Controls.Add(RegisterSecondary(new Label
+            Label lblAboutDesc = RegisterSecondary(new Label
             {
                 Text = "Программа упрощает установку и обновление версий Zapret, изолированный подбор лучшей стратегии без разрыва сети, мониторинг пинга Discord / YouTube в реальном времени, редактирование пользовательских списков доменов и работу со службой Windows.",
                 Font = new Font("Segoe UI", 9f),
                 Location = new Point(16, 82),
-                Size = new Size(740, 52),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
-            }));
+                Size = new Size(680, 56)
+            });
+            cardDesc.Controls.Add(lblAboutDesc);
+            cardDesc.Resize += delegate
+            {
+                lblAboutDesc.Width = Math.Max(200, cardDesc.ClientSize.Width - 32);
+            };
 
             LinkLabel lnkRepo = RegisterLink(new LinkLabel
             {
@@ -1658,44 +1662,51 @@ namespace ZapretManager
             }));
 
             // Telegram
-            cardFeedback.Controls.Add(RegisterSecondary(new Label { Text = "Telegram:", Location = new Point(16, 54), Size = new Size(130, 22), Font = new Font("Segoe UI Semibold", 9.2f) }));
-            LinkLabel lnkTg = RegisterLink(new LinkLabel { Text = "@yafukuda", Location = new Point(150, 54), AutoSize = true, Font = new Font("Segoe UI", 9.5f) });
+            cardFeedback.Controls.Add(RegisterSecondary(new Label { Text = "Telegram:", Location = new Point(16, 54), Size = new Size(146, 22), Font = new Font("Segoe UI Semibold", 9.2f) }));
+            LinkLabel lnkTg = RegisterLink(new LinkLabel { Text = "@yafukuda", Location = new Point(166, 54), AutoSize = true, Font = new Font("Segoe UI", 9.5f) });
             lnkTg.LinkClicked += delegate { OpenUrl("https://t.me/yafukuda"); };
             Button btnCopyTg = RegisterButton(Theme.CreateButton("Скопировать"));
-            btnCopyTg.Location = new Point(470, 48);
             btnCopyTg.Size = new Size(118, 30);
             btnCopyTg.Click += delegate { CopyTextToClipboard("@yafukuda"); };
             cardFeedback.Controls.Add(lnkTg);
             cardFeedback.Controls.Add(btnCopyTg);
 
             // Discord
-            cardFeedback.Controls.Add(RegisterSecondary(new Label { Text = "Discord:", Location = new Point(16, 94), Size = new Size(130, 22), Font = new Font("Segoe UI Semibold", 9.2f) }));
-            cardFeedback.Controls.Add(RegisterPrimary(new Label { Text = "beastieya", Location = new Point(150, 94), AutoSize = true, Font = new Font("Segoe UI", 9.5f) }));
+            cardFeedback.Controls.Add(RegisterSecondary(new Label { Text = "Discord:", Location = new Point(16, 94), Size = new Size(146, 22), Font = new Font("Segoe UI Semibold", 9.2f) }));
+            cardFeedback.Controls.Add(RegisterPrimary(new Label { Text = "beastieya", Location = new Point(166, 94), AutoSize = true, Font = new Font("Segoe UI", 9.5f) }));
             Button btnCopyDs = RegisterButton(Theme.CreateButton("Скопировать"));
-            btnCopyDs.Location = new Point(470, 88);
             btnCopyDs.Size = new Size(118, 30);
             btnCopyDs.Click += delegate { CopyTextToClipboard("beastieya"); };
             cardFeedback.Controls.Add(btnCopyDs);
 
             // GitHub Issues (Вопрос-ответ)
-            cardFeedback.Controls.Add(RegisterSecondary(new Label { Text = "Вопрос-ответ / Баги:", Location = new Point(16, 134), Size = new Size(134, 22), Font = new Font("Segoe UI Semibold", 9.2f) }));
+            cardFeedback.Controls.Add(RegisterSecondary(new Label { Text = "Вопрос-ответ / Баги:", Location = new Point(16, 134), Size = new Size(146, 22), Font = new Font("Segoe UI Semibold", 9.2f) }));
             string issuesUrl = SelfUpdater.RepoUrl + "/issues";
-            LinkLabel lnkIssues = RegisterLink(new LinkLabel { Text = issuesUrl, Location = new Point(150, 134), AutoSize = true, Font = new Font("Segoe UI", 9.2f) });
+            LinkLabel lnkIssues = RegisterLink(new LinkLabel { Text = "Beastiesss/ZapretManager/issues", Location = new Point(166, 134), AutoSize = true, Font = new Font("Segoe UI", 9.2f) });
             lnkIssues.LinkClicked += delegate { OpenUrl(issuesUrl); };
             Button btnOpenIssues = RegisterButton(Theme.CreateButton("Открыть GitHub Issues", primary: true));
-            btnOpenIssues.Location = new Point(470, 128);
             btnOpenIssues.Size = new Size(180, 32);
             btnOpenIssues.Click += delegate { OpenUrl(issuesUrl); };
             cardFeedback.Controls.Add(lnkIssues);
             cardFeedback.Controls.Add(btnOpenIssues);
 
-            cardFeedback.Controls.Add(RegisterSecondary(new Label
+            Label lblFeedbackNote = RegisterSecondary(new Label
             {
                 Text = "Если нашли баг, есть идея по улучшению или вопрос — пишите в Telegram, Discord или создавайте тикет в GitHub Issues.",
                 Location = new Point(16, 170),
-                Size = new Size(730, 24),
+                Size = new Size(680, 32),
                 Font = new Font("Segoe UI", 8.5f)
-            }));
+            });
+            cardFeedback.Controls.Add(lblFeedbackNote);
+
+            cardFeedback.Resize += delegate
+            {
+                int rightBtnX = Math.Max(420, cardFeedback.ClientSize.Width - 196);
+                btnCopyTg.Location = new Point(rightBtnX, 48);
+                btnCopyDs.Location = new Point(rightBtnX, 88);
+                btnOpenIssues.Location = new Point(rightBtnX, 128);
+                lblFeedbackNote.Width = Math.Max(200, cardFeedback.ClientSize.Width - 32);
+            };
 
             page.Controls.Add(cardFeedback);
             page.Controls.Add(spacer);
