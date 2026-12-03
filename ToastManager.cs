@@ -142,11 +142,15 @@ namespace ZapretManager
 
             static int MeasureCardHeight(string text, int cardWidth, bool withAction)
             {
+                using (Bitmap tmp = new Bitmap(1, 1, PixelFormat.Format32bppPArgb))
+                using (Graphics g = Graphics.FromImage(tmp))
                 using (Font f = new Font("Segoe UI", 9f))
+                using (StringFormat sf = new StringFormat { Trimming = StringTrimming.EllipsisWord })
                 {
-                    Size sz = TextRenderer.MeasureText(text, f, new Size(cardWidth - 74, 200),
-                        TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl);
-                    int baseH = Math.Max(56, Math.Min(136, sz.Height + 26));
+                    g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                    SizeF sz = g.MeasureString(text, f, new SizeF(cardWidth - 74, 240f), sf);
+                    int textH = (int)Math.Ceiling(sz.Height);
+                    int baseH = Math.Max(58, Math.Min(164, textH + 28));
                     return withAction ? baseH + 34 : baseH;
                 }
             }
