@@ -17,11 +17,12 @@
     <img src="https://github.com/user-attachments/assets/bc361c2e-4c77-48ef-a0cb-bc1deae3f56e" alt="ZapretManager" width="100%">
   </picture>
 </p>
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/6a22f4e1-5494-469a-ae44-89c92d213252">
     <source media="(prefers-color-scheme: light)" srcset="https://github.com/user-attachments/assets/a08cf824-c9ad-41c4-92be-5681efbf4c73">
-    <img src="https://github.com/user-attachments/assets/bc361c2e-4c77-48ef-a0cb-bc1deae3f56e" alt="ZapretManager" width="100%">
+    <img src="https://github.com/user-attachments/assets/a08cf824-c9ad-41c4-92be-5681efbf4c73" alt="ZapretManager UI" width="100%">
   </picture>
 </p>
 
