@@ -71,8 +71,9 @@ namespace ZapretManager
             if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) return false;
             try
             {
-                string winws = Path.Combine(dir, "bin", "winws.exe");
-                if (!File.Exists(winws)) return false;
+                string winws1 = Path.Combine(dir, "bin", "winws.exe");
+                string winws2 = Path.Combine(dir, "bin", "winws2.exe");
+                if (!File.Exists(winws1) && !File.Exists(winws2)) return false;
                 foreach (string f in Directory.GetFiles(dir, "*.bat"))
                 {
                     string n = Path.GetFileNameWithoutExtension(f);
@@ -225,7 +226,7 @@ namespace ZapretManager
 
                 string detectedRoot = FindZapretRootInTree(tempDir, 3);
                 if (detectedRoot == null)
-                    throw new InvalidOperationException("В архиве не найдена структура zapret-discord-youtube (отсутствует bin\\winws.exe или файлы general*.bat).");
+                    throw new InvalidOperationException("В архиве не найдена структура zapret-discord-youtube (отсутствует bin\\winws2.exe / bin\\winws.exe или файлы general*.bat).");
 
                 if (status != null) status("Установка версии…");
                 return InstallManagedCopy(detectedRoot);
@@ -243,7 +244,7 @@ namespace ZapretManager
 
             string detectedRoot = FindZapretRootInTree(sourceFolder, 2);
             if (detectedRoot == null)
-                throw new InvalidOperationException("В выбранной папке не найден zapret-discord-youtube (нужны bin\\winws.exe и general*.bat).");
+                throw new InvalidOperationException("В выбранной папке не найден zapret-discord-youtube (нужны bin\\winws2.exe или bin\\winws.exe и general*.bat).");
 
             if (copyToManaged)
                 return InstallManagedCopy(detectedRoot);

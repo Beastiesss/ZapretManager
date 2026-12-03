@@ -252,7 +252,19 @@ namespace ZapretManager
         public static bool HasActiveVersion { get { return !string.IsNullOrEmpty(Root) && VersionManager.IsValidZapretFolder(Root); } }
         public static string Bin { get { return string.IsNullOrEmpty(Root) ? "" : Root + "bin\\"; } }
         public static string Lists { get { return string.IsNullOrEmpty(Root) ? "" : Root + "lists\\"; } }
+        public static string Lua { get { return string.IsNullOrEmpty(Root) ? "" : Root + "lua\\"; } }
         public static string Utils { get { return string.IsNullOrEmpty(Root) ? "" : Root + "utils\\"; } }
+        public static bool IsV2 { get { return !string.IsNullOrEmpty(Bin) && File.Exists(Bin + "winws2.exe"); } }
+        public static string WinwsExeName { get { return IsV2 ? "winws2.exe" : "winws.exe"; } }
+        public static string WinwsExePath
+        {
+            get
+            {
+                if (string.IsNullOrEmpty(Bin)) return "";
+                if (File.Exists(Bin + "winws2.exe")) return Bin + "winws2.exe";
+                return Bin + "winws.exe";
+            }
+        }
 
         static Zapret()
         {
@@ -394,74 +406,156 @@ namespace ZapretManager
             File.WriteAllText(GameFile, "mode=" + g.Mode + "\r\ntcp=" + g.TcpRange + "\r\nudp=" + g.UdpRange + "\r\n", Encoding.ASCII);
         }
 
-        static void GameValues(out string tcp, out string udp)
+        static void GameValues(out string gf, out string tcp, out string udp)
         {
             GameFilter g = LoadGameFilter();
+            gf = "12";
             tcp = "12";
             udp = "12";
-            if (g.Mode == "all") { tcp = g.TcpRange; udp = g.UdpRange; }
-            else if (g.Mode == "tcp") { tcp = g.TcpRange; }
-            else if (g.Mode == "udp") { udp = g.UdpRange; }
+            if (g.Mode == "all") { gf = g.TcpRange; tcp = g.TcpRange; udp = g.UdpRange; }
+            else if (g.Mode == "tcp") { gf = g.TcpRange; tcp = g.TcpRange; }
+            else if (g.Mode == "udp") { gf = g.UdpRange; udp = g.UdpRange; }
         }
 
-        // ---------------- build winws arguments from a general*.bat ----------------
+        // ---------------- Youtube WS (zapret-discord-youtube 2.0.0+) ----------------
+        static void YoutubeWSValues(out string ytOpts, out string ytProf)
+        {
+            ytOpts = "";
+            ytProf = "";
+            if (!IsV2) return;
+
+            string ytFile = Utils + "youtube_ws.enabled";
+            string reqMode = "ws-disorder";
+            try
+            {
+                if (File.Exists(ytFile))
+                {
+                    foreach (string raw in File.ReadAllLines(ytFile))
+                    {
+                        string t = raw.Trim();
+                        if (t.StartsWith("mode=", StringComparison.OrdinalIgnoreCase))
+                        {
+                            string m = t.Substring(5).Trim();
+                            if (m.Length > 0) reqMode = m.ToLowerInvariant();
+                        }
+                    }
+                }
+                else
+                {
+                    Directory.CreateDirectory(Utils);
+                    File.WriteAllText(ytFile, "mode=ws-disorder\r\n", Encoding.ASCII);
+                }
+            }
+            catch { }
+
+            if (reqMode == "disabled") return;
+
+            string actions;
+            string extra = "";
+            switch (reqMode)
+            {
+                case "ws-fake":
+                    actions = "--lua-desync=fake:blob=gz:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=5 --lua-desync=multidisorder:pos=1,midsld:ip_id=zero";
+                    extra = "--blob=gz:0x00000000";
+                    break;
+                case "ws-disorder2":
+                    actions = "--lua-desync=multidisorder:pos=1,sld+2,midsld+2,endhost-3:ip_id=zero";
+                    break;
+                default: // ws-disorder
+                    actions = "--lua-desync=multidisorder:pos=1,midsld-1:ip_id=zero";
+                    break;
+            }
+
+            ytOpts = "--wf-tcp-empty=1 --ipcache-hostname=1 --lua-init=@\"..\\lua\\wssize-compensate.lua\" --lua-init=@\"..\\lua\\wssize-retry.lua\""
+                   + (extra.Length > 0 ? " " + extra : "");
+            ytProf = "--name=GooglevideoWS --filter-tcp=443 --hostlist-domains=googlevideo.com --payload=all --in-range=-s1 --lua-desync=wssize_first_retry --lua-desync=wssize_compensate --in-range=x --lua-desync=wssize:wsize=1:scale=1 --payload=tls_client_hello "
+                   + actions + " --new";
+        }
+
+        // ---------------- build winws / winws2 arguments from a general*.bat ----------------
         static string ReplaceVar(string s, string name, string value)
         {
             return Regex.Replace(s, Regex.Escape("%" + name + "%"), delegate(Match m) { return value; }, RegexOptions.IgnoreCase);
         }
 
-        public static string BuildArgs(string name)
+        public static string BuildArgs(string name, bool forService = false)
         {
-            string gt, gu;
-            GameValues(out gt, out gu);
+            string gf, gt, gu;
+            GameValues(out gf, out gt, out gu);
+            string ytOpts, ytProf;
+            YoutubeWSValues(out ytOpts, out ytProf);
+
             string[] lines = File.ReadAllLines(BatPath(name), Encoding.UTF8);
             StringBuilder sb = new StringBuilder();
+            if (forService && IsV2)
+                sb.Append("--chdir");
+
             bool capture = false;
             foreach (string raw in lines)
             {
                 string line = raw.Trim();
                 if (!capture)
                 {
-                    int i = line.IndexOf("winws.exe", StringComparison.OrdinalIgnoreCase);
-                    if (i < 0) continue;
+                    int i2 = line.IndexOf("winws2.exe", StringComparison.OrdinalIgnoreCase);
+                    int i1 = line.IndexOf("winws.exe", StringComparison.OrdinalIgnoreCase);
+                    int idx = i2 >= 0 ? i2 : i1;
+                    int len = i2 >= 0 ? "winws2.exe".Length : "winws.exe".Length;
+                    if (idx < 0) continue;
                     capture = true;
-                    line = line.Substring(i + "winws.exe".Length);
+                    line = line.Substring(idx + len);
                     if (line.StartsWith("\"")) line = line.Substring(1);
+                    line = line.Trim();
                 }
+                else
+                {
+                    // В zapret 2.0.0 внутри многострочного блока с ^ встречаются пустые строки — пропускаем их, как делает cmd.exe
+                    if (line.Length == 0 || line.StartsWith("::") || line.StartsWith("rem ", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                }
+
                 bool cont = line.EndsWith("^");
-                if (cont) line = line.Substring(0, line.Length - 1);
+                if (cont) line = line.Substring(0, line.Length - 1).Trim();
                 line = line.Replace("^!", "!");
-                sb.Append(' ').Append(line.Trim());
+                if (line.Length > 0)
+                    sb.Append(' ').Append(line);
                 if (!cont) break;
             }
+
             string args = sb.ToString().Trim();
-            args = ReplaceVar(args, "BIN", Bin);
-            args = ReplaceVar(args, "LISTS", Lists);
+            bool relPaths = forService && IsV2;
+            args = ReplaceVar(args, "BIN", relPaths ? ".\\" : Bin);
+            args = ReplaceVar(args, "LISTS", relPaths ? "..\\lists\\" : Lists);
+            args = ReplaceVar(args, "LUA", relPaths ? "..\\lua\\" : Lua);
+            args = ReplaceVar(args, "GameFilter", gf);
             args = ReplaceVar(args, "GameFilterTCP", gt);
             args = ReplaceVar(args, "GameFilterUDP", gu);
-            return args;
+            args = ReplaceVar(args, "YoutubeWSOptions", ytOpts);
+            args = ReplaceVar(args, "YoutubeWSProfile", ytProf);
+            return args.Trim();
         }
 
         /// <summary>
-        /// Запускает изолированный тестовый экземпляр winws.exe, перехватывающий ТОЛЬКО локальные порты
+        /// Запускает изолированный тестовый экземпляр winws.exe / winws2.exe, перехватывающий ТОЛЬКО локальные порты
         /// [portStart..portEnd], чтобы тестирование стратегий НЕ затрагивало текущие подключения пользователя.
         /// </summary>
         public static Process StartIsolatedTestProcess(string strategy, int portStart, int portEnd)
         {
             LoadUserLists();
-            string args = BuildArgs(strategy);
+            string exePath = WinwsExePath;
+            if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath)) return null;
+            string args = BuildArgs(strategy, forService: false);
             if (string.IsNullOrEmpty(args)) return null;
 
-            // Удаляем глобальные --wf-tcp / --wf-udp / --wf-raw / --wf-raw-part,
+            // Удаляем глобальные --wf-tcp* / --wf-udp* / --wf-raw / --wf-raw-part (включая --wf-tcp-out, --wf-udp-out, --wf-tcp-empty из 2.0.0),
             // чтобы тестовый процесс не перехватывал основной трафик системы.
-            string cleaned = Regex.Replace(args, @"--wf-(?:tcp|udp|raw-part|raw)=(?:""[^""]*""|\S+)", "", RegexOptions.IgnoreCase).Trim();
+            string cleaned = Regex.Replace(args, @"--wf-(?:tcp-out|udp-out|tcp-in|udp-in|tcp-empty|tcp|udp|raw-part|raw)=(?:""[^""]*""|\S+)", "", RegexOptions.IgnoreCase).Trim();
             string rawFilter = string.Format(
                 "((outbound and tcp and tcp.SrcPort >= {0} and tcp.SrcPort <= {1} and (tcp.DstPort == 80 or tcp.DstPort == 443 or tcp.DstPort == 8443)) or " +
                 "(inbound and tcp and tcp.DstPort >= {0} and tcp.DstPort <= {1} and (tcp.SrcPort == 80 or tcp.SrcPort == 443 or tcp.SrcPort == 8443)))",
                 portStart, portEnd);
 
             string testArgs = "--wf-raw=\"" + rawFilter + "\" " + cleaned;
-            ProcessStartInfo psi = new ProcessStartInfo(Bin + "winws.exe", testArgs)
+            ProcessStartInfo psi = new ProcessStartInfo(exePath, testArgs)
             {
                 WorkingDirectory = Bin,
                 UseShellExecute = false,
@@ -548,9 +642,11 @@ namespace ZapretManager
 
         public static bool IsWinwsRunning()
         {
-            Process[] ps = Process.GetProcessesByName("winws");
-            bool r = ps.Length > 0;
-            foreach (Process p in ps) p.Dispose();
+            Process[] ps1 = Process.GetProcessesByName("winws");
+            Process[] ps2 = Process.GetProcessesByName("winws2");
+            bool r = ps1.Length > 0 || ps2.Length > 0;
+            foreach (Process p in ps1) p.Dispose();
+            foreach (Process p in ps2) p.Dispose();
             return r;
         }
 
@@ -580,19 +676,22 @@ namespace ZapretManager
 
             if (st.SysMissing) Log.Write("Файл WinDivert64.sys НЕ найден в папке bin.", LogKind.Err);
 
-            if (st.WinwsRunning) Log.Write("Обход (winws.exe) РАБОТАЕТ.", LogKind.Ok);
-            else Log.Write("Обход (winws.exe) НЕ запущен.", LogKind.Err);
+            if (st.WinwsRunning) Log.Write("Обход (" + WinwsExeName + ") РАБОТАЕТ.", LogKind.Ok);
+            else Log.Write("Обход (" + WinwsExeName + ") НЕ запущен.", LogKind.Err);
         }
 
         // ---------------- processes / services helpers ----------------
         public static int KillWinws()
         {
             int n = 0;
-            foreach (Process p in Process.GetProcessesByName("winws"))
+            foreach (string procName in new[] { "winws", "winws2" })
             {
-                try { p.Kill(); p.WaitForExit(3000); n++; }
-                catch { }
-                finally { p.Dispose(); }
+                foreach (Process p in Process.GetProcessesByName(procName))
+                {
+                    try { p.Kill(); p.WaitForExit(3000); n++; }
+                    catch { }
+                    finally { p.Dispose(); }
+                }
             }
             return n;
         }
@@ -634,18 +733,19 @@ namespace ZapretManager
                 Log.Write("Файл стратегии не найден: " + name + ".bat", LogKind.Err);
                 return false;
             }
-            if (!File.Exists(Bin + "winws.exe"))
+            string exePath = WinwsExePath;
+            if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath))
             {
-                Log.Write("Не найден bin\\winws.exe", LogKind.Err);
+                Log.Write("Не найден bin\\" + WinwsExeName, LogKind.Err);
                 return false;
             }
             LoadUserLists();
             string args;
-            try { args = BuildArgs(name); }
+            try { args = BuildArgs(name, forService: true); }
             catch (Exception ex) { Log.Write("Не удалось разобрать " + name + ".bat: " + ex.Message, LogKind.Err); return false; }
             if (args.Length == 0)
             {
-                Log.Write("В " + name + ".bat не найдена команда запуска winws.exe", LogKind.Err);
+                Log.Write("В " + name + ".bat не найдена команда запуска " + WinwsExeName, LogKind.Err);
                 return false;
             }
             Log.Write("Аргументы: " + args, LogKind.Info);
@@ -659,7 +759,7 @@ namespace ZapretManager
             }
             KillWinws();
 
-            string binPath = "\"" + Bin + "winws.exe\" " + args;
+            string binPath = "\"" + exePath + "\" " + args;
             string scArgs = "create " + ServiceName + " binPath= \"" + binPath.Replace("\"", "\\\"") + "\" DisplayName= \"zapret\" start= auto";
             int rc = Sys.Run(Sys.Exe("sc.exe"), scArgs, out o, 30000);
             if (rc != 0)
@@ -716,20 +816,21 @@ namespace ZapretManager
                 Log.Write("Файл стратегии не найден: " + name + ".bat", LogKind.Err);
                 return false;
             }
-            if (!File.Exists(Bin + "winws.exe"))
+            string exePath = WinwsExePath;
+            if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath))
             {
-                Log.Write("Не найден bin\\winws.exe", LogKind.Err);
+                Log.Write("Не найден bin\\" + WinwsExeName, LogKind.Err);
                 return false;
             }
             LoadUserLists();
             EnableTcpTimestamps();
             if (KillWinws() > 0) Thread.Sleep(500);
             string args;
-            try { args = BuildArgs(name); }
+            try { args = BuildArgs(name, forService: false); }
             catch (Exception ex) { Log.Write("Не удалось разобрать " + name + ".bat: " + ex.Message, LogKind.Err); return false; }
             try
             {
-                ProcessStartInfo psi = new ProcessStartInfo(Bin + "winws.exe", args);
+                ProcessStartInfo psi = new ProcessStartInfo(exePath, args);
                 psi.WorkingDirectory = Bin;
                 psi.UseShellExecute = false;
                 psi.CreateNoWindow = true;
@@ -738,7 +839,7 @@ namespace ZapretManager
             }
             catch (Exception ex)
             {
-                Log.Write("Не удалось запустить winws.exe: " + ex.Message, LogKind.Err);
+                Log.Write("Не удалось запустить " + WinwsExeName + ": " + ex.Message, LogKind.Err);
                 return false;
             }
             Settings.Set("LastStrategy", name);
@@ -1341,7 +1442,7 @@ namespace ZapretManager
             }
 
             // Conflicting bypasses
-            string[] conflicts = new string[] { "GoodbyeDPI", "discordfix_zapret", "winws1", "winws2" };
+            string[] conflicts = new string[] { "GoodbyeDPI", "discordfix_zapret", "winws1" };
             List<string> foundC = new List<string>();
             foreach (string c in conflicts) if (ServiceState(c) != null) foundC.Add(c);
             if (foundC.Count > 0)

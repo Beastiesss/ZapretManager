@@ -3199,7 +3199,7 @@ namespace ZapretManager
                            "   •   Состояние: " + (st.ServiceState ?? "—") + "\n" +
                            "Стратегия службы: " + (st.ServiceStrategy ?? "—") + "\n" +
                            "Драйвер WinDivert: " + (st.WinDivertState ?? "не загружен") +
-                           "   •   Процесс winws.exe: " + (st.WinwsRunning ? "запущен" : "не запущен");
+                           "   •   Процесс " + Zapret.WinwsExeName + ": " + (st.WinwsRunning ? "запущен" : "не запущен");
                 bool autoStart = Zapret.AutostartEnabled();
                 bool autoUpd = Zapret.HasActiveVersion && Zapret.AutoUpdateEnabled();
                 BeginUi(delegate
