@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace ZapretManager
@@ -15,78 +18,136 @@ namespace ZapretManager
     }
 
     /// <summary>
-    /// Всплывающие уведомления (Toast) в правом нижнем углу окна приложения
-    /// с плавной 60 FPS анимацией выезда/затухания, прогресс-баром времени и стеком.
+    /// Ультра-плавные 120 FPS всплывающие уведомления (Toast) на базе аппаратного DWM-композитора
+    /// (WS_EX_LAYERED + UpdateLayeredWindow). Нулевое дёрганье WinForms-контролов под тостом,
+    /// настоящая аппаратная прозрачность (SourceConstantAlpha) и плавный выезд EaseOutQuint.
     /// </summary>
     public sealed class ToastManager : IDisposable
     {
-        sealed class ToastCard : Control
+        sealed class ToastWindow : Form
         {
+            const int WS_EX_LAYERED = 0x80000;
+            const int WS_EX_NOACTIVATE = 0x08000000;
+            const int WS_EX_TOOLWINDOW = 0x80;
+            const byte AC_SRC_OVER = 0x00;
+            const byte AC_SRC_ALPHA = 0x01;
+            const int ULW_ALPHA = 0x02;
+
+            [StructLayout(LayoutKind.Sequential)]
+            struct POINT { public int X, Y; }
+
+            [StructLayout(LayoutKind.Sequential)]
+            struct SIZE { public int CX, CY; }
+
+            [StructLayout(LayoutKind.Sequential, Pack = 1)]
+            struct BLENDFUNCTION
+            {
+                public byte BlendOp;
+                public byte BlendFlags;
+                public byte SourceConstantAlpha;
+                public byte AlphaFormat;
+            }
+
+            [DllImport("user32.dll", SetLastError = true)]
+            static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr hdcDst, ref POINT pptDst, ref SIZE psize,
+                IntPtr hdcSrc, ref POINT pptSrc, int crKey, ref BLENDFUNCTION pblend, int dwFlags);
+
+            [DllImport("user32.dll")]
+            static extern IntPtr GetDC(IntPtr hWnd);
+
+            [DllImport("user32.dll")]
+            static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+
+            [DllImport("gdi32.dll")]
+            static extern IntPtr CreateCompatibleDC(IntPtr hDC);
+
+            [DllImport("gdi32.dll")]
+            static extern bool DeleteDC(IntPtr hdc);
+
+            [DllImport("gdi32.dll")]
+            static extern IntPtr SelectObject(IntPtr hDC, IntPtr hObject);
+
+            [DllImport("gdi32.dll")]
+            static extern bool DeleteObject(IntPtr hObject);
+
             public readonly ToastKind Kind;
             public readonly string Message;
             public readonly string ActionText;
             public readonly Action OnAction;
-            public readonly int LifetimeMs;
-            public int ElapsedMs;
-            public float SlideT;        // 0 = скрыт справа, 1 = на месте
-            public bool Closing;
+            public readonly double LifetimeSec;
+            public double ElapsedSec;
+            public float Progress;       // 0..1 (анимация появления/скрытия)
+            public bool IsClosing;
             public bool Hovered;
             public bool ActionHovered;
-            public int TargetY;
             public float CurrentY;
+            public int TargetY;
+            public readonly int CardWidth = 356;
+            public readonly int CardHeight;
 
-            Rectangle actionRect;
-            readonly Action<ToastCard> onCloseRequest;
+            readonly Rectangle actionRect;
+            readonly bool hasAction;
+            Bitmap surface;
 
-            public ToastCard(string message, ToastKind kind, int lifetimeMs, string actionText, Action onAction, Action<ToastCard> onClose)
+            protected override CreateParams CreateParams
+            {
+                get
+                {
+                    CreateParams cp = base.CreateParams;
+                    cp.ExStyle |= WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
+                    return cp;
+                }
+            }
+
+            protected override bool ShowWithoutActivation { get { return true; } }
+
+            public ToastWindow(Form owner, string message, ToastKind kind, double lifetimeSec, string actionText, Action onAction)
             {
                 Message = message ?? "";
                 Kind = kind;
-                LifetimeMs = lifetimeMs;
+                LifetimeSec = lifetimeSec;
                 ActionText = actionText;
                 OnAction = onAction;
-                onCloseRequest = onClose;
+                hasAction = !string.IsNullOrWhiteSpace(ActionText) && OnAction != null;
 
-                DoubleBuffered = true;
+                FormBorderStyle = FormBorderStyle.None;
+                ShowInTaskbar = false;
+                StartPosition = FormStartPosition.Manual;
                 Cursor = Cursors.Hand;
-                SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
+                Owner = owner;
 
-                Width = 356;
-                bool hasAction = !string.IsNullOrWhiteSpace(ActionText) && OnAction != null;
-                Height = MeasureCardHeight(Message, Width, hasAction);
+                CardHeight = MeasureCardHeight(Message, CardWidth, hasAction);
+                Size = new Size(CardWidth, CardHeight);
                 if (hasAction)
-                    actionRect = new Rectangle(46, Height - 38, Width - 62, 26);
+                    actionRect = new Rectangle(46, CardHeight - 38, CardWidth - 62, 26);
 
-                MouseEnter += delegate { Hovered = true; Invalidate(); };
-                MouseLeave += delegate { Hovered = false; ActionHovered = false; Invalidate(); };
+                surface = new Bitmap(CardWidth, CardHeight, PixelFormat.Format32bppPArgb);
+
+                MouseEnter += delegate { Hovered = true; };
+                MouseLeave += delegate { Hovered = false; ActionHovered = false; };
                 MouseMove += delegate(object s, MouseEventArgs e)
                 {
                     if (!hasAction) return;
-                    bool ah = actionRect.Contains(e.Location);
-                    if (ah != ActionHovered) { ActionHovered = ah; Invalidate(); }
+                    ActionHovered = actionRect.Contains(e.Location);
                 };
                 MouseClick += delegate(object s, MouseEventArgs e)
                 {
-                    Closing = true;
+                    IsClosing = true;
                     if (hasAction && actionRect.Contains(e.Location))
                     {
                         try { OnAction(); } catch { }
                     }
-                    else if (onCloseRequest != null)
-                    {
-                        onCloseRequest(this);
-                    }
                 };
             }
 
-            static int MeasureCardHeight(string text, int cardWidth, bool hasAction)
+            static int MeasureCardHeight(string text, int cardWidth, bool withAction)
             {
                 using (Font f = new Font("Segoe UI", 9f))
                 {
                     Size sz = TextRenderer.MeasureText(text, f, new Size(cardWidth - 74, 200),
                         TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl);
                     int baseH = Math.Max(56, Math.Min(136, sz.Height + 26));
-                    return hasAction ? baseH + 34 : baseH;
+                    return withAction ? baseH + 34 : baseH;
                 }
             }
 
@@ -101,106 +162,130 @@ namespace ZapretManager
                 }
             }
 
-            protected override void OnPaint(PaintEventArgs e)
+            public void RenderAt(int screenX, int screenY, float alpha01)
             {
-                Graphics g = e.Graphics;
-                g.SmoothingMode = SmoothingMode.AntiAlias;
+                if (IsDisposed || !IsHandleCreated || surface == null) return;
+                byte alphaByte = (byte)Math.Max(0, Math.Min(255, (int)(alpha01 * 255f)));
+
                 ThemePalette p = Theme.Current;
                 Color acc = AccentColor(p);
-                float vis = Math.Max(0f, Math.Min(1f, SlideT));
+                Color bgCol = p.IsDark
+                    ? (Hovered ? Color.FromArgb(248, 36, 41, 54) : Color.FromArgb(245, 28, 32, 42))
+                    : (Hovered ? Color.FromArgb(252, 248, 250, 253) : Color.FromArgb(250, 255, 255, 255));
 
-                // Плавное появление цвета из фона окна (мягкий fade-in + slide)
-                Color targetBg = p.IsDark ? Color.FromArgb(30, 34, 44) : Color.FromArgb(255, 255, 255);
-                if (Hovered)
-                    targetBg = p.IsDark ? Color.FromArgb(38, 43, 56) : Color.FromArgb(248, 250, 253);
-                Color bgCol = UiAnim.LerpColor(p.BgMain, targetBg, vis);
-                Color borderCol = UiAnim.LerpColor(p.BgMain, Hovered ? acc : p.Border, vis);
-                Color textCol = UiAnim.LerpColor(bgCol, p.TextPrimary, vis);
-                Color accVis = UiAnim.LerpColor(bgCol, acc, vis);
-
-                using (SolidBrush clear = new SolidBrush(p.BgMain))
-                    g.FillRectangle(clear, ClientRectangle);
-
-                RectangleF rect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-                using (GraphicsPath path = RoundedRect(rect, 8f))
+                using (Graphics g = Graphics.FromImage(surface))
                 {
-                    using (SolidBrush bg = new SolidBrush(bgCol))
-                        g.FillPath(bg, path);
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                    g.Clear(Color.Transparent);
 
-                    Region prevClip = g.Clip;
-                    g.SetClip(path, CombineMode.Intersect);
-
-                    // Цветная вертикальная полоска слева
-                    using (SolidBrush bar = new SolidBrush(accVis))
-                        g.FillRectangle(bar, 0, 0, 4, Height);
-
-                    // Тонкий прогресс-бар оставшегося времени внизу
-                    float remain = Math.Max(0f, 1f - (float)ElapsedMs / Math.Max(1, LifetimeMs));
-                    int barW = (int)((Width - 4) * remain);
-                    if (barW > 0)
+                    RectangleF rect = new RectangleF(1f, 1f, CardWidth - 2.5f, CardHeight - 2.5f);
+                    using (GraphicsPath path = RoundedRect(rect, 9f))
                     {
-                        using (SolidBrush pb = new SolidBrush(Color.FromArgb((int)(145 * vis), acc)))
-                            g.FillRectangle(pb, 4, Height - 3, barW, 3);
+                        using (SolidBrush bg = new SolidBrush(bgCol))
+                            g.FillPath(bg, path);
+
+                        Region prevClip = g.Clip;
+                        g.SetClip(path, CombineMode.Intersect);
+
+                        // Акцентная полоса слева
+                        using (SolidBrush bar = new SolidBrush(acc))
+                            g.FillRectangle(bar, 1, 1, 4, CardHeight - 2);
+
+                        // Прогресс-бар оставшегося времени внизу
+                        float remain = (float)Math.Max(0.0, 1.0 - ElapsedSec / Math.Max(0.1, LifetimeSec));
+                        int barW = (int)((CardWidth - 6) * remain);
+                        if (barW > 0)
+                        {
+                            using (SolidBrush pb = new SolidBrush(Color.FromArgb(165, acc)))
+                                g.FillRectangle(pb, 5, CardHeight - 4, barW, 3);
+                        }
+
+                        g.Clip = prevClip;
+
+                        using (Pen border = new Pen(Hovered ? acc : p.Border, 1f))
+                            g.DrawPath(border, path);
                     }
 
-                    g.Clip = prevClip;
+                    // Иконка статуса
+                    int iconX = 15;
+                    int iconY = hasAction ? 16 : (CardHeight - 20) / 2;
+                    GlyphKind glyph = Kind == ToastKind.Success ? GlyphKind.Check
+                                    : Kind == ToastKind.Warning ? GlyphKind.Warning
+                                    : Kind == ToastKind.Error ? GlyphKind.Power
+                                    : GlyphKind.Shield;
+                    using (SolidBrush circle = new SolidBrush(Color.FromArgb(34, acc)))
+                        g.FillEllipse(circle, iconX - 4, iconY - 4, 28, 28);
+                    using (Bitmap bmp = AppIcons.RenderGlyph(glyph, 16, acc))
+                        g.DrawImage(bmp, iconX + 2, iconY + 2, 16, 16);
 
-                    using (Pen border = new Pen(borderCol, 1f))
-                        g.DrawPath(border, path);
-                }
-
-                bool hasAction = !string.IsNullOrWhiteSpace(ActionText) && OnAction != null;
-
-                // Иконка статуса слева
-                int iconSize = 20;
-                int iconX = 14;
-                int iconY = hasAction ? 16 : (Height - iconSize) / 2;
-                GlyphKind glyph = Kind == ToastKind.Success ? GlyphKind.Check
-                                : Kind == ToastKind.Warning ? GlyphKind.Warning
-                                : Kind == ToastKind.Error ? GlyphKind.Power
-                                : GlyphKind.Shield;
-                using (SolidBrush circle = new SolidBrush(Color.FromArgb((int)(34 * vis), acc)))
-                    g.FillEllipse(circle, iconX - 4, iconY - 4, iconSize + 8, iconSize + 8);
-                using (Bitmap bmp = AppIcons.RenderGlyph(glyph, 16, accVis))
-                    g.DrawImage(bmp, iconX + 2, iconY + 2, 16, 16);
-
-                // Текст уведомления
-                Rectangle textRect = new Rectangle(46, 10, Width - 74, hasAction ? Height - 52 : Height - 20);
-                using (Font f = new Font("Segoe UI", 9f))
-                {
-                    TextRenderer.DrawText(g, Message, f, textRect, textCol,
-                        TextFormatFlags.WordBreak | TextFormatFlags.VerticalCenter | TextFormatFlags.TextBoxControl);
-                }
-
-                // Кнопка действия внутри уведомления (если задана)
-                if (hasAction)
-                {
-                    Color btnFill = ActionHovered
-                        ? UiAnim.LerpColor(bgCol, acc, vis)
-                        : Color.FromArgb((int)(34 * vis), acc);
-                    Color btnText = ActionHovered ? Color.White : accVis;
-                    using (GraphicsPath bp = RoundedRect(actionRect, 5f))
+                    // Текст (рисуем через GDI+ DrawString для корректного premultiplied alpha в layered window)
+                    RectangleF textRect = new RectangleF(46, 10, CardWidth - 74, hasAction ? CardHeight - 52 : CardHeight - 20);
+                    using (Font f = new Font("Segoe UI", 9f))
+                    using (SolidBrush tb = new SolidBrush(p.TextPrimary))
+                    using (StringFormat sf = new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisWord })
                     {
-                        using (SolidBrush bb = new SolidBrush(btnFill))
-                            g.FillPath(bb, bp);
-                        using (Pen bpen = new Pen(Color.FromArgb((int)(140 * vis), acc), 1f))
-                            g.DrawPath(bpen, bp);
+                        g.DrawString(Message, f, tb, textRect, sf);
                     }
-                    using (Font bf = new Font("Segoe UI Semibold", 8.5f))
+
+                    // Кнопка действия
+                    if (hasAction)
                     {
-                        TextRenderer.DrawText(g, ActionText, bf, actionRect, btnText,
-                            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+                        Color btnFill = ActionHovered ? acc : Color.FromArgb(36, acc);
+                        Color btnText = ActionHovered ? Color.White : acc;
+                        using (GraphicsPath bp = RoundedRect(actionRect, 5f))
+                        {
+                            using (SolidBrush bb = new SolidBrush(btnFill))
+                                g.FillPath(bb, bp);
+                            using (Pen bpen = new Pen(Color.FromArgb(150, acc), 1f))
+                                g.DrawPath(bpen, bp);
+                        }
+                        using (Font bf = new Font("Segoe UI Semibold", 8.5f))
+                        using (SolidBrush bt = new SolidBrush(btnText))
+                        using (StringFormat bsf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                        {
+                            g.DrawString(ActionText, bf, bt, actionRect, bsf);
+                        }
+                    }
+
+                    // Крестик закрытия
+                    using (Pen xp = new Pen(Hovered ? p.TextPrimary : p.TextMuted, 1.4f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                    {
+                        int cx = CardWidth - 18;
+                        int cy = 15;
+                        g.DrawLine(xp, cx - 3, cy - 3, cx + 3, cy + 3);
+                        g.DrawLine(xp, cx + 3, cy - 3, cx - 3, cy + 3);
                     }
                 }
 
-                // Крестик закрытия справа сверху
-                Color xCol = UiAnim.LerpColor(bgCol, Hovered ? p.TextPrimary : p.TextMuted, vis);
-                using (Pen xp = new Pen(xCol, 1.4f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                // Атомарное обновление позиции + аппаратной прозрачности в DWM (0 дёрганий!)
+                IntPtr screenDc = GetDC(IntPtr.Zero);
+                IntPtr memDc = CreateCompatibleDC(screenDc);
+                IntPtr hBitmap = IntPtr.Zero;
+                IntPtr oldBitmap = IntPtr.Zero;
+                try
                 {
-                    int cx = Width - 18;
-                    int cy = 14;
-                    g.DrawLine(xp, cx - 3, cy - 3, cx + 3, cy + 3);
-                    g.DrawLine(xp, cx + 3, cy - 3, cx - 3, cy + 3);
+                    hBitmap = surface.GetHbitmap(Color.FromArgb(0));
+                    oldBitmap = SelectObject(memDc, hBitmap);
+                    SIZE sz = new SIZE { CX = CardWidth, CY = CardHeight };
+                    POINT ptSrc = new POINT { X = 0, Y = 0 };
+                    POINT ptDst = new POINT { X = screenX, Y = screenY };
+                    BLENDFUNCTION blend = new BLENDFUNCTION
+                    {
+                        BlendOp = AC_SRC_OVER,
+                        BlendFlags = 0,
+                        SourceConstantAlpha = alphaByte,
+                        AlphaFormat = AC_SRC_ALPHA
+                    };
+                    UpdateLayeredWindow(Handle, screenDc, ref ptDst, ref sz, memDc, ref ptSrc, 0, ref blend, ULW_ALPHA);
+                }
+                finally
+                {
+                    if (oldBitmap != IntPtr.Zero) SelectObject(memDc, oldBitmap);
+                    if (hBitmap != IntPtr.Zero) DeleteObject(hBitmap);
+                    DeleteDC(memDc);
+                    ReleaseDC(IntPtr.Zero, screenDc);
                 }
             }
 
@@ -215,12 +300,21 @@ namespace ZapretManager
                 p.CloseFigure();
                 return p;
             }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing && surface != null) { surface.Dispose(); surface = null; }
+                base.Dispose(disposing);
+            }
         }
 
         readonly Form ownerForm;
         readonly int bottomMargin;
-        readonly List<ToastCard> active = new List<ToastCard>();
+        readonly List<ToastWindow> active = new List<ToastWindow>();
         readonly System.Windows.Forms.Timer animTimer;
+        readonly Stopwatch clock = new Stopwatch();
+        long lastTicks;
+
         const int RightMargin = 16;
         const int StackGap = 8;
 
@@ -228,9 +322,11 @@ namespace ZapretManager
         {
             ownerForm = host;
             bottomMargin = bottomOffset;
-            animTimer = new System.Windows.Forms.Timer { Interval = 16 };
+            animTimer = new System.Windows.Forms.Timer { Interval = 8 }; // ~120 FPS
             animTimer.Tick += delegate { Step(); };
-            ownerForm.Resize += delegate { RepositionAll(snap: true); };
+            ownerForm.LocationChanged += delegate { RepositionAll(snap: true); };
+            ownerForm.SizeChanged += delegate { RepositionAll(snap: true); };
+            ownerForm.VisibleChanged += delegate { SyncVisibility(); };
         }
 
         public void Show(string message, ToastKind kind = ToastKind.Info, int durationMs = 0, string actionText = null, Action onAction = null)
@@ -241,35 +337,50 @@ namespace ZapretManager
                 try { ownerForm.BeginInvoke((Action)(() => Show(message, kind, durationMs, actionText, onAction))); } catch { }
                 return;
             }
+            if (!ownerForm.Visible || ownerForm.WindowState == FormWindowState.Minimized) return;
 
-            // Максимум 4 одновременных тоста
             while (active.Count >= 4)
             {
-                ToastCard oldest = active[0];
+                ToastWindow oldest = active[0];
                 active.RemoveAt(0);
-                ownerForm.Controls.Remove(oldest);
+                oldest.Close();
                 oldest.Dispose();
             }
 
             bool hasAction = !string.IsNullOrWhiteSpace(actionText) && onAction != null;
-            int life = durationMs > 0 ? durationMs : (hasAction ? 9500 : (kind == ToastKind.Error || kind == ToastKind.Warning ? 5500 : 4000));
-            ToastCard card = new ToastCard(message.Trim(), kind, life, actionText, onAction, null);
-            card.Left = ownerForm.ClientSize.Width + 10;
+            double lifeSec = durationMs > 0 ? durationMs / 1000.0 : (hasAction ? 10.0 : (kind == ToastKind.Error || kind == ToastKind.Warning ? 5.5 : 4.0));
+            ToastWindow win = new ToastWindow(ownerForm, message.Trim(), kind, lifeSec, actionText, onAction);
 
-            active.Add(card);
-            ownerForm.Controls.Add(card);
-            card.BringToFront();
-
+            active.Add(win);
             RecalcTargets();
-            card.CurrentY = card.TargetY;
-            card.Top = card.TargetY;
+            win.CurrentY = win.TargetY;
+            win.Show();
 
+            Point origin = ownerForm.PointToScreen(Point.Empty);
+            int targetX = origin.X + ownerForm.ClientSize.Width - RightMargin - win.CardWidth;
+            win.RenderAt(targetX + 42, origin.Y + win.TargetY, 0f);
+
+            if (!clock.IsRunning)
+            {
+                clock.Restart();
+                lastTicks = 0;
+            }
             if (!animTimer.Enabled) animTimer.Start();
         }
 
         public void RefreshTheme()
         {
-            foreach (ToastCard c in active) c.Invalidate();
+            RepositionAll(snap: false);
+        }
+
+        void SyncVisibility()
+        {
+            bool show = ownerForm.Visible && ownerForm.WindowState != FormWindowState.Minimized;
+            foreach (ToastWindow w in active)
+            {
+                if (show) { if (!w.Visible) w.Show(); }
+                else { if (w.Visible) w.Hide(); }
+            }
         }
 
         void RecalcTargets()
@@ -277,97 +388,112 @@ namespace ZapretManager
             int y = ownerForm.ClientSize.Height - bottomMargin;
             for (int i = active.Count - 1; i >= 0; i--)
             {
-                ToastCard c = active[i];
-                y -= c.Height;
-                c.TargetY = y;
+                ToastWindow w = active[i];
+                y -= w.CardHeight;
+                w.TargetY = y;
                 y -= StackGap;
             }
         }
 
         void RepositionAll(bool snap)
         {
-            if (active.Count == 0) return;
+            if (active.Count == 0 || ownerForm.IsDisposed || !ownerForm.IsHandleCreated) return;
+            if (!ownerForm.Visible || ownerForm.WindowState == FormWindowState.Minimized) { SyncVisibility(); return; }
+
             RecalcTargets();
-            int baseRight = ownerForm.ClientSize.Width - RightMargin;
-            foreach (ToastCard c in active)
+            Point origin = ownerForm.PointToScreen(Point.Empty);
+            int baseRight = origin.X + ownerForm.ClientSize.Width - RightMargin;
+
+            foreach (ToastWindow w in active)
             {
-                if (snap) c.CurrentY = c.TargetY;
-                float ease = EaseOutCubic(c.SlideT);
-                int targetX = baseRight - c.Width;
-                int startX = ownerForm.ClientSize.Width + 16;
-                c.Left = (int)(startX + (targetX - startX) * ease);
-                c.Top = (int)Math.Round(c.CurrentY);
-                c.BringToFront();
+                if (snap) w.CurrentY = w.TargetY;
+                float ease = EaseOutQuint(w.Progress);
+                int targetX = baseRight - w.CardWidth;
+                int x = (int)Math.Round(targetX + 42f * (1f - ease));
+                w.RenderAt(x, origin.Y + (int)Math.Round(w.CurrentY), ease);
             }
         }
 
         void Step()
         {
-            if (ownerForm.IsDisposed) { animTimer.Stop(); return; }
-            if (active.Count == 0) { animTimer.Stop(); return; }
+            if (ownerForm.IsDisposed || active.Count == 0)
+            {
+                animTimer.Stop();
+                clock.Stop();
+                return;
+            }
+            if (!ownerForm.Visible || ownerForm.WindowState == FormWindowState.Minimized)
+            {
+                SyncVisibility();
+                return;
+            }
+
+            long nowTicks = clock.ElapsedTicks;
+            double dt = (double)(nowTicks - lastTicks) / Stopwatch.Frequency;
+            lastTicks = nowTicks;
+            if (dt <= 0.0 || dt > 0.08) dt = 1.0 / 120.0;
 
             RecalcTargets();
-            int baseRight = ownerForm.ClientSize.Width - RightMargin;
-            int startX = ownerForm.ClientSize.Width + 16;
+            Point origin = ownerForm.PointToScreen(Point.Empty);
+            int baseRight = origin.X + ownerForm.ClientSize.Width - RightMargin;
 
             for (int i = active.Count - 1; i >= 0; i--)
             {
-                ToastCard c = active[i];
-
-                if (!c.Closing)
+                ToastWindow w = active[i];
+                if (!w.IsClosing)
                 {
-                    if (c.SlideT < 1f) c.SlideT = Math.Min(1f, c.SlideT + 0.042f); // ~380 мс мягкий выезд
-                    if (!c.Hovered)
+                    if (w.Progress < 1f)
+                        w.Progress = Math.Min(1f, w.Progress + (float)(dt / 0.34)); // 340 мс шёлковый выезд
+                    if (!w.Hovered)
                     {
-                        c.ElapsedMs += animTimer.Interval;
-                        if (c.ElapsedMs >= c.LifetimeMs) c.Closing = true;
+                        w.ElapsedSec += dt;
+                        if (w.ElapsedSec >= w.LifetimeSec) w.IsClosing = true;
                     }
                 }
                 else
                 {
-                    c.SlideT = Math.Max(0f, c.SlideT - 0.055f); // ~290 мс мягкое скрытие
-                    if (c.SlideT <= 0.01f)
+                    w.Progress = Math.Max(0f, w.Progress - (float)(dt / 0.24)); // 240 мс мягкое затухание
+                    if (w.Progress <= 0.005f)
                     {
                         active.RemoveAt(i);
-                        ownerForm.Controls.Remove(c);
-                        c.Dispose();
+                        w.Close();
+                        w.Dispose();
                         continue;
                     }
                 }
 
-                c.CurrentY += (c.TargetY - c.CurrentY) * 0.16f;
-                float ease = EaseOutQuart(c.SlideT);
-                int targetX = baseRight - c.Width;
-                // Короткий элегантный ход (72 px) + плавный fade-in вместо резкого рывка издалека
-                int slideStartX = targetX + 72;
-                c.Left = (int)(slideStartX + (targetX - slideStartX) * ease);
-                c.Top = (int)Math.Round(c.CurrentY);
-                c.Invalidate();
+                float yLerp = (float)(1.0 - Math.Exp(-14.0 * dt));
+                w.CurrentY += (w.TargetY - w.CurrentY) * yLerp;
+
+                float ease = EaseOutQuint(w.Progress);
+                int targetX = baseRight - w.CardWidth;
+                int x = (int)Math.Round(targetX + 42f * (1f - ease));
+                w.RenderAt(x, origin.Y + (int)Math.Round(w.CurrentY), ease);
             }
 
-            if (active.Count == 0) animTimer.Stop();
+            if (active.Count == 0)
+            {
+                animTimer.Stop();
+                clock.Stop();
+            }
         }
 
-        static float EaseOutQuart(float t)
+        static float EaseOutQuint(float t)
         {
             if (t <= 0f) return 0f;
             if (t >= 1f) return 1f;
             float inv = 1f - t;
-            return 1f - inv * inv * inv * inv;
-        }
-
-        static float EaseOutCubic(float t)
-        {
-            return EaseOutQuart(t);
+            return 1f - inv * inv * inv * inv * inv;
         }
 
         public void Dispose()
         {
             animTimer.Stop();
             animTimer.Dispose();
-            foreach (ToastCard c in active)
+            clock.Stop();
+            foreach (ToastWindow w in active)
             {
-                try { ownerForm.Controls.Remove(c); c.Dispose(); } catch { }
+                try { w.Close(); w.Dispose(); } catch { }
             }
             active.Clear();
         }

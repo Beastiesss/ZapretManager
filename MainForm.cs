@@ -125,8 +125,9 @@ namespace ZapretManager
         Label lblServiceDetails;
         Button btnSvcInstall, btnSvcRestart, btnSvcStop, btnSvcRemove, btnSvcRefresh;
         Label lblConflictsStatus;
-        Button btnConflictsScan, btnConflictsUnload;
+        Button btnConflictsScan, btnConflictsUnload, btnConflictsIgnore;
         List<ConflictItem> lastConflicts = new List<ConflictItem>();
+        bool conflictsIgnoredThisSession;
         Button btnSvcDiag, btnSvcTests, btnSvcHosts, btnSvcRestartDiscord, btnSvcCache;
         Button btnProfileExport, btnProfileImport;
 
@@ -501,6 +502,20 @@ namespace ZapretManager
             AddNav("Списки доменов", "Пользовательские домены для обхода и исключения", GlyphKind.Folder, pageLists);
             AddNav("Версии Zapret", "Установка, переключение и автообновление релизов Flowseal", GlyphKind.Package, pageVersions);
             AddNav("Служба и система", "Диагностика, Discord, hosts и перенос профиля настроек", GlyphKind.Service, pageService);
+            // Значок предупреждения справа в пункте «Служба и система» при наличии неигнорированных конфликтов
+            Button svcNavBtn = navEntries[4].Button;
+            svcNavBtn.Paint += delegate(object s, PaintEventArgs e)
+            {
+                if (lastConflicts.Count > 0 && !conflictsIgnoredThisSession)
+                {
+                    using (Bitmap warnIcon = AppIcons.RenderGlyph(GlyphKind.Warning, 16, Theme.Current.Warning))
+                    {
+                        int x = svcNavBtn.Width - 26;
+                        int y = (svcNavBtn.Height - 16) / 2;
+                        e.Graphics.DrawImage(warnIcon, x, y, 16, 16);
+                    }
+                }
+            };
             AddNav("Настройки", "Тема оформления, автозапуск и фоновый мониторинг", GlyphKind.Settings, pageSettings);
             AddNav("Лог", "Подробный журнал операций и ошибок", GlyphKind.Terminal, pageLog);
             AddNav("О программе", "Описание Zapret Manager, обратная связь и вопрос-ответ", GlyphKind.Info, pageAbout);
@@ -1301,8 +1316,20 @@ namespace ZapretManager
             btnConflictsUnload.Enabled = false;
             btnConflictsUnload.Click += delegate { UnloadConflictsAsync(); };
 
+            btnConflictsIgnore = RegisterButton(Theme.CreateButton("Игнорировать"));
+            btnConflictsIgnore.Location = new Point(432, 92);
+            btnConflictsIgnore.Size = new Size(126, 32);
+            btnConflictsIgnore.Enabled = false;
+            btnConflictsIgnore.Click += delegate
+            {
+                conflictsIgnoredThisSession = true;
+                UpdateConflictsUi();
+                Notify("Предупреждение о конфликтах скрыто до следующего запуска программы.", ToastKind.Info);
+            };
+
             cardConf.Controls.Add(btnConflictsScan);
             cardConf.Controls.Add(btnConflictsUnload);
+            cardConf.Controls.Add(btnConflictsIgnore);
 
             // Карточка 2: Диагностика, hosts и Discord
             Panel spacer1 = new Panel { Dock = DockStyle.Top, Height = 12 };
@@ -3013,6 +3040,34 @@ namespace ZapretManager
         // =================================================================
         // Служба, профиль, диагностика, лог
         // =================================================================
+        void UpdateConflictsUi()
+        {
+            int count = lastConflicts.Count;
+            if (btnConflictsUnload != null) btnConflictsUnload.Enabled = count > 0;
+            if (btnConflictsIgnore != null) btnConflictsIgnore.Enabled = count > 0 && !conflictsIgnoredThisSession;
+
+            if (lblConflictsStatus != null)
+            {
+                if (count == 0)
+                {
+                    lblConflictsStatus.Text = "Сторонних конфликтующих сервисов (GoodbyeDPI, VPN, системный прокси) не обнаружено.";
+                    lblConflictsStatus.ForeColor = Theme.Current.Success;
+                }
+                else
+                {
+                    List<string> names = new List<string>(count);
+                    foreach (ConflictItem it in lastConflicts) names.Add(it.ToString());
+                    string joined = string.Join(", ", names);
+                    lblConflictsStatus.Text = conflictsIgnoredThisSession
+                        ? "Обнаружены конфликты (" + count + "): " + joined + "  (проигнорировано до перезапуска)"
+                        : "Обнаружены конфликты (" + count + "): " + joined;
+                    lblConflictsStatus.ForeColor = conflictsIgnoredThisSession ? Theme.Current.TextSecondary : Theme.Current.Warning;
+                }
+            }
+
+            if (navEntries.Count > 4) navEntries[4].Button.Invalidate();
+        }
+
         void ScanConflictsAsync(bool showToast)
         {
             if (btnConflictsScan != null) btnConflictsScan.Enabled = false;
@@ -3023,38 +3078,23 @@ namespace ZapretManager
                 {
                     lastConflicts = found;
                     if (btnConflictsScan != null) btnConflictsScan.Enabled = true;
-                    if (btnConflictsUnload != null) btnConflictsUnload.Enabled = found.Count > 0;
+                    UpdateConflictsUi();
 
                     if (found.Count == 0)
                     {
-                        if (lblConflictsStatus != null)
-                        {
-                            lblConflictsStatus.Text = "Сторонних конфликтующих сервисов (GoodbyeDPI, VPN, системный прокси) не обнаружено.";
-                            lblConflictsStatus.ForeColor = Theme.Current.Success;
-                        }
                         if (showToast && currentPageIndex == 4)
                             Notify("Конфликтующих сторонних сервисов не обнаружено.", ToastKind.Success);
                     }
-                    else
+                    else if (showToast && !conflictsIgnoredThisSession && toasts != null)
                     {
                         List<string> names = new List<string>(found.Count);
                         foreach (ConflictItem it in found) names.Add(it.ToString());
-                        string joined = string.Join(", ", names);
-
-                        if (lblConflictsStatus != null)
-                        {
-                            lblConflictsStatus.Text = "Обнаружены конфликты (" + found.Count + "): " + joined;
-                            lblConflictsStatus.ForeColor = Theme.Current.Warning;
-                        }
-                        if (showToast && toasts != null)
-                        {
-                            toasts.Show(
-                                "Обнаружены сторонние сервисы (" + found.Count + "): " + joined,
-                                ToastKind.Warning,
-                                10000,
-                                "Выгрузить сторонние сервисы",
-                                delegate { UnloadConflictsAsync(); });
-                        }
+                        toasts.Show(
+                            "Обнаружены сторонние сервисы (" + found.Count + "): " + string.Join(", ", names),
+                            ToastKind.Warning,
+                            10000,
+                            "Выгрузить сторонние сервисы",
+                            delegate { UnloadConflictsAsync(); });
                     }
                 });
             });
