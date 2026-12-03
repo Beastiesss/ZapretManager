@@ -123,7 +123,10 @@ namespace ZapretManager
         // ---------- страница 4: Служба и система ----------
         Panel pageService;
         Label lblServiceDetails;
-        Button btnSvcRefresh, btnSvcStop;
+        Button btnSvcInstall, btnSvcRestart, btnSvcStop, btnSvcRemove, btnSvcRefresh;
+        Label lblConflictsStatus;
+        Button btnConflictsScan, btnConflictsUnload;
+        List<ConflictItem> lastConflicts = new List<ConflictItem>();
         Button btnSvcDiag, btnSvcTests, btnSvcHosts, btnSvcRestartDiscord, btnSvcCache;
         Button btnProfileExport, btnProfileImport;
 
@@ -285,6 +288,11 @@ namespace ZapretManager
 
             if (!startedInTray)
             {
+                // Тихая проверка сторонних конфликтующих сервисов при старте
+                System.Windows.Forms.Timer tc = new System.Windows.Forms.Timer { Interval = 2200 };
+                tc.Tick += delegate { tc.Stop(); tc.Dispose(); ScanConflictsAsync(showToast: true); };
+                tc.Start();
+
                 if (autoSelectOnStart && Zapret.HasActiveVersion)
                 {
                     System.Windows.Forms.Timer t = new System.Windows.Forms.Timer { Interval = 600 };
@@ -555,7 +563,7 @@ namespace ZapretManager
             UpdateNavStyles();
             if (index == 2) LoadUserListsIntoUi();
             if (index == 3) RefreshVersionsList();
-            if (index == 4) RefreshServiceDetails();
+            if (index == 4) { RefreshServiceDetails(); ScanConflictsAsync(showToast: false); }
         }
 
         void UpdateNavStyles()
@@ -1222,17 +1230,18 @@ namespace ZapretManager
                 WrapContents = false
             };
 
-            Button btnSvcInstall = RegisterButton(Theme.CreateButton("Установить службу", primary: true));
+            btnSvcInstall = RegisterButton(Theme.CreateButton("Установить службу", primary: true));
             btnSvcInstall.Width = 152;
             btnSvcInstall.Margin = new Padding(0, 0, 8, 0);
             btnSvcInstall.Click += delegate
             {
                 string strat = listStrategies.SelectedItem as string ?? Settings.Get("LastStrategy", "");
                 if (string.IsNullOrEmpty(strat)) { Warn("Сначала выберите стратегию на вкладке «Обход»."); return; }
+                Settings.SetBool("BypassDesired", true);
                 RunTask(() => Zapret.InstallService(strat), "Установка службы (" + strat + ")");
             };
 
-            Button btnSvcRestart = RegisterButton(Theme.CreateButton("Перезапустить"));
+            btnSvcRestart = RegisterButton(Theme.CreateButton("Перезапустить"));
             btnSvcRestart.Width = 128;
             btnSvcRestart.Margin = new Padding(0, 0, 8, 0);
             btnSvcRestart.Click += delegate { RunTask(Zapret.Restart, "Перезапуск службы"); };
@@ -1242,13 +1251,16 @@ namespace ZapretManager
             btnSvcStop.Margin = new Padding(0, 0, 8, 0);
             btnSvcStop.Click += delegate { Settings.SetBool("BypassDesired", false); RunTask(() => { Zapret.StopBypass(); return true; }, "Остановка службы"); };
 
-            Button btnSvcRemove = RegisterButton(Theme.CreateButton("Удалить службу"));
+            btnSvcRemove = RegisterButton(Theme.CreateButton("Удалить службу"));
             btnSvcRemove.Width = 136;
             btnSvcRemove.Margin = new Padding(0, 0, 8, 0);
             btnSvcRemove.Click += delegate
             {
                 if (Confirm("Удалить службу zapret и выгрузить WinDivert?"))
+                {
+                    Settings.SetBool("BypassDesired", false);
                     RunTask(() => { Zapret.RemoveServices(); return true; }, "Удаление службы");
+                }
             };
 
             btnSvcRefresh = RegisterButton(Theme.CreateButton("Обновить статус"));
@@ -1261,6 +1273,36 @@ namespace ZapretManager
             svcBtns.Controls.Add(btnSvcRemove);
             svcBtns.Controls.Add(btnSvcRefresh);
             cardSvc.Controls.Add(svcBtns);
+
+            // Карточка 1.5: Конфликты и сторонние сервисы
+            Panel spacerConf = new Panel { Dock = DockStyle.Top, Height = 12 };
+            Panel cardConf = RegisterCard(Theme.CreateCard(14));
+            cardConf.Dock = DockStyle.Top;
+            cardConf.Height = 140;
+            cardConf.Controls.Add(RegisterPrimary(new Label { Text = "Конфликты и сторонние сервисы (VPN / GoodbyeDPI / Прокси)", Font = new Font("Segoe UI Semibold", 10.2f), Location = new Point(14, 12), AutoSize = true }));
+            lblConflictsStatus = RegisterSecondary(new Label
+            {
+                Text = "Проверка не выполнялась…",
+                Location = new Point(14, 38),
+                Size = new Size(740, 44),
+                Font = new Font("Segoe UI", 9f)
+            });
+            cardConf.Controls.Add(lblConflictsStatus);
+            cardConf.Resize += delegate { lblConflictsStatus.Width = Math.Max(200, cardConf.ClientSize.Width - 28); };
+
+            btnConflictsScan = RegisterButton(Theme.CreateButton("Проверить конфликты"));
+            btnConflictsScan.Location = new Point(14, 92);
+            btnConflictsScan.Size = new Size(176, 32);
+            btnConflictsScan.Click += delegate { ScanConflictsAsync(showToast: true); };
+
+            btnConflictsUnload = RegisterButton(Theme.CreateButton("Выгрузить сторонние сервисы", customAccent: Color.FromArgb(217, 119, 6)));
+            btnConflictsUnload.Location = new Point(198, 92);
+            btnConflictsUnload.Size = new Size(226, 32);
+            btnConflictsUnload.Enabled = false;
+            btnConflictsUnload.Click += delegate { UnloadConflictsAsync(); };
+
+            cardConf.Controls.Add(btnConflictsScan);
+            cardConf.Controls.Add(btnConflictsUnload);
 
             // Карточка 2: Диагностика, hosts и Discord
             Panel spacer1 = new Panel { Dock = DockStyle.Top, Height = 12 };
@@ -1339,6 +1381,8 @@ namespace ZapretManager
             page.Controls.Add(spacer2);
             page.Controls.Add(cardTools);
             page.Controls.Add(spacer1);
+            page.Controls.Add(cardConf);
+            page.Controls.Add(spacerConf);
             page.Controls.Add(cardSvc);
             return page;
         }
@@ -1990,12 +2034,19 @@ namespace ZapretManager
             }
 
             bool hasVer = Zapret.HasActiveVersion;
+            bool svcOrProcActive = running || st.ServiceInstalled || string.Equals(st.ServiceState, "Running", StringComparison.OrdinalIgnoreCase);
+
             btnStart.Enabled = hasVer && !running && !busy;
             btnStop.Enabled = running && !busy;
-            btnRestart.Enabled = hasVer && !busy;
+            btnRestart.Enabled = hasVer && !busy && svcOrProcActive;
             btnInstall.Enabled = hasVer && !busy && listStrategies.SelectedItem != null;
             btnRemove.Enabled = !busy && st.ServiceInstalled && !running;
             btnSmartSelect.Enabled = hasVer && !busy;
+
+            if (btnSvcInstall != null) btnSvcInstall.Enabled = hasVer && !busy && !st.ServiceInstalled;
+            if (btnSvcRestart != null) btnSvcRestart.Enabled = hasVer && !busy && svcOrProcActive;
+            if (btnSvcStop != null) btnSvcStop.Enabled = !busy && (running || string.Equals(st.ServiceState, "Running", StringComparison.OrdinalIgnoreCase));
+            if (btnSvcRemove != null) btnSvcRemove.Enabled = !busy && st.ServiceInstalled;
 
             lblBrandVer.Text = "Zapret: " + Zapret.LocalVersion;
             statusRight.Text = "Zapret: " + Zapret.LocalVersion;
@@ -2962,6 +3013,76 @@ namespace ZapretManager
         // =================================================================
         // Служба, профиль, диагностика, лог
         // =================================================================
+        void ScanConflictsAsync(bool showToast)
+        {
+            if (btnConflictsScan != null) btnConflictsScan.Enabled = false;
+            Task.Run(delegate
+            {
+                List<ConflictItem> found = ConflictDetector.Scan();
+                BeginUi(delegate
+                {
+                    lastConflicts = found;
+                    if (btnConflictsScan != null) btnConflictsScan.Enabled = true;
+                    if (btnConflictsUnload != null) btnConflictsUnload.Enabled = found.Count > 0;
+
+                    if (found.Count == 0)
+                    {
+                        if (lblConflictsStatus != null)
+                        {
+                            lblConflictsStatus.Text = "Сторонних конфликтующих сервисов (GoodbyeDPI, VPN, системный прокси) не обнаружено.";
+                            lblConflictsStatus.ForeColor = Theme.Current.Success;
+                        }
+                        if (showToast && currentPageIndex == 4)
+                            Notify("Конфликтующих сторонних сервисов не обнаружено.", ToastKind.Success);
+                    }
+                    else
+                    {
+                        List<string> names = new List<string>(found.Count);
+                        foreach (ConflictItem it in found) names.Add(it.ToString());
+                        string joined = string.Join(", ", names);
+
+                        if (lblConflictsStatus != null)
+                        {
+                            lblConflictsStatus.Text = "Обнаружены конфликты (" + found.Count + "): " + joined;
+                            lblConflictsStatus.ForeColor = Theme.Current.Warning;
+                        }
+                        if (showToast && toasts != null)
+                        {
+                            toasts.Show(
+                                "Обнаружены сторонние сервисы (" + found.Count + "): " + joined,
+                                ToastKind.Warning,
+                                10000,
+                                "Выгрузить сторонние сервисы",
+                                delegate { UnloadConflictsAsync(); });
+                        }
+                    }
+                });
+            });
+        }
+
+        void UnloadConflictsAsync()
+        {
+            List<ConflictItem> snapshot = new List<ConflictItem>(lastConflicts);
+            if (snapshot.Count == 0)
+            {
+                Notify("Конфликтующих сервисов для выгрузки нет.", ToastKind.Info);
+                return;
+            }
+            if (btnConflictsUnload != null) btnConflictsUnload.Enabled = false;
+            SetStatusText("Выгрузка сторонних сервисов…");
+            Task.Run(delegate
+            {
+                int done = ConflictDetector.UnloadAll(snapshot);
+                BeginUi(delegate
+                {
+                    SetStatusText("Выгружено сторонних сервисов: " + done);
+                    Notify("Выгружено сторонних сервисов: " + done, done > 0 ? ToastKind.Success : ToastKind.Warning);
+                    ScanConflictsAsync(showToast: false);
+                    RefreshStatus();
+                });
+            });
+        }
+
         void RefreshServiceDetails()
         {
             Task.Run(delegate
@@ -3260,7 +3381,7 @@ namespace ZapretManager
             return Confirm(text);
         }
 
-        bool Confirm(string text) { return MessageBox.Show(this, text, "Zapret Manager", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes; }
+        bool Confirm(string text) { return ModernConfirmDialog.Show(this, text); }
         void Warn(string text) { Notify(text, ToastKind.Warning); }
         void Notify(string text, ToastKind kind = ToastKind.Info)
         {

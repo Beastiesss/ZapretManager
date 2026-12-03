@@ -24,42 +24,69 @@ namespace ZapretManager
         {
             public readonly ToastKind Kind;
             public readonly string Message;
+            public readonly string ActionText;
+            public readonly Action OnAction;
             public readonly int LifetimeMs;
             public int ElapsedMs;
             public float SlideT;        // 0 = скрыт справа, 1 = на месте
             public bool Closing;
             public bool Hovered;
+            public bool ActionHovered;
             public int TargetY;
             public float CurrentY;
 
+            Rectangle actionRect;
             readonly Action<ToastCard> onCloseRequest;
 
-            public ToastCard(string message, ToastKind kind, int lifetimeMs, Action<ToastCard> onClose)
+            public ToastCard(string message, ToastKind kind, int lifetimeMs, string actionText, Action onAction, Action<ToastCard> onClose)
             {
                 Message = message ?? "";
                 Kind = kind;
                 LifetimeMs = lifetimeMs;
+                ActionText = actionText;
+                OnAction = onAction;
                 onCloseRequest = onClose;
 
                 DoubleBuffered = true;
                 Cursor = Cursors.Hand;
                 SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
 
-                Width = 344;
-                Height = MeasureCardHeight(Message, Width);
+                Width = 356;
+                bool hasAction = !string.IsNullOrWhiteSpace(ActionText) && OnAction != null;
+                Height = MeasureCardHeight(Message, Width, hasAction);
+                if (hasAction)
+                    actionRect = new Rectangle(46, Height - 38, Width - 62, 26);
 
                 MouseEnter += delegate { Hovered = true; Invalidate(); };
-                MouseLeave += delegate { Hovered = false; Invalidate(); };
-                Click += delegate { Closing = true; if (onCloseRequest != null) onCloseRequest(this); };
+                MouseLeave += delegate { Hovered = false; ActionHovered = false; Invalidate(); };
+                MouseMove += delegate(object s, MouseEventArgs e)
+                {
+                    if (!hasAction) return;
+                    bool ah = actionRect.Contains(e.Location);
+                    if (ah != ActionHovered) { ActionHovered = ah; Invalidate(); }
+                };
+                MouseClick += delegate(object s, MouseEventArgs e)
+                {
+                    Closing = true;
+                    if (hasAction && actionRect.Contains(e.Location))
+                    {
+                        try { OnAction(); } catch { }
+                    }
+                    else if (onCloseRequest != null)
+                    {
+                        onCloseRequest(this);
+                    }
+                };
             }
 
-            static int MeasureCardHeight(string text, int cardWidth)
+            static int MeasureCardHeight(string text, int cardWidth, bool hasAction)
             {
                 using (Font f = new Font("Segoe UI", 9f))
                 {
-                    Size sz = TextRenderer.MeasureText(text, f, new Size(cardWidth - 68, 200),
+                    Size sz = TextRenderer.MeasureText(text, f, new Size(cardWidth - 74, 200),
                         TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl);
-                    return Math.Max(56, Math.Min(140, sz.Height + 28));
+                    int baseH = Math.Max(56, Math.Min(136, sz.Height + 26));
+                    return hasAction ? baseH + 34 : baseH;
                 }
             }
 
@@ -122,10 +149,12 @@ namespace ZapretManager
                         g.DrawPath(border, path);
                 }
 
+                bool hasAction = !string.IsNullOrWhiteSpace(ActionText) && OnAction != null;
+
                 // Иконка статуса слева
                 int iconSize = 20;
                 int iconX = 14;
-                int iconY = (Height - iconSize) / 2;
+                int iconY = hasAction ? 16 : (Height - iconSize) / 2;
                 GlyphKind glyph = Kind == ToastKind.Success ? GlyphKind.Check
                                 : Kind == ToastKind.Warning ? GlyphKind.Warning
                                 : Kind == ToastKind.Error ? GlyphKind.Power
@@ -136,11 +165,32 @@ namespace ZapretManager
                     g.DrawImage(bmp, iconX + 2, iconY + 2, 16, 16);
 
                 // Текст уведомления
-                Rectangle textRect = new Rectangle(46, 10, Width - 74, Height - 20);
+                Rectangle textRect = new Rectangle(46, 10, Width - 74, hasAction ? Height - 52 : Height - 20);
                 using (Font f = new Font("Segoe UI", 9f))
                 {
                     TextRenderer.DrawText(g, Message, f, textRect, textCol,
                         TextFormatFlags.WordBreak | TextFormatFlags.VerticalCenter | TextFormatFlags.TextBoxControl);
+                }
+
+                // Кнопка действия внутри уведомления (если задана)
+                if (hasAction)
+                {
+                    Color btnFill = ActionHovered
+                        ? UiAnim.LerpColor(bgCol, acc, vis)
+                        : Color.FromArgb((int)(34 * vis), acc);
+                    Color btnText = ActionHovered ? Color.White : accVis;
+                    using (GraphicsPath bp = RoundedRect(actionRect, 5f))
+                    {
+                        using (SolidBrush bb = new SolidBrush(btnFill))
+                            g.FillPath(bb, bp);
+                        using (Pen bpen = new Pen(Color.FromArgb((int)(140 * vis), acc), 1f))
+                            g.DrawPath(bpen, bp);
+                    }
+                    using (Font bf = new Font("Segoe UI Semibold", 8.5f))
+                    {
+                        TextRenderer.DrawText(g, ActionText, bf, actionRect, btnText,
+                            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+                    }
                 }
 
                 // Крестик закрытия справа сверху
@@ -183,12 +233,12 @@ namespace ZapretManager
             ownerForm.Resize += delegate { RepositionAll(snap: true); };
         }
 
-        public void Show(string message, ToastKind kind = ToastKind.Info, int durationMs = 0)
+        public void Show(string message, ToastKind kind = ToastKind.Info, int durationMs = 0, string actionText = null, Action onAction = null)
         {
             if (ownerForm.IsDisposed || string.IsNullOrWhiteSpace(message)) return;
             if (ownerForm.InvokeRequired)
             {
-                try { ownerForm.BeginInvoke((Action)(() => Show(message, kind, durationMs))); } catch { }
+                try { ownerForm.BeginInvoke((Action)(() => Show(message, kind, durationMs, actionText, onAction))); } catch { }
                 return;
             }
 
@@ -201,8 +251,9 @@ namespace ZapretManager
                 oldest.Dispose();
             }
 
-            int life = durationMs > 0 ? durationMs : (kind == ToastKind.Error || kind == ToastKind.Warning ? 5500 : 4000);
-            ToastCard card = new ToastCard(message.Trim(), kind, life, null);
+            bool hasAction = !string.IsNullOrWhiteSpace(actionText) && onAction != null;
+            int life = durationMs > 0 ? durationMs : (hasAction ? 9500 : (kind == ToastKind.Error || kind == ToastKind.Warning ? 5500 : 4000));
+            ToastCard card = new ToastCard(message.Trim(), kind, life, actionText, onAction, null);
             card.Left = ownerForm.ClientSize.Width + 10;
 
             active.Add(card);
