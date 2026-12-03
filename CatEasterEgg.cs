@@ -26,22 +26,24 @@ namespace ZapretManager
             public readonly string ResourceSuffix;
             public readonly string Prefix;
             public readonly int PoolSize;
+            public readonly int Volume; // 0..1000
             public string ExtractedPath;
             public int Slot;
 
-            public SoundChannel(string resourceSuffix, string prefix, int poolSize)
+            public SoundChannel(string resourceSuffix, string prefix, int poolSize, int volume = 1000)
             {
                 ResourceSuffix = resourceSuffix;
                 Prefix = prefix;
                 PoolSize = poolSize;
+                Volume = volume;
             }
         }
 
         static readonly object sync = new object();
-        static readonly SoundChannel chPat = new SoundChannel("pat_pat.mp3", "zm_pat_", 3);
-        static readonly SoundChannel chPop = new SoundChannel("pop_bubble.mp3", "zm_pop_", 3);
-        static readonly SoundChannel chSad = new SoundChannel("cat_sad.mp3", "zm_sad_", 2);
-        static readonly SoundChannel chBoom = new SoundChannel("cat_boom.mp3", "zm_boom_", 2);
+        static readonly SoundChannel chPat = new SoundChannel("pat_pat.mp3", "zm_pat_", 3, 1000);
+        static readonly SoundChannel chPop = new SoundChannel("pop_bubble.mp3", "zm_pop_", 3, 240);
+        static readonly SoundChannel chSad = new SoundChannel("cat_sad.mp3", "zm_sad_", 2, 1000);
+        static readonly SoundChannel chBoom = new SoundChannel("cat_boom.mp3", "zm_boom_", 2, 1000);
 
         static void EnsureExtracted(SoundChannel ch)
         {
@@ -83,6 +85,8 @@ namespace ZapretManager
                     string alias = ch.Prefix + (ch.Slot++ % ch.PoolSize);
                     mciSendStringW("close " + alias, null, 0, IntPtr.Zero);
                     mciSendStringW("open \"" + ch.ExtractedPath + "\" type mpegvideo alias " + alias, null, 0, IntPtr.Zero);
+                    if (ch.Volume < 1000)
+                        mciSendStringW("setaudio " + alias + " volume to " + ch.Volume, null, 0, IntPtr.Zero);
                     mciSendStringW("play " + alias + " from 0", null, 0, IntPtr.Zero);
                 }
                 catch { }
