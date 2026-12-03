@@ -1,8 +1,8 @@
-
-
 # Zapret Manager v1.0.1
 
 Независимая графическая оболочка ([.NET 8](https://dotnet.microsoft.com/en-us/download/dotnet/8.0)) для [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube).
+---
+
 > [!IMPORTANT]
 > Репозиторий и релиз **не содержат** бинарных файлов `zapret` (`winws.exe`, `WinDivert`, списков и `.bat`-стратегий). При первом запуске вы можете скачать актуальный релиз [Flowseal](https://github.com/Flowseal/zapret-discord-youtube/releases) в 1 клик через встроенное **Автообновление с GitHub** либо импортировать заранее скачанный архив `.zip` / `.rar` / `.7z` или папку.
 
@@ -18,10 +18,13 @@
     <img src="https://github.com/user-attachments/assets/bc361c2e-4c77-48ef-a0cb-bc1deae3f56e" alt="ZapretManager" width="100%">
   </picture>
 </p>
-
----
-<img width="1919" height="1020" alt="Screenshot_1" src="https://github.com/user-attachments/assets/6a22f4e1-5494-469a-ae44-89c92d213252" />
----
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/6a22f4e1-5494-469a-ae44-89c92d213252">
+    <source media="(prefers-color-scheme: light)" srcset="https://github.com/user-attachments/assets/a08cf824-c9ad-41c4-92be-5681efbf4c73">
+    <img src="https://github.com/user-attachments/assets/bc361c2e-4c77-48ef-a0cb-bc1deae3f56e" alt="ZapretManager" width="100%">
+  </picture>
+</p>
 
 ---
 ## Возможности
