@@ -140,6 +140,7 @@ namespace ZapretManager
 
             StringBuilder sb = new StringBuilder();
             sb.AppendLine("@echo off");
+            sb.AppendLine("chcp 65001 >nul");
             sb.AppendLine("setlocal");
             sb.AppendLine(":waitloop");
             sb.AppendLine("tasklist /FI \"PID eq " + pid + "\" 2>nul | find \"" + pid + "\" >nul");
@@ -147,12 +148,13 @@ namespace ZapretManager
             sb.AppendLine("  timeout /t 1 /nobreak >nul");
             sb.AppendLine("  goto waitloop");
             sb.AppendLine(")");
+            sb.AppendLine("timeout /t 1 /nobreak >nul");
             sb.AppendLine("xcopy /E /Y /Q \"" + exeDir.TrimEnd('\\') + "\\*\" \"" + appDir + "\\\" >nul");
             sb.AppendLine("start \"\" \"" + Path.Combine(appDir, "ZapretManager.exe") + "\"");
             sb.AppendLine("rmdir /S /Q \"" + extractDir + "\" >nul 2>nul");
             sb.AppendLine("del \"%~f0\" >nul 2>nul");
 
-            File.WriteAllText(scriptPath, sb.ToString(), Encoding.Default);
+            File.WriteAllText(scriptPath, sb.ToString(), new UTF8Encoding(false));
             Log.Write("Обновление Zapret Manager " + rel.TagName + " подготовлено, перезапуск…", LogKind.Ok);
 
             Process.Start(new ProcessStartInfo

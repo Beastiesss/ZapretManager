@@ -136,8 +136,12 @@ namespace ZapretManager
         Button btnThemeDark, btnThemeLight, btnThemeNeuralDark, btnThemeNeuralLight;
         TrackBar trkNeuralCount, trkNeuralOpacity, trkNeuralRadius;
         Label lblNeuralCountVal, lblNeuralOpacityVal, lblNeuralRadiusVal;
-        CheckBox chkAutostart, chkAutoUpdate, chkProbeAuto, chkWatchdog;
-        Button btnOpenAppDir, btnOpenDataDir, btnOpenLogsDir, btnAbout;
+        CheckBox chkAutostart, chkSelfAutoUpdate, chkAutoUpdate, chkProbeAuto, chkWatchdog;
+        Button btnSelfUpdate, btnOpenAppDir, btnOpenDataDir, btnOpenLogsDir, btnAbout;
+        GitHubReleaseInfo pendingSelfUpdate;
+        System.Windows.Forms.Timer updateBadgeTimer;
+        double updateBadgePhase;
+        bool selfUpdateRunning;
 
         // ---------- умный Watchdog ----------
         int watchdogFailStreak;
@@ -307,6 +311,11 @@ namespace ZapretManager
                     t.Start();
                 }
             }
+
+            // Фоновая проверка обновлений Zapret Manager при запуске (работает и в трее)
+            System.Windows.Forms.Timer tUpd = new System.Windows.Forms.Timer { Interval = 3000 };
+            tUpd.Tick += delegate { tUpd.Stop(); tUpd.Dispose(); CheckSelfUpdateOnStartupAsync(); };
+            tUpd.Start();
         }
 
         // =================================================================
@@ -517,6 +526,38 @@ namespace ZapretManager
                 }
             };
             AddNav("Настройки", "Тема оформления, автозапуск и фоновый мониторинг", GlyphKind.Settings, pageSettings);
+            // Прыгающий значок уведомления о новой версии справа в пункте «Настройки» (когда автообновление выключено)
+            Button settingsNavBtn = navEntries[5].Button;
+            settingsNavBtn.Paint += delegate(object s, PaintEventArgs e)
+            {
+                if (pendingSelfUpdate != null)
+                {
+                    e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                    int bounce = (int)Math.Round(Math.Abs(Math.Sin(updateBadgePhase)) * 5.0);
+                    int size = 16;
+                    int x = settingsNavBtn.Width - 26;
+                    int y = (settingsNavBtn.Height - size) / 2 - bounce + 2;
+                    using (SolidBrush br = new SolidBrush(Theme.Current.Accent))
+                        e.Graphics.FillEllipse(br, x, y, size, size);
+                    // Белая стрелка вверх внутри значка уведомления
+                    using (Pen pen = new Pen(Color.White, 1.7f)
+                    {
+                        StartCap = System.Drawing.Drawing2D.LineCap.Round,
+                        EndCap = System.Drawing.Drawing2D.LineCap.Round,
+                        LineJoin = System.Drawing.Drawing2D.LineJoin.Round
+                    })
+                    {
+                        float cx = x + size / 2f;
+                        e.Graphics.DrawLine(pen, cx, y + 11.5f, cx, y + 4.5f);
+                        e.Graphics.DrawLines(pen, new[]
+                        {
+                            new PointF(cx - 3.2f, y + 7.4f),
+                            new PointF(cx, y + 4.3f),
+                            new PointF(cx + 3.2f, y + 7.4f)
+                        });
+                    }
+                }
+            };
             AddNav("Лог", "Подробный журнал операций и ошибок", GlyphKind.Terminal, pageLog);
             AddNav("О программе", "Описание Zapret Manager, обратная связь и вопрос-ответ", GlyphKind.Info, pageAbout);
         }
@@ -1506,8 +1547,8 @@ namespace ZapretManager
             Panel spacer1 = new Panel { Dock = DockStyle.Top, Height = 12 };
             Panel cardBehavior = RegisterCard(Theme.CreateCard(14));
             cardBehavior.Dock = DockStyle.Top;
-            cardBehavior.Height = 178;
-            cardBehavior.Controls.Add(RegisterPrimary(new Label { Text = "Автозапуск и мониторинг", Font = new Font("Segoe UI Semibold", 10.2f), Location = new Point(14, 12), AutoSize = true }));
+            cardBehavior.Height = 208;
+            cardBehavior.Controls.Add(RegisterPrimary(new Label { Text = "Автозапуск, автообновление и мониторинг", Font = new Font("Segoe UI Semibold", 10.2f), Location = new Point(14, 12), AutoSize = true }));
 
             chkAutostart = RegisterCheck(new CheckBox
             {
@@ -1522,10 +1563,22 @@ namespace ZapretManager
                 Task.Run(() => Zapret.SetAutostart(on, Application.ExecutablePath));
             };
 
+            chkSelfAutoUpdate = RegisterCheck(new CheckBox
+            {
+                Text = "Автоматически обновлять Zapret Manager с GitHub при запуске",
+                Location = new Point(14, 74),
+                AutoSize = true
+            });
+            chkSelfAutoUpdate.CheckedChanged += delegate
+            {
+                if (suppressSettingEvents) return;
+                Settings.SetBool("SelfAutoUpdate", chkSelfAutoUpdate.Checked);
+            };
+
             chkAutoUpdate = RegisterCheck(new CheckBox
             {
                 Text = "Проверять обновления zapret-discord-youtube при запуске",
-                Location = new Point(14, 74),
+                Location = new Point(14, 104),
                 AutoSize = true
             });
             chkAutoUpdate.CheckedChanged += delegate
@@ -1537,7 +1590,7 @@ namespace ZapretManager
             chkProbeAuto = RegisterCheck(new CheckBox
             {
                 Text = "Автоматически проверять пинг каждые 5 минут в трее",
-                Location = new Point(14, 104),
+                Location = new Point(14, 134),
                 AutoSize = true
             });
             chkProbeAuto.CheckedChanged += delegate
@@ -1549,7 +1602,7 @@ namespace ZapretManager
             chkWatchdog = RegisterCheck(new CheckBox
             {
                 Text = "Умный Watchdog: предлагать рабочую стратегию через уведомление Windows при сбое обхода",
-                Location = new Point(14, 134),
+                Location = new Point(14, 164),
                 AutoSize = true
             });
             chkWatchdog.CheckedChanged += delegate
@@ -1559,6 +1612,7 @@ namespace ZapretManager
             };
 
             cardBehavior.Controls.Add(chkAutostart);
+            cardBehavior.Controls.Add(chkSelfAutoUpdate);
             cardBehavior.Controls.Add(chkAutoUpdate);
             cardBehavior.Controls.Add(chkProbeAuto);
             cardBehavior.Controls.Add(chkWatchdog);
@@ -1571,10 +1625,10 @@ namespace ZapretManager
             cardDirs.Controls.Add(RegisterPrimary(new Label { Text = "Служебные папки и обновления Zapret Manager (v" + SelfUpdater.CurrentVersion + ")", Font = new Font("Segoe UI Semibold", 10.2f), Location = new Point(14, 12), AutoSize = true }));
 
             FlowLayoutPanel dirFlow = new FlowLayoutPanel { Location = new Point(14, 46), Size = new Size(760, 86), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right, WrapContents = true };
-            Button btnSelfUpdate = RegisterButton(Theme.CreateButton("Обновить Zapret Manager", primary: true));
-            btnSelfUpdate.Width = 196;
+            btnSelfUpdate = RegisterButton(Theme.CreateButton("Обновить Zapret Manager", primary: true));
+            btnSelfUpdate.Width = 204;
             btnSelfUpdate.Margin = new Padding(0, 0, 8, 8);
-            btnSelfUpdate.Click += delegate { RunSelfUpdate(btnSelfUpdate); };
+            btnSelfUpdate.Click += delegate { RunSelfUpdate(btnSelfUpdate, skipConfirm: false, preloadedRelease: pendingSelfUpdate); };
 
             btnOpenAppDir = RegisterButton(Theme.CreateButton("Папка программы"));
             btnOpenAppDir.Width = 142;
@@ -1981,6 +2035,7 @@ namespace ZapretManager
                 }
 
                 chkProbeAuto.Checked = Settings.GetBool("ProbeEvery5Min", false);
+                if (chkSelfAutoUpdate != null) chkSelfAutoUpdate.Checked = Settings.GetBool("SelfAutoUpdate", true);
                 if (chkWatchdog != null) chkWatchdog.Checked = Settings.GetBool("SmartWatchdog", true);
                 if (trkNeuralCount != null)
                 {
@@ -3393,6 +3448,7 @@ namespace ZapretManager
             if (updateCts != null) updateCts.Cancel();
             if (particleOverlay != null) particleOverlay.Dispose();
             if (navAnimTimer != null) navAnimTimer.Dispose();
+            if (updateBadgeTimer != null) { updateBadgeTimer.Stop(); updateBadgeTimer.Dispose(); }
             if (toasts != null) toasts.Dispose();
             particles.Dispose();
             statusTimer.Stop();
@@ -3439,36 +3495,134 @@ namespace ZapretManager
             catch (Exception ex) { Warn(ex.Message); }
         }
 
-        void RunSelfUpdate(Button btn)
+        void StartUpdateBadgeAnimation()
         {
-            if (btn != null) btn.Enabled = false;
-            SetStatusText("Проверка обновлений Zapret Manager…");
+            if (updateBadgeTimer == null)
+            {
+                updateBadgeTimer = new System.Windows.Forms.Timer { Interval = 25 };
+                updateBadgeTimer.Tick += delegate
+                {
+                    if (pendingSelfUpdate == null || IsDisposed)
+                    {
+                        updateBadgeTimer.Stop();
+                        return;
+                    }
+                    updateBadgePhase += 0.16;
+                    if (updateBadgePhase > Math.PI * 200.0) updateBadgePhase = 0.0;
+                    if (navEntries.Count > 5 && navEntries[5].Button != null && !navEntries[5].Button.IsDisposed)
+                        navEntries[5].Button.Invalidate();
+                };
+            }
+            if (!updateBadgeTimer.Enabled) updateBadgeTimer.Start();
+            if (navEntries.Count > 5 && navEntries[5].Button != null)
+                navEntries[5].Button.Invalidate();
+        }
+
+        void StopUpdateBadgeAnimation()
+        {
+            pendingSelfUpdate = null;
+            if (updateBadgeTimer != null) updateBadgeTimer.Stop();
+            if (navEntries.Count > 5 && navEntries[5].Button != null && !navEntries[5].Button.IsDisposed)
+                navEntries[5].Button.Invalidate();
+        }
+
+        void CheckSelfUpdateOnStartupAsync()
+        {
+            if (selfUpdateRunning) return;
             Task.Run(async delegate
             {
                 try
                 {
                     GitHubReleaseInfo rel = await SelfUpdater.CheckLatestAsync().ConfigureAwait(false);
+                    if (rel == null || string.IsNullOrEmpty(rel.CleanVersion)) return;
+                    bool newer = VersionManager.IsNewerVersion(rel.CleanVersion, SelfUpdater.CurrentVersion);
+                    if (!newer) return;
+
+                    bool autoUpd = Settings.GetBool("SelfAutoUpdate", true);
+                    if (autoUpd)
+                    {
+                        Log.Write("Автообновление Zapret Manager: найдена версия " + rel.TagName + " (текущая v" + SelfUpdater.CurrentVersion + ").", LogKind.Info);
+                        BeginUi(delegate
+                        {
+                            string msg = "Найдено обновление Zapret Manager " + rel.TagName + " — программа сейчас обновится и перезапустится…";
+                            SetStatusText("Автообновление до " + rel.TagName + "…");
+                            if (Visible && WindowState != FormWindowState.Minimized && toasts != null)
+                                toasts.Show(msg, ToastKind.Info, durationMs: 6500);
+                            else if (tray != null)
+                                tray.ShowBalloonTip(4000, "Zapret Manager", msg, ToolTipIcon.Info);
+                        });
+
+                        await Task.Delay(1200).ConfigureAwait(false);
+                        BeginUi(() => RunSelfUpdate(btnSelfUpdate, skipConfirm: true, preloadedRelease: rel, silentErrors: true));
+                    }
+                    else
+                    {
+                        Log.Write("Доступна новая версия Zapret Manager: " + rel.TagName + " (автообновление отключено).", LogKind.Info);
+                        BeginUi(delegate
+                        {
+                            pendingSelfUpdate = rel;
+                            if (btnSelfUpdate != null && !btnSelfUpdate.IsDisposed)
+                                btnSelfUpdate.Text = "Обновить до " + rel.TagName;
+                            StartUpdateBadgeAnimation();
+
+                            string msg = "Доступна новая версия Zapret Manager: " + rel.TagName + " (текущая v" + SelfUpdater.CurrentVersion + ").";
+                            if (Visible && WindowState != FormWindowState.Minimized && toasts != null)
+                            {
+                                toasts.Show(msg, ToastKind.Info, durationMs: 9000, actionText: "Обновить сейчас",
+                                    onAction: delegate { RunSelfUpdate(btnSelfUpdate, skipConfirm: true, preloadedRelease: rel); });
+                            }
+                            else if (tray != null)
+                            {
+                                tray.ShowBalloonTip(4500, "Zapret Manager", msg, ToolTipIcon.Info);
+                            }
+                        });
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log.Write("Фоновая проверка обновлений Zapret Manager пропущена: " + ex.Message, LogKind.Warn);
+                }
+            });
+        }
+
+        void RunSelfUpdate(Button btn, bool skipConfirm = false, GitHubReleaseInfo preloadedRelease = null, bool silentErrors = false)
+        {
+            if (selfUpdateRunning) return;
+            selfUpdateRunning = true;
+            if (btn != null && !btn.IsDisposed) btn.Enabled = false;
+            SetStatusText("Проверка обновлений Zapret Manager…");
+            Task.Run(async delegate
+            {
+                try
+                {
+                    GitHubReleaseInfo rel = preloadedRelease ?? await SelfUpdater.CheckLatestAsync().ConfigureAwait(false);
                     bool newer = VersionManager.IsNewerVersion(rel.CleanVersion, SelfUpdater.CurrentVersion);
                     if (!newer)
                     {
                         BeginUi(delegate
                         {
+                            StopUpdateBadgeAnimation();
+                            if (btnSelfUpdate != null && !btnSelfUpdate.IsDisposed)
+                                btnSelfUpdate.Text = "Обновить Zapret Manager";
                             SetStatusText("Zapret Manager актуален (v" + SelfUpdater.CurrentVersion + ")");
                             Notify("Установлена актуальная версия Zapret Manager (v" + SelfUpdater.CurrentVersion + ").", ToastKind.Info);
                         });
                         return;
                     }
 
-                    bool proceed = false;
-                    Invoke((Action)delegate
+                    if (!skipConfirm)
                     {
-                        proceed = Confirm("Доступна новая версия Zapret Manager: " + rel.TagName +
-                            " (текущая v" + SelfUpdater.CurrentVersion + ").\n\nСкачать и установить обновление автоматически?\nПриложение перезапустится.");
-                    });
-                    if (!proceed)
-                    {
-                        BeginUi(() => SetStatusText("Обновление отменено"));
-                        return;
+                        bool proceed = false;
+                        Invoke((Action)delegate
+                        {
+                            proceed = Confirm("Доступна новая версия Zapret Manager: " + rel.TagName +
+                                " (текущая v" + SelfUpdater.CurrentVersion + ").\n\nСкачать и установить обновление автоматически?\nПриложение перезапустится.");
+                        });
+                        if (!proceed)
+                        {
+                            BeginUi(() => SetStatusText("Обновление отменено"));
+                            return;
+                        }
                     }
 
                     await SelfUpdater.DownloadAndStageUpdateAsync(
@@ -3478,22 +3632,27 @@ namespace ZapretManager
 
                     BeginUi(delegate
                     {
+                        StopUpdateBadgeAnimation();
                         forceClose = true;
                         Close();
                     });
                 }
                 catch (Exception ex)
                 {
-                    Log.Write("Ошибка проверки обновлений Zapret Manager: " + ex.Message, LogKind.Err);
+                    Log.Write("Ошибка обновления Zapret Manager: " + ex.Message, LogKind.Err);
                     BeginUi(delegate
                     {
                         SetStatusText("Ошибка проверки обновлений Zapret Manager");
-                        Warn("Не удалось проверить обновления Zapret Manager:\n\n" + ex.Message +
-                             "\n\nСтраница релизов: " + SelfUpdater.ReleasesUrl);
+                        if (!silentErrors)
+                        {
+                            Warn("Не удалось обновить Zapret Manager:\n\n" + ex.Message +
+                                 "\n\nСтраница релизов: " + SelfUpdater.ReleasesUrl);
+                        }
                     });
                 }
                 finally
                 {
+                    selfUpdateRunning = false;
                     BeginUi(delegate { if (btn != null && !btn.IsDisposed) btn.Enabled = true; });
                 }
             });
