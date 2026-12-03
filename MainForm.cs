@@ -63,6 +63,7 @@ namespace ZapretManager
         ParticleHostPanel contentHost;
         readonly ParticleField particles = new ParticleField();
         ParticleOverlayForm particleOverlay;
+        ToastManager toasts;
         StatusStrip statusBar;
         ToolStripStatusLabel statusLeft;
         ToolStripStatusLabel statusRight;
@@ -187,6 +188,7 @@ namespace ZapretManager
             try { Icon = AppIcons.GetAppIcon(); } catch { }
 
             BuildLayout();
+            toasts = new ToastManager(this, bottomOffset: 34);
             BuildPages();
             RegisterNavPages();
 
@@ -984,11 +986,13 @@ namespace ZapretManager
                     if (added > 0)
                     {
                         ProfileManager.SaveUserList(ProfileManager.GeneralUserList, txtGeneralUser.Text);
-                        SetStatusText(string.Format("Добавлено {0} дом. ({1}) — перезапустите обход", added, preset.Title));
+                        string msg = string.Format("Добавлено {0} дом. ({1}) — перезапустите обход", added, preset.Title);
+                        SetStatusText(msg);
+                        Notify(msg, ToastKind.Success);
                     }
                     else
                     {
-                        SetStatusText("Все домены " + preset.Title + " уже есть в списке");
+                        Notify("Все домены " + preset.Title + " уже есть в списке.", ToastKind.Info);
                     }
                 });
                 popup.Show(btnAddPreset, new Point(0, btnAddPreset.Height + 2));
@@ -1672,6 +1676,7 @@ namespace ZapretManager
             if (lvStrategies != null) lvStrategies.Invalidate();
             if (lvVersions != null) lvVersions.Invalidate();
             if (sparkline != null) sparkline.Invalidate();
+            if (toasts != null) toasts.RefreshTheme();
             UpdateNavStyles();
             UpdatePingPills();
         }
@@ -2634,7 +2639,8 @@ namespace ZapretManager
                 VersionManager.SelectVersion(v);
                 LoadAllUiState();
                 RefreshStatus();
-                SetStatusText("Активная версия переключена на " + v.DisplayName);
+                SetStatusText("Активная версия: " + v.DisplayName);
+                Notify("Активная версия переключена на " + v.DisplayName, ToastKind.Success);
             }
             catch (Exception ex) { Warn(ex.Message); }
         }
@@ -2840,6 +2846,7 @@ namespace ZapretManager
                 {
                     ProfileManager.ExportProfile(d.FileName);
                     SetStatusText("Профиль сохранён: " + Path.GetFileName(d.FileName));
+                    Notify("Профиль успешно экспортирован.", ToastKind.Success);
                 }
                 catch (Exception ex) { Warn("Ошибка экспорта: " + ex.Message); }
             }
@@ -2860,6 +2867,7 @@ namespace ZapretManager
                     ApplyTheme();
                     LoadAllUiState();
                     SetStatusText("Профиль успешно импортирован.");
+                    Notify("Профиль настроек успешно импортирован.", ToastKind.Success);
                 }
                 catch (Exception ex) { Warn("Ошибка импорта: " + ex.Message); }
             }
@@ -3067,6 +3075,7 @@ namespace ZapretManager
             if (updateCts != null) updateCts.Cancel();
             if (particleOverlay != null) particleOverlay.Dispose();
             if (navAnimTimer != null) navAnimTimer.Dispose();
+            if (toasts != null) toasts.Dispose();
             particles.Dispose();
             statusTimer.Stop();
             logTimer.Stop();
@@ -3095,7 +3104,11 @@ namespace ZapretManager
         }
 
         bool Confirm(string text) { return MessageBox.Show(this, text, "Zapret Manager", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes; }
-        void Warn(string text) { if (InvokeRequired) { BeginUi(() => Warn(text)); return; } MessageBox.Show(this, text, "Zapret Manager", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+        void Warn(string text) { Notify(text, ToastKind.Warning); }
+        void Notify(string text, ToastKind kind = ToastKind.Info)
+        {
+            if (toasts != null) toasts.Show(text, kind);
+        }
 
         static void OpenUrl(string url)
         {
@@ -3123,9 +3136,7 @@ namespace ZapretManager
                         BeginUi(delegate
                         {
                             SetStatusText("Zapret Manager актуален (v" + SelfUpdater.CurrentVersion + ")");
-                            MessageBox.Show(this,
-                                "У вас установлена актуальная версия Zapret Manager (v" + SelfUpdater.CurrentVersion + ").",
-                                "Обновление Zapret Manager", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                            Notify("Установлена актуальная версия Zapret Manager (v" + SelfUpdater.CurrentVersion + ").", ToastKind.Info);
                         });
                         return;
                     }
