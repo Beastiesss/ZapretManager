@@ -21,5 +21,6 @@
   </PropertyGroup>
   <ItemGroup>
     <None Include="app.ico" />
+    <EmbeddedResource Include="pat_pat.mp3" />
   </ItemGroup>
 </Project>

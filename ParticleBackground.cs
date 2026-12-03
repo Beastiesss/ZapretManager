@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -27,6 +28,16 @@ namespace ZapretManager
             public float Fade;
         }
 
+        struct BurstShard
+        {
+            public float X, Y;
+            public float Vx, Vy;
+            public float Radius;
+            public float Life;
+            public float MaxLife;
+            public Color Color;
+        }
+
         [DllImport("winmm.dll")]
         static extern uint timeBeginPeriod(uint period);
 
@@ -40,6 +51,7 @@ namespace ZapretManager
         bool periodSet;
 
         Particle[] particles;
+        readonly List<BurstShard> bursts = new List<BurstShard>();
         int activeCount;
         double spawnAccumulatorSec;
 
@@ -168,6 +180,94 @@ namespace ZapretManager
             }
         }
 
+        /// <summary>
+        /// Ищет ближайшую видимую точку в заданной области (используется котиком-охотником).
+        /// </summary>
+        public bool TryFindNearestParticle(float x, float y, float minY, float maxY, float maxDist, out int bestIndex, out float px, out float py)
+        {
+            bestIndex = -1;
+            px = 0f;
+            py = 0f;
+            if (!Enabled || activeCount == 0) return false;
+
+            float bestD2 = maxDist * maxDist;
+            for (int i = 0; i < activeCount; i++)
+            {
+                Particle p = particles[i];
+                if (p.Fade < 0.25f) continue;
+                if (p.Y < minY || p.Y > maxY) continue;
+                float dx = p.X - x;
+                float dy = p.Y - y;
+                float d2 = dx * dx + dy * dy;
+                if (d2 < bestD2)
+                {
+                    bestD2 = d2;
+                    bestIndex = i;
+                    px = p.X;
+                    py = p.Y;
+                }
+            }
+            return bestIndex >= 0;
+        }
+
+        /// <summary>
+        /// Лопает точку по индексу со взрывом на множество разлетающихся и исчезающих частиц,
+        /// а саму точку мягко перерождает у края окна.
+        /// </summary>
+        public bool PopParticle(int index, Color accentColor)
+        {
+            if (!Enabled || index < 0 || index >= activeCount || width < 10 || height < 10) return false;
+            Particle p = particles[index];
+            float cx = p.X;
+            float cy = p.Y;
+
+            // Взрыв на 22 мелких разлетающихся частицы
+            int shardCount = 22;
+            for (int i = 0; i < shardCount; i++)
+            {
+                double ang = (Math.PI * 2.0 * i / shardCount) + (rng.NextDouble() - 0.5) * 0.45;
+                float spd = (float)(1.6 + rng.NextDouble() * 4.4);
+                float maxLife = (float)(0.45 + rng.NextDouble() * 0.48);
+                Color col = (i % 3 == 0) ? accentColor : PointColor;
+                bursts.Add(new BurstShard
+                {
+                    X = cx,
+                    Y = cy,
+                    Vx = (float)(Math.Cos(ang) * spd),
+                    Vy = (float)(Math.Sin(ang) * spd) - (float)(rng.NextDouble() * 1.1),
+                    Radius = (float)(1.1 + rng.NextDouble() * 2.1),
+                    Life = maxLife,
+                    MaxLife = maxLife,
+                    Color = col
+                });
+            }
+
+            // Перерождаем точку с края экрана
+            int edge = rng.Next(4);
+            float nx, ny;
+            double dirAngle;
+            switch (edge)
+            {
+                case 0: nx = 1f; ny = (float)(rng.NextDouble() * height); dirAngle = (rng.NextDouble() - 0.5) * (Math.PI * 0.65); break;
+                case 1: nx = width - 1f; ny = (float)(rng.NextDouble() * height); dirAngle = Math.PI + (rng.NextDouble() - 0.5) * (Math.PI * 0.65); break;
+                case 2: nx = (float)(rng.NextDouble() * width); ny = 1f; dirAngle = Math.PI * 0.5 + (rng.NextDouble() - 0.5) * (Math.PI * 0.65); break;
+                default: nx = (float)(rng.NextDouble() * width); ny = height - 1f; dirAngle = -Math.PI * 0.5 + (rng.NextDouble() - 0.5) * (Math.PI * 0.65); break;
+            }
+            float baseSpd = (float)(0.34 + rng.NextDouble() * 0.30);
+            particles[index] = new Particle
+            {
+                X = nx,
+                Y = ny,
+                Vx = (float)(Math.Cos(dirAngle) * baseSpd * 1.8f),
+                Vy = (float)(Math.Sin(dirAngle) * baseSpd * 1.8f),
+                BaseSpeed = baseSpd,
+                Radius = (float)(1.6 + rng.NextDouble() * 1.1),
+                BaseAlpha = rng.Next(110, 195),
+                Fade = 0.02f
+            };
+            return true;
+        }
+
         public void Start()
         {
             Enabled = true;
@@ -287,6 +387,24 @@ namespace ZapretManager
                 particles[i] = p;
             }
 
+            // Обновляем осколки лопнувших точек (разлёт + гравитация + затухание)
+            for (int i = bursts.Count - 1; i >= 0; i--)
+            {
+                BurstShard b = bursts[i];
+                b.Life -= (float)dtSec;
+                if (b.Life <= 0f)
+                {
+                    bursts.RemoveAt(i);
+                    continue;
+                }
+                b.X += b.Vx * dtNorm;
+                b.Y += b.Vy * dtNorm;
+                float drag = (float)Math.Pow(0.945, dtNorm);
+                b.Vx *= drag;
+                b.Vy = b.Vy * drag + 0.055f * dtNorm;
+                bursts[i] = b;
+            }
+
             Action h = FrameReady;
             if (h != null) h();
         }
@@ -362,6 +480,18 @@ namespace ZapretManager
                 pointBrush.Color = Color.FromArgb(alpha, PointColor);
                 float d = p.Radius * 2f;
                 g.FillEllipse(pointBrush, p.X - p.Radius, p.Y - p.Radius, d, d);
+            }
+
+            // 4. Осколки лопнувших точек (ярче общего оверлея, чтобы взрыв хорошо читался)
+            for (int i = 0; i < bursts.Count; i++)
+            {
+                BurstShard b = bursts[i];
+                float t = Math.Max(0f, Math.Min(1f, b.Life / Math.Max(0.01f, b.MaxLife)));
+                int alpha = (int)(245f * t * t * Math.Min(1f, opacity + 0.42f));
+                if (alpha <= 2) continue;
+                float r = Math.Max(0.5f, b.Radius * (0.35f + 0.65f * t));
+                pointBrush.Color = Color.FromArgb(alpha, b.Color);
+                g.FillEllipse(pointBrush, b.X - r, b.Y - r, r * 2f, r * 2f);
             }
 
             g.Restore(state);

@@ -37,6 +37,10 @@ namespace ZapretManager
         readonly StringWriter logBuffer = new StringWriter();
         readonly object logLock = new object();
 
+        // ---------- пасхалка с коробочкой и котиком ----------
+        CatBoxControl catBox;
+        CatOverlayWindow catOverlay;
+
         // ---------- каркас интерфейса ----------
         ParticleHostPanel sidebarPanel;
         ParticleHostPanel sidebarHeader;
@@ -560,6 +564,12 @@ namespace ZapretManager
             };
             AddNav("Лог", "Подробный журнал операций и ошибок", GlyphKind.Terminal, pageLog);
             AddNav("О программе", "Описание Zapret Manager, обратная связь и вопрос-ответ", GlyphKind.Info, pageAbout);
+
+            // Коробочка под «О программе» (пасхалка с котиком на темах с точками)
+            catBox = new CatBoxControl();
+            sidebarNavPanel.Controls.Add(catBox);
+            catBox.BringToFront();
+            catOverlay = new CatOverlayWindow(this, particles, catBox);
         }
 
         void AddNav(string title, string subtitle, GlyphKind icon, Panel page)
@@ -1959,6 +1969,8 @@ namespace ZapretManager
             if (lvVersions != null) lvVersions.Invalidate();
             if (sparkline != null) sparkline.Invalidate();
             if (toasts != null) toasts.RefreshTheme();
+            if (catBox != null) catBox.Invalidate();
+            if (catOverlay != null) catOverlay.SyncTheme();
             UpdateNavStyles();
             UpdatePingPills();
         }
@@ -3447,6 +3459,7 @@ namespace ZapretManager
             if (compareCts != null) compareCts.Cancel();
             if (updateCts != null) updateCts.Cancel();
             if (particleOverlay != null) particleOverlay.Dispose();
+            if (catOverlay != null) catOverlay.Dispose();
             if (navAnimTimer != null) navAnimTimer.Dispose();
             if (updateBadgeTimer != null) { updateBadgeTimer.Stop(); updateBadgeTimer.Dispose(); }
             if (toasts != null) toasts.Dispose();
