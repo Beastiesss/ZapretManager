@@ -9,8 +9,15 @@
 
 
 ---
-<img width="1280" height="260" alt="banner" src="https://github.com/user-attachments/assets/ce13271e-077a-4160-909d-58975efd390a" />
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/banner.png">
+    <img src="assets/banner.png" alt="ZapretManager" width="100%">
+  </picture>
+</p>
 
+---
 ## Возможности
 
 - **Полная независимость от папки Zapret** — хранение версий, настроек и логов в `%LocalAppData%\ZapretManager`, поддержка нескольких версий и автоперенос пользовательских списков доменов при обновлении.
