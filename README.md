@@ -37,7 +37,7 @@
 
 ## Старт
 
-1. Скачайте `ZapretManager-v1.0.1-win-x64.zip` со страницы **Releases** и распакуйте в любую папку.
+1. Скачайте `ZapretManager` со страницы **[Releases](https://github.com/Beastiesss/ZapretManager/releases)** и распакуйте в любую папку.
 2. Убедитесь, что установлен [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/en-us/download/dotnet/8.0).
 3. Запустите `ZapretManager.exe` (от имени администратора для запуска `winws.exe` и управления службой Windows).
 4. В разделе **«Версии Zapret»** нажмите **«Автообновление с GitHub»** или скачайте архив с [релизов Flowseal](https://github.com/Flowseal/zapret-discord-youtube/releases) и нажмите **«Добавить версию»**.
