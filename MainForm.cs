@@ -297,6 +297,11 @@ namespace ZapretManager
 
             if (!startedInTray)
             {
+                // Показ окна «Что нового» один раз при первом запуске новой версии
+                System.Windows.Forms.Timer tWhatsNew = new System.Windows.Forms.Timer { Interval = 350 };
+                tWhatsNew.Tick += delegate { tWhatsNew.Stop(); tWhatsNew.Dispose(); WhatsNewDialog.ShowIfNeeded(this); };
+                tWhatsNew.Start();
+
                 // Тихая проверка сторонних конфликтующих сервисов при старте
                 System.Windows.Forms.Timer tc = new System.Windows.Forms.Timer { Interval = 2200 };
                 tc.Tick += delegate { tc.Stop(); tc.Dispose(); ScanConflictsAsync(showToast: true); };
@@ -3443,6 +3448,7 @@ namespace ZapretManager
                 particles.Start();
                 if (particleOverlay != null) particleOverlay.SyncVisibility();
             }
+            WhatsNewDialog.ShowIfNeeded(this);
         }
 
         void OnFormClosing(object sender, FormClosingEventArgs e)

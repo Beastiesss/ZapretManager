@@ -40,10 +40,10 @@ namespace ZapretManager
         }
 
         static readonly object sync = new object();
-        static readonly SoundChannel chPat = new SoundChannel("pat_pat.mp3", "zm_pat_", 3, 1000);
-        static readonly SoundChannel chPop = new SoundChannel("pop_bubble.mp3", "zm_pop_", 3, 240);
-        static readonly SoundChannel chSad = new SoundChannel("cat_sad.mp3", "zm_sad_", 2, 1000);
-        static readonly SoundChannel chBoom = new SoundChannel("cat_boom.mp3", "zm_boom_", 2, 1000);
+        static readonly SoundChannel chPat = new SoundChannel("pat_pat.mp3", "zm_pat_", 3, 300);
+        static readonly SoundChannel chPop = new SoundChannel("pop_bubble.mp3", "zm_pop_", 3, 75);
+        static readonly SoundChannel chSad = new SoundChannel("cat_sad.mp3", "zm_sad_", 2, 300);
+        static readonly SoundChannel chBoom = new SoundChannel("cat_boom.mp3", "zm_boom_", 2, 300);
 
         static void EnsureExtracted(SoundChannel ch)
         {

@@ -97,4 +97,164 @@ namespace ZapretManager
             }
         }
     }
+
+    /// <summary>
+    /// Окно «Что нового» поверх главного окна при первом запуске новой версии Zapret Manager.
+    /// </summary>
+    public sealed class WhatsNewDialog : Form
+    {
+        public WhatsNewDialog()
+        {
+            ThemePalette p = Theme.Current;
+            string ver = SelfUpdater.CurrentVersion;
+
+            Text = "Что нового — Zapret Manager v" + ver;
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.CenterParent;
+            TopMost = true;
+            Font = new Font("Segoe UI", 9.2f);
+            BackColor = p.BgMain;
+            ForeColor = p.TextPrimary;
+            ClientSize = new Size(540, 408);
+            try { Icon = AppIcons.GetAppIcon(); } catch { }
+
+            // Шапка с логотипом и заголовком
+            PictureBox pbLogo = new PictureBox
+            {
+                Location = new Point(22, 18),
+                Size = new Size(42, 42),
+                SizeMode = PictureBoxSizeMode.Zoom,
+                BackColor = Color.Transparent,
+                Image = AppIcons.GetBrandBitmap(42)
+            };
+
+            Label lblTitle = new Label
+            {
+                Text = "Zapret Manager обновлён до v" + ver,
+                Font = new Font("Segoe UI Semibold", 13f),
+                ForeColor = p.TextPrimary,
+                BackColor = Color.Transparent,
+                Location = new Point(74, 16),
+                AutoSize = true
+            };
+
+            Label lblSub = new Label
+            {
+                Text = "Основные нововведения и улучшения в этой версии",
+                Font = new Font("Segoe UI", 8.8f),
+                ForeColor = p.TextSecondary,
+                BackColor = Color.Transparent,
+                Location = new Point(76, 42),
+                AutoSize = true
+            };
+
+            // Карточка со списком изменений
+            Panel card = Theme.CreateCard(14);
+            card.Location = new Point(20, 74);
+            card.Size = new Size(500, 260);
+            card.BackColor = p.BgCard;
+
+            (string Title, string Body)[] items = new[]
+            {
+                ("Полная поддержка zapret-discord-youtube 2.0.0 (zapret2)",
+                 "Нативная работа с новым ядром bin\\winws2.exe, папкой lua\\, режимом Youtube WS и службой Windows с сохранением совместимости с версиями 1.x."),
+                ("Изолированный автоподбор стратегий под 2.0.0",
+                 "Тестирование всех стратегий на выделенных локальных портах без разрыва текущих соединений и звонков в Discord."),
+                ("Автообновление и детектор конфликтов",
+                 "Автоматическое обновление с GitHub при запуске, проверка сторонних VPN/прокси, выгрузка в 1 клик и кнопка «Игнорировать»."),
+                ("Плавные уведомления и вкладка «О программе»",
+                 "Всплывающие 120 FPS уведомления с чётким ClearType-шрифтом, умная блокировка кнопок службы и контакты обратной связи.")
+            };
+
+            int y = 14;
+            foreach (var it in items)
+            {
+                Panel dot = new Panel
+                {
+                    Location = new Point(14, y + 6),
+                    Size = new Size(7, 7),
+                    BackColor = p.Accent
+                };
+                dot.Paint += delegate(object s, PaintEventArgs e)
+                {
+                    e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                    e.Graphics.Clear(p.BgCard);
+                    using (SolidBrush b = new SolidBrush(p.Accent))
+                        e.Graphics.FillEllipse(b, 0, 0, 6, 6);
+                };
+
+                Label lHead = new Label
+                {
+                    Text = it.Title,
+                    Font = new Font("Segoe UI Semibold", 9.3f),
+                    ForeColor = p.TextPrimary,
+                    BackColor = Color.Transparent,
+                    Location = new Point(28, y),
+                    Size = new Size(456, 18)
+                };
+
+                Label lBody = new Label
+                {
+                    Text = it.Body,
+                    Font = new Font("Segoe UI", 8.6f),
+                    ForeColor = p.TextSecondary,
+                    BackColor = Color.Transparent,
+                    Location = new Point(28, y + 19),
+                    Size = new Size(456, 36)
+                };
+
+                card.Controls.Add(dot);
+                card.Controls.Add(lHead);
+                card.Controls.Add(lBody);
+                y += 60;
+            }
+
+            // Нижняя панель с кнопкой закрытия
+            Panel footer = new Panel
+            {
+                Dock = DockStyle.Bottom,
+                Height = 56,
+                BackColor = p.BgSidebar,
+                Padding = new Padding(16, 11, 16, 11)
+            };
+            footer.Paint += delegate(object s, PaintEventArgs e)
+            {
+                using (Pen pen = new Pen(p.Border))
+                    e.Graphics.DrawLine(pen, 0, 0, footer.Width, 0);
+            };
+
+            Button btnOk = Theme.CreateButton("Отлично", primary: true);
+            btnOk.Size = new Size(124, 34);
+            btnOk.Location = new Point(540 - 144, 11);
+            btnOk.Click += delegate { DialogResult = DialogResult.OK; Close(); };
+            footer.Controls.Add(btnOk);
+
+            Controls.Add(pbLogo);
+            Controls.Add(lblTitle);
+            Controls.Add(lblSub);
+            Controls.Add(card);
+            Controls.Add(footer);
+
+            AcceptButton = btnOk;
+            CancelButton = btnOk;
+            HandleCreated += delegate { Theme.ApplyTitleBar(this, p); };
+        }
+
+        public static void ShowIfNeeded(Form owner)
+        {
+            string curVer = SelfUpdater.CurrentVersion;
+            string seenVer = Settings.Get("LastSeenWhatsNewVersion", "");
+            if (string.Equals(seenVer, curVer, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            Settings.Set("LastSeenWhatsNewVersion", curVer);
+            using (WhatsNewDialog dlg = new WhatsNewDialog())
+            {
+                dlg.ShowDialog(owner);
+            }
+        }
+    }
 }
