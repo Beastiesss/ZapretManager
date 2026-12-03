@@ -142,16 +142,34 @@ namespace ZapretManager
 
             static int MeasureCardHeight(string text, int cardWidth, bool withAction)
             {
-                using (Bitmap tmp = new Bitmap(1, 1, PixelFormat.Format32bppPArgb))
-                using (Graphics g = Graphics.FromImage(tmp))
                 using (Font f = new Font("Segoe UI", 9f))
-                using (StringFormat sf = new StringFormat { Trimming = StringTrimming.EllipsisWord })
                 {
-                    g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-                    SizeF sz = g.MeasureString(text, f, new SizeF(cardWidth - 74, 240f), sf);
-                    int textH = (int)Math.Ceiling(sz.Height);
-                    int baseH = Math.Max(58, Math.Min(164, textH + 28));
+                    Size sz = TextRenderer.MeasureText(text, f, new Size(cardWidth - 74, 240),
+                        TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPadding);
+                    int baseH = Math.Max(58, Math.Min(164, sz.Height + 28));
                     return withAction ? baseH + 34 : baseH;
+                }
+            }
+
+            static Color BlendOver(Color bg, Color fg, float alpha)
+            {
+                int r = (int)Math.Round(bg.R + (fg.R - bg.R) * alpha);
+                int g = (int)Math.Round(bg.G + (fg.G - bg.G) * alpha);
+                int b = (int)Math.Round(bg.B + (fg.B - bg.B) * alpha);
+                return Color.FromArgb(255, Math.Max(0, Math.Min(255, r)), Math.Max(0, Math.Min(255, g)), Math.Max(0, Math.Min(255, b)));
+            }
+
+            static void DrawCrispText(Graphics target, string text, Font font, Color foreColor, Color backColor, Rectangle rect, TextFormatFlags flags)
+            {
+                if (rect.Width <= 0 || rect.Height <= 0 || string.IsNullOrEmpty(text)) return;
+                // Рисуем через GDI ClearType на непрозрачном Format32bppRgb, затем переносим на premultiplied-поверхность:
+                // текст остаётся идеально чётким (как в нативных WinForms), без мыла и без порчи альфа-канала.
+                using (Bitmap tmp = new Bitmap(rect.Width, rect.Height, PixelFormat.Format32bppRgb))
+                using (Graphics tg = Graphics.FromImage(tmp))
+                {
+                    tg.Clear(backColor);
+                    TextRenderer.DrawText(tg, text, font, new Rectangle(0, 0, rect.Width, rect.Height), foreColor, backColor, flags);
+                    target.DrawImageUnscaled(tmp, rect.X, rect.Y);
                 }
             }
 
@@ -174,8 +192,8 @@ namespace ZapretManager
                 ThemePalette p = Theme.Current;
                 Color acc = AccentColor(p);
                 Color bgCol = p.IsDark
-                    ? (Hovered ? Color.FromArgb(248, 36, 41, 54) : Color.FromArgb(245, 28, 32, 42))
-                    : (Hovered ? Color.FromArgb(252, 248, 250, 253) : Color.FromArgb(250, 255, 255, 255));
+                    ? (Hovered ? Color.FromArgb(255, 36, 41, 54) : Color.FromArgb(255, 28, 32, 42))
+                    : (Hovered ? Color.FromArgb(255, 248, 250, 253) : Color.FromArgb(255, 255, 255, 255));
 
                 using (Graphics g = Graphics.FromImage(surface))
                 {
@@ -224,19 +242,18 @@ namespace ZapretManager
                     using (Bitmap bmp = AppIcons.RenderGlyph(glyph, 16, acc))
                         g.DrawImage(bmp, iconX + 2, iconY + 2, 16, 16);
 
-                    // Текст (рисуем через GDI+ DrawString для корректного premultiplied alpha в layered window)
-                    RectangleF textRect = new RectangleF(46, 10, CardWidth - 74, hasAction ? CardHeight - 52 : CardHeight - 20);
+                    // Текст (нативный ClearType через непрозрачный буфер — идеально чёткий шрифт)
+                    Rectangle textRect = new Rectangle(46, 10, CardWidth - 74, hasAction ? CardHeight - 52 : CardHeight - 20);
                     using (Font f = new Font("Segoe UI", 9f))
-                    using (SolidBrush tb = new SolidBrush(p.TextPrimary))
-                    using (StringFormat sf = new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisWord })
                     {
-                        g.DrawString(Message, f, tb, textRect, sf);
+                        DrawCrispText(g, Message, f, p.TextPrimary, bgCol, textRect,
+                            TextFormatFlags.WordBreak | TextFormatFlags.VerticalCenter | TextFormatFlags.TextBoxControl | TextFormatFlags.WordEllipsis | TextFormatFlags.NoPadding);
                     }
 
                     // Кнопка действия
                     if (hasAction)
                     {
-                        Color btnFill = ActionHovered ? acc : Color.FromArgb(36, acc);
+                        Color btnFill = ActionHovered ? acc : BlendOver(bgCol, acc, 0.16f);
                         Color btnText = ActionHovered ? Color.White : acc;
                         using (GraphicsPath bp = RoundedRect(actionRect, 5f))
                         {
@@ -245,11 +262,11 @@ namespace ZapretManager
                             using (Pen bpen = new Pen(Color.FromArgb(150, acc), 1f))
                                 g.DrawPath(bpen, bp);
                         }
+                        Rectangle btnTextRect = new Rectangle(actionRect.X + 4, actionRect.Y + 2, actionRect.Width - 8, actionRect.Height - 4);
                         using (Font bf = new Font("Segoe UI Semibold", 8.5f))
-                        using (SolidBrush bt = new SolidBrush(btnText))
-                        using (StringFormat bsf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
                         {
-                            g.DrawString(ActionText, bf, bt, actionRect, bsf);
+                            DrawCrispText(g, ActionText, bf, btnText, btnFill, btnTextRect,
+                                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
                         }
                     }
 
