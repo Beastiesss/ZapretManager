@@ -40,6 +40,7 @@ namespace ZapretManager
         static readonly object sync = new object();
         static readonly SoundChannel chPat = new SoundChannel("pat_pat.mp3", "zm_pat_", 3);
         static readonly SoundChannel chPop = new SoundChannel("pop_bubble.mp3", "zm_pop_", 3);
+        static readonly SoundChannel chSad = new SoundChannel("cat_sad.mp3", "zm_sad_", 2);
         static readonly SoundChannel chBoom = new SoundChannel("cat_boom.mp3", "zm_boom_", 2);
 
         static void EnsureExtracted(SoundChannel ch)
@@ -90,13 +91,14 @@ namespace ZapretManager
 
         public static void PlayPat() { PlayChannel(chPat); }
         public static void PlayBubblePop() { PlayChannel(chPop); }
+        public static void PlaySad() { PlayChannel(chSad); }
         public static void PlayBoom() { PlayChannel(chBoom); }
 
         public static void Shutdown()
         {
             lock (sync)
             {
-                foreach (SoundChannel ch in new[] { chPat, chPop, chBoom })
+                foreach (SoundChannel ch in new[] { chPat, chPop, chSad, chBoom })
                 {
                     for (int i = 0; i < ch.PoolSize; i++)
                     {
@@ -142,7 +144,7 @@ namespace ZapretManager
         public CatBoxControl()
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            Height = 56;
+            Height = 104;
             Dock = DockStyle.Bottom;
             Cursor = Cursors.Hand;
             threshold = rng.Next(20, 36); // 20..35 нажатий
@@ -246,19 +248,19 @@ namespace ZapretManager
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
 
             float cx = Width / 2f;
-            float cy = Height / 2f + 4f;
+            float cy = Height / 2f + 10f;
 
             // Подсветка зоны посадки, когда котика несут за шкирку к коробочке
             if (dropHighlight)
             {
                 using (SolidBrush glow = new SolidBrush(Color.FromArgb(46, p.Accent)))
-                    g.FillEllipse(glow, cx - 34f, cy - 22f, 68f, 44f);
-                using (Pen dash = new Pen(p.Accent, 1.4f) { DashStyle = DashStyle.Dash })
-                    g.DrawEllipse(dash, cx - 32f, cy - 20f, 64f, 40f);
+                    g.FillEllipse(glow, cx - 64f, cy - 42f, 128f, 84f);
+                using (Pen dash = new Pen(p.Accent, 1.6f) { DashStyle = DashStyle.Dash })
+                    g.DrawEllipse(dash, cx - 60f, cy - 38f, 120f, 76f);
             }
 
-            float shakeX = (float)Math.Sin(shakePhase) * 3.5f * shakeAmp;
-            float shakeRot = (float)Math.Sin(shakePhase) * 8f * shakeAmp;
+            float shakeX = (float)Math.Sin(shakePhase) * 4.5f * shakeAmp;
+            float shakeRot = (float)Math.Sin(shakePhase) * 7f * shakeAmp;
 
             GraphicsState st = g.Save();
             g.TranslateTransform(cx + shakeX, cy);
@@ -275,21 +277,21 @@ namespace ZapretManager
             Color boxOutline = (hovered || dropHighlight) ? p.Accent : p.Border;
             Color tapeColor = Color.FromArgb(hovered || dropHighlight ? 220 : 145, p.Accent);
 
-            float bw = 42f;
-            float bh = 26f;
-            RectangleF body = new RectangleF(-bw / 2f, -bh / 2f + 3f, bw, bh);
+            float bw = 84f;
+            float bh = 52f;
+            RectangleF body = new RectangleF(-bw / 2f, -bh / 2f + 4f, bw, bh);
 
             // Внутренность открытой коробочки
             if (lidOpen > 0.05f || dropHighlight)
             {
                 using (SolidBrush ib = new SolidBrush(boxInside))
-                    g.FillRectangle(ib, body.X + 1.5f, body.Y - 3.5f, body.Width - 3f, 7f);
+                    g.FillRectangle(ib, body.X + 2f, body.Y - 6f, body.Width - 4f, 12f);
             }
 
             // Левый и правый клапаны крышки
             float openAngle = Math.Max(lidOpen, dropHighlight ? 0.92f : 0f) * 118f;
             float flapW = bw / 2f;
-            float flapH = 6.5f;
+            float flapH = 12f;
 
             // Левый клапан
             GraphicsState fl = g.Save();
@@ -297,7 +299,7 @@ namespace ZapretManager
             g.RotateTransform(-openAngle);
             using (SolidBrush fb = new SolidBrush(boxFlap))
                 g.FillRectangle(fb, 0f, -flapH, flapW, flapH);
-            using (Pen fp = new Pen(boxOutline, 1.15f))
+            using (Pen fp = new Pen(boxOutline, 1.4f))
                 g.DrawRectangle(fp, 0f, -flapH, flapW, flapH);
             g.Restore(fl);
 
@@ -307,7 +309,7 @@ namespace ZapretManager
             g.RotateTransform(openAngle);
             using (SolidBrush fb = new SolidBrush(boxFlap))
                 g.FillRectangle(fb, -flapW, -flapH, flapW, flapH);
-            using (Pen fp = new Pen(boxOutline, 1.15f))
+            using (Pen fp = new Pen(boxOutline, 1.4f))
                 g.DrawRectangle(fp, -flapW, -flapH, flapW, flapH);
             g.Restore(fr);
 
@@ -316,8 +318,8 @@ namespace ZapretManager
                 g.FillRectangle(bb, body);
             // Акцентная полоска-пломба в цвет темы
             using (SolidBrush tb = new SolidBrush(tapeColor))
-                g.FillRectangle(tb, -4f, body.Top + 0.5f, 8f, 10f);
-            using (Pen op = new Pen(boxOutline, 1.25f))
+                g.FillRectangle(tb, -7f, body.Top + 1f, 14f, 18f);
+            using (Pen op = new Pen(boxOutline, 1.5f))
                 g.DrawRectangle(op, body.X, body.Y, body.Width, body.Height);
 
             g.Restore(st);
@@ -658,7 +660,8 @@ namespace ZapretManager
 
             if (patCount >= ExplodeClickCount)
             {
-                // 100-й клик → котик смотрит прямо в экран 2 секунды, затем сильно трясётся и взрывается!
+                // 100-й клик → котик смотрит жалобным видом в экран с грустным звуком (2 сек), затем трясётся и взрывается
+                CatSoundPlayer.PlaySad();
                 patAnimTimer = 0f;
                 patPauseTimer = 0f;
                 hearts.Clear();
@@ -687,13 +690,9 @@ namespace ZapretManager
 
         void DetonateCat()
         {
-            ThemePalette p = Theme.Current;
-            Color fur = p.IsDark ? Color.FromArgb(241, 245, 249) : Color.FromArgb(34, 40, 52);
-            Color earPink = Color.FromArgb(244, 143, 177);
-
             CatSoundPlayer.PlayBoom();
             if (field != null)
-                field.SpawnCatExplosion(catX, catY - 14f, fur, earPink, p.Accent);
+                field.SpawnCatExplosion(catX, catY - 14f);
 
             state = CatState.Hidden;
             patCount = 0;
@@ -960,7 +959,6 @@ namespace ZapretManager
                 GraphicsState rootSt = g.Save();
                 float shakeOx = 0f, shakeOy = 0f;
                 float shakeSwell = 1f;
-                float dangerTint = 0f;
 
                 if (state == CatState.Shaking)
                 {
@@ -968,8 +966,7 @@ namespace ZapretManager
                     float amp = 2.5f + t * 11.5f;
                     shakeOx = (float)((rng.NextDouble() * 2.0 - 1.0) * amp);
                     shakeOy = (float)((rng.NextDouble() * 2.0 - 1.0) * amp);
-                    shakeSwell = 1f + t * 0.28f;
-                    dangerTint = t;
+                    shakeSwell = 1f + t * 0.24f;
                 }
 
                 g.TranslateTransform(CanvasSize / 2f + shakeOx, CanvasSize / 2f + 14f + shakeOy);
@@ -993,7 +990,7 @@ namespace ZapretManager
                 g.ScaleTransform(sx, sy);
 
                 if (frontFacing)
-                    DrawCatFrontStare(g, p, dangerTint);
+                    DrawCatFrontStare(g, p);
                 else
                     DrawCat(g, p);
 
@@ -1042,26 +1039,15 @@ namespace ZapretManager
             }
         }
 
-        static Color LerpColor(Color a, Color b, float t)
-        {
-            t = Math.Max(0f, Math.Min(1f, t));
-            return Color.FromArgb(
-                (int)(a.A + (b.A - a.A) * t),
-                (int)(a.R + (b.R - a.R) * t),
-                (int)(a.G + (b.G - a.G) * t),
-                (int)(a.B + (b.B - a.B) * t));
-        }
-
         /// <summary>
-        /// Котик анфас — смотрит прямо в экран перед взрывом (при 100 кликах).
+        /// Котик анфас — жалобный взгляд прямо в экран перед взрывом (без изменения цвета).
         /// </summary>
-        void DrawCatFrontStare(Graphics g, ThemePalette p, float dangerTint)
+        void DrawCatFrontStare(Graphics g, ThemePalette p)
         {
-            Color baseFur = p.IsDark ? Color.FromArgb(241, 245, 249) : Color.FromArgb(34, 40, 52);
-            Color fur = dangerTint > 0.01f ? LerpColor(baseFur, Color.FromArgb(255, 110, 96), dangerTint * 0.65f) : baseFur;
+            Color fur = p.IsDark ? Color.FromArgb(241, 245, 249) : Color.FromArgb(34, 40, 52);
             Color outline = p.IsDark ? Color.FromArgb(71, 85, 105) : Color.FromArgb(15, 19, 28);
             Color earPink = Color.FromArgb(244, 143, 177);
-            Color eyeCol = dangerTint > 0.2f ? Color.FromArgb(220, 38, 38) : (p.IsDark ? Color.FromArgb(18, 22, 32) : Color.FromArgb(56, 189, 248));
+            Color eyeDark = Color.FromArgb(18, 22, 32);
 
             // Сидящее тельце анфас
             using (SolidBrush fb = new SolidBrush(fur))
@@ -1071,15 +1057,15 @@ namespace ZapretManager
                 g.FillEllipse(fb, body);
                 g.DrawEllipse(op, body);
 
-                // Передние лапки вместе
+                // Передние лапки скромно вместе
                 g.FillEllipse(fb, -9f, 9f, 7.5f, 7.5f); g.DrawEllipse(op, -9f, 9f, 7.5f, 7.5f);
                 g.FillEllipse(fb, 1.5f, 9f, 7.5f, 7.5f); g.DrawEllipse(op, 1.5f, 9f, 7.5f, 7.5f);
             }
 
-            // Симметричная голова анфас
+            // Голова с жалобно опущенными в стороны ушками
             float headY = -14f;
-            PointF[] leftEar = { new PointF(-12f, headY - 3f), new PointF(-14f, headY - 17f), new PointF(-3f, headY - 10f) };
-            PointF[] rightEar = { new PointF(3f, headY - 10f), new PointF(14f, headY - 17f), new PointF(12f, headY - 3f) };
+            PointF[] leftEar = { new PointF(-12f, headY - 2f), new PointF(-19f, headY - 10f), new PointF(-4f, headY - 10f) };
+            PointF[] rightEar = { new PointF(4f, headY - 10f), new PointF(19f, headY - 10f), new PointF(12f, headY - 2f) };
 
             using (SolidBrush fb = new SolidBrush(fur))
             using (SolidBrush pb = new SolidBrush(earPink))
@@ -1087,43 +1073,50 @@ namespace ZapretManager
             {
                 g.FillPolygon(fb, leftEar); g.DrawPolygon(op, leftEar);
                 g.FillPolygon(fb, rightEar); g.DrawPolygon(op, rightEar);
-                g.FillPolygon(pb, new[] { new PointF(-10.5f, headY - 5f), new PointF(-12f, headY - 13.5f), new PointF(-5f, headY - 9f) });
-                g.FillPolygon(pb, new[] { new PointF(5f, headY - 9f), new PointF(12f, headY - 13.5f), new PointF(10.5f, headY - 5f) });
+                g.FillPolygon(pb, new[] { new PointF(-11f, headY - 3.5f), new PointF(-16f, headY - 8.5f), new PointF(-6f, headY - 8.5f) });
+                g.FillPolygon(pb, new[] { new PointF(6f, headY - 8.5f), new PointF(16f, headY - 8.5f), new PointF(11f, headY - 3.5f) });
 
                 RectangleF head = new RectangleF(-13.5f, headY - 11.5f, 27f, 22f);
                 g.FillEllipse(fb, head);
                 g.DrawEllipse(op, head);
             }
 
-            // Пристальный взгляд прямо в камеру (большие круглые глаза + зрачки по центру)
+            // Большие жалобные блестящие глазки с двойными «слезливыми» бликами
+            using (SolidBrush eb = new SolidBrush(eyeDark))
             using (SolidBrush wb = new SolidBrush(Color.White))
-            using (SolidBrush eb = new SolidBrush(eyeCol))
-            using (Pen op = new Pen(outline, 1f))
+            using (SolidBrush tear = new SolidBrush(Color.FromArgb(165, 186, 230, 253)))
             {
-                g.FillEllipse(wb, -9.5f, headY - 5.5f, 7.5f, 7.5f);
-                g.DrawEllipse(op, -9.5f, headY - 5.5f, 7.5f, 7.5f);
-                g.FillEllipse(wb, 2.0f, headY - 5.5f, 7.5f, 7.5f);
-                g.DrawEllipse(op, 2.0f, headY - 5.5f, 7.5f, 7.5f);
+                g.FillEllipse(eb, -9.8f, headY - 5.2f, 7.8f, 8.2f);
+                g.FillEllipse(eb, 2.0f, headY - 5.2f, 7.8f, 8.2f);
 
-                float pupilSize = dangerTint > 0.01f ? Math.Max(2.0f, 4.4f - dangerTint * 2.0f) : 4.4f;
-                float pOff = (7.5f - pupilSize) / 2f;
-                g.FillEllipse(eb, -9.5f + pOff, headY - 5.5f + pOff, pupilSize, pupilSize);
-                g.FillEllipse(eb, 2.0f + pOff, headY - 5.5f + pOff, pupilSize, pupilSize);
+                // Крупные верхние блики (эффект «глаз кота из Шрека»)
+                g.FillEllipse(wb, -8.4f, headY - 4.0f, 3.0f, 3.0f);
+                g.FillEllipse(wb, 3.4f, headY - 4.0f, 3.0f, 3.0f);
+                // Маленькие нижние «влажные» блики
+                g.FillEllipse(tear, -4.6f, headY + 0.3f, 1.9f, 1.9f);
+                g.FillEllipse(tear, 7.2f, headY + 0.3f, 1.9f, 1.9f);
             }
 
-            // Носик и серьёзный ротик
-            using (SolidBrush nb = new SolidBrush(earPink))
-                g.FillEllipse(nb, -1.8f, headY + 2.2f, 3.6f, 2.5f);
-            using (Pen mp = new Pen(outline, 1.2f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-                g.DrawLine(mp, -3.5f, headY + 6.5f, 3.5f, headY + 6.5f);
+            // Жалобно приподнятые внутренние бровки
+            using (Pen bp = new Pen(outline, 1.3f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            {
+                g.DrawLine(bp, -9.5f, headY - 6.8f, -3.5f, headY - 8.6f);
+                g.DrawLine(bp, 3.5f, headY - 8.6f, 9.5f, headY - 6.8f);
+            }
 
-            // Усики
+            // Розовый носик и маленький грустный ротик (дуга вниз)
+            using (SolidBrush nb = new SolidBrush(earPink))
+                g.FillEllipse(nb, -1.8f, headY + 2.6f, 3.6f, 2.4f);
+            using (Pen mp = new Pen(outline, 1.2f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                g.DrawArc(mp, -3.5f, headY + 5.6f, 7f, 4f, 200, 140);
+
+            // Усики (слегка опущены вниз)
             using (Pen wp = new Pen(Color.FromArgb(165, outline), 0.95f))
             {
-                g.DrawLine(wp, -10f, headY + 2f, -18f, headY + 1f);
-                g.DrawLine(wp, -10f, headY + 4.5f, -18f, headY + 5.5f);
-                g.DrawLine(wp, 10f, headY + 2f, 18f, headY + 1f);
-                g.DrawLine(wp, 10f, headY + 4.5f, 18f, headY + 5.5f);
+                g.DrawLine(wp, -10f, headY + 2.5f, -17.5f, headY + 3.5f);
+                g.DrawLine(wp, -10f, headY + 4.8f, -17.5f, headY + 7.0f);
+                g.DrawLine(wp, 10f, headY + 2.5f, 17.5f, headY + 3.5f);
+                g.DrawLine(wp, 10f, headY + 4.8f, 17.5f, headY + 7.0f);
             }
         }
 
@@ -1180,7 +1173,7 @@ namespace ZapretManager
                 g.DrawEllipse(op, bodyRect);
             }
 
-            // 4. Передние лапки
+            // 4. Передние лапки (при обычной ходьбе и при захвате; при прыжке рисуются поверх головы ниже)
             using (SolidBrush fb = new SolidBrush(fur))
             using (Pen op = new Pen(outline, 1.3f))
             {
@@ -1193,10 +1186,9 @@ namespace ZapretManager
                 }
                 else if (jumping)
                 {
-                    g.FillEllipse(fb, 11f, -16f, 11f, 6f);
-                    g.DrawEllipse(op, 11f, -16f, 11f, 6f);
-                    g.FillEllipse(fb, -14f, 6f, 9f, 6f);
-                    g.DrawEllipse(op, -14f, 6f, 9f, 6f);
+                    // Задняя лапка вытянута назад в прыжке
+                    g.FillEllipse(fb, -17f, 6f, 10f, 6.5f);
+                    g.DrawEllipse(op, -17f, 6f, 10f, 6.5f);
                 }
                 else
                 {
@@ -1276,6 +1268,31 @@ namespace ZapretManager
                 g.DrawLine(wp, headX - 8f, headY + 3f, headX - 15f, headY + 4f);
                 g.DrawLine(wp, headX + 9f, headY + 1f, headX + 16f, headY - 0.5f);
                 g.DrawLine(wp, headX + 9f, headY + 3f, headX + 16f, headY + 4f);
+            }
+
+            // Передние лапки в прыжке рисуются поверх головы/тела, чтобы никогда не пропадали
+            if (jumping)
+            {
+                using (SolidBrush fb = new SolidBrush(fur))
+                using (SolidBrush fbBack = new SolidBrush(furShade))
+                using (Pen op = new Pen(outline, 1.3f))
+                {
+                    // Дальняя передняя лапка тянется вверх-вперёд
+                    GraphicsState p1 = g.Save();
+                    g.TranslateTransform(18f, -6f);
+                    g.RotateTransform(-34f);
+                    g.FillEllipse(fbBack, -5.5f, -3.2f, 11f, 6.4f);
+                    g.DrawEllipse(op, -5.5f, -3.2f, 11f, 6.4f);
+                    g.Restore(p1);
+
+                    // Ближняя передняя лапка тянется вперёд ловить точку
+                    GraphicsState p2 = g.Save();
+                    g.TranslateTransform(16f, 2f);
+                    g.RotateTransform(-18f);
+                    g.FillEllipse(fb, -5.5f, -3.2f, 11f, 6.4f);
+                    g.DrawEllipse(op, -5.5f, -3.2f, 11f, 6.4f);
+                    g.Restore(p2);
+                }
             }
         }
 

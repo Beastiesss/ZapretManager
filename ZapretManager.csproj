@@ -23,6 +23,7 @@
     <None Include="app.ico" />
     <EmbeddedResource Include="pat_pat.mp3" />
     <EmbeddedResource Include="pop_bubble.mp3" />
+    <EmbeddedResource Include="cat_sad.mp3" />
     <EmbeddedResource Include="cat_boom.mp3" />
   </ItemGroup>
 </Project>

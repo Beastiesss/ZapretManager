@@ -269,24 +269,19 @@ namespace ZapretManager
         }
 
         /// <summary>
-        /// Мощный взрыв частиц от лопнувшего котика (шерсть, розовые ушки, огненные и акцентные искры).
+        /// Взрыв лопнувшего котика на множество белых частиц.
         /// </summary>
-        public void SpawnCatExplosion(float cx, float cy, Color furColor, Color earPink, Color accentColor)
+        public void SpawnCatExplosion(float cx, float cy)
         {
             if (width < 10 || height < 10) return;
             Color[] palette =
             {
-                furColor,
-                furColor,
-                furColor,
-                earPink,
-                accentColor,
-                Color.FromArgb(255, 168, 48),
-                Color.FromArgb(255, 96, 56),
-                Color.FromArgb(255, 226, 112)
+                Color.White,
+                Color.FromArgb(248, 250, 252),
+                Color.FromArgb(241, 245, 249)
             };
 
-            int count = 72;
+            int count = 76;
             for (int i = 0; i < count; i++)
             {
                 double ang = (Math.PI * 2.0 * i / count) + (rng.NextDouble() - 0.5) * 0.4;
@@ -299,7 +294,7 @@ namespace ZapretManager
                     Y = cy + (float)((rng.NextDouble() - 0.5) * 22.0),
                     Vx = (float)(Math.Cos(ang) * spd),
                     Vy = (float)(Math.Sin(ang) * spd) - (float)(rng.NextDouble() * 2.6),
-                    Radius = (float)(1.8 + rng.NextDouble() * 4.4),
+                    Radius = (float)(1.8 + rng.NextDouble() * 4.2),
                     Life = maxLife,
                     MaxLife = maxLife,
                     Color = col

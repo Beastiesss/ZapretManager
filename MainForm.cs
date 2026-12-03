@@ -428,7 +428,7 @@ namespace ZapretManager
                 }
             };
 
-            catBox = new CatBoxControl { Dock = DockStyle.Bottom, Height = 56 };
+            catBox = new CatBoxControl { Dock = DockStyle.Bottom, Height = 104 };
             sidebarPanel.Controls.Add(sidebarNavPanel);
             sidebarPanel.Controls.Add(catBox);
             sidebarPanel.Controls.Add(sidebarFooter);
