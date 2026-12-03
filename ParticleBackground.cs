@@ -268,6 +268,45 @@ namespace ZapretManager
             return true;
         }
 
+        /// <summary>
+        /// Мощный взрыв частиц от лопнувшего котика (шерсть, розовые ушки, огненные и акцентные искры).
+        /// </summary>
+        public void SpawnCatExplosion(float cx, float cy, Color furColor, Color earPink, Color accentColor)
+        {
+            if (width < 10 || height < 10) return;
+            Color[] palette =
+            {
+                furColor,
+                furColor,
+                furColor,
+                earPink,
+                accentColor,
+                Color.FromArgb(255, 168, 48),
+                Color.FromArgb(255, 96, 56),
+                Color.FromArgb(255, 226, 112)
+            };
+
+            int count = 72;
+            for (int i = 0; i < count; i++)
+            {
+                double ang = (Math.PI * 2.0 * i / count) + (rng.NextDouble() - 0.5) * 0.4;
+                float spd = (float)(2.4 + rng.NextDouble() * 9.5);
+                float maxLife = (float)(0.85 + rng.NextDouble() * 0.95);
+                Color col = palette[rng.Next(palette.Length)];
+                bursts.Add(new BurstShard
+                {
+                    X = cx + (float)((rng.NextDouble() - 0.5) * 26.0),
+                    Y = cy + (float)((rng.NextDouble() - 0.5) * 22.0),
+                    Vx = (float)(Math.Cos(ang) * spd),
+                    Vy = (float)(Math.Sin(ang) * spd) - (float)(rng.NextDouble() * 2.6),
+                    Radius = (float)(1.8 + rng.NextDouble() * 4.4),
+                    Life = maxLife,
+                    MaxLife = maxLife,
+                    Color = col
+                });
+            }
+        }
+
         public void Start()
         {
             Enabled = true;

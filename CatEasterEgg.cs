@@ -13,29 +13,45 @@ using System.Windows.Forms;
 namespace ZapretManager
 {
     /// <summary>
-    /// Воспроизведение встроенного MP3-звука pat-pat-pat-pat через нативный WinMM MCI
-    /// без внешних библиотек (пул из 3 алиасов для мгновенных повторных кликов).
+    /// Воспроизведение встроенных MP3-звуков (pat_pat.mp3, pop_bubble.mp3, cat_boom.mp3)
+    /// через нативный WinMM MCI без внешних библиотек.
     /// </summary>
-    static class PatSoundPlayer
+    static class CatSoundPlayer
     {
         [DllImport("winmm.dll", CharSet = CharSet.Unicode)]
         static extern int mciSendStringW(string command, StringBuilder buffer, int bufferSize, IntPtr hwndCallback);
 
-        static readonly object sync = new object();
-        static string extractedPath;
-        static int slot;
-        static bool initialized;
-
-        static void EnsureExtracted()
+        sealed class SoundChannel
         {
-            if (initialized && !string.IsNullOrEmpty(extractedPath) && File.Exists(extractedPath)) return;
+            public readonly string ResourceSuffix;
+            public readonly string Prefix;
+            public readonly int PoolSize;
+            public string ExtractedPath;
+            public int Slot;
+
+            public SoundChannel(string resourceSuffix, string prefix, int poolSize)
+            {
+                ResourceSuffix = resourceSuffix;
+                Prefix = prefix;
+                PoolSize = poolSize;
+            }
+        }
+
+        static readonly object sync = new object();
+        static readonly SoundChannel chPat = new SoundChannel("pat_pat.mp3", "zm_pat_", 3);
+        static readonly SoundChannel chPop = new SoundChannel("pop_bubble.mp3", "zm_pop_", 3);
+        static readonly SoundChannel chBoom = new SoundChannel("cat_boom.mp3", "zm_boom_", 2);
+
+        static void EnsureExtracted(SoundChannel ch)
+        {
+            if (!string.IsNullOrEmpty(ch.ExtractedPath) && File.Exists(ch.ExtractedPath)) return;
             try
             {
                 Assembly asm = Assembly.GetExecutingAssembly();
                 string resName = null;
                 foreach (string n in asm.GetManifestResourceNames())
                 {
-                    if (n.EndsWith("pat_pat.mp3", StringComparison.OrdinalIgnoreCase))
+                    if (n.EndsWith(ch.ResourceSuffix, StringComparison.OrdinalIgnoreCase))
                     {
                         resName = n;
                         break;
@@ -43,50 +59,56 @@ namespace ZapretManager
                 }
                 if (resName == null) return;
 
-                string path = Path.Combine(Path.GetTempPath(), "zm_pat_pat.mp3");
+                string path = Path.Combine(Path.GetTempPath(), "zm_" + ch.ResourceSuffix);
                 using (Stream s = asm.GetManifestResourceStream(resName))
                 {
                     if (s == null) return;
                     using (FileStream fs = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read))
                         s.CopyTo(fs);
                 }
-                extractedPath = path;
-                initialized = true;
+                ch.ExtractedPath = path;
             }
             catch { }
         }
 
-        public static void Play()
+        static void PlayChannel(SoundChannel ch)
         {
             lock (sync)
             {
-                EnsureExtracted();
-                if (string.IsNullOrEmpty(extractedPath) || !File.Exists(extractedPath)) return;
+                EnsureExtracted(ch);
+                if (string.IsNullOrEmpty(ch.ExtractedPath) || !File.Exists(ch.ExtractedPath)) return;
                 try
                 {
-                    string alias = "zm_pat_" + (slot++ % 3);
+                    string alias = ch.Prefix + (ch.Slot++ % ch.PoolSize);
                     mciSendStringW("close " + alias, null, 0, IntPtr.Zero);
-                    mciSendStringW("open \"" + extractedPath + "\" type mpegvideo alias " + alias, null, 0, IntPtr.Zero);
+                    mciSendStringW("open \"" + ch.ExtractedPath + "\" type mpegvideo alias " + alias, null, 0, IntPtr.Zero);
                     mciSendStringW("play " + alias + " from 0", null, 0, IntPtr.Zero);
                 }
                 catch { }
             }
         }
 
+        public static void PlayPat() { PlayChannel(chPat); }
+        public static void PlayBubblePop() { PlayChannel(chPop); }
+        public static void PlayBoom() { PlayChannel(chBoom); }
+
         public static void Shutdown()
         {
             lock (sync)
             {
-                for (int i = 0; i < 3; i++)
+                foreach (SoundChannel ch in new[] { chPat, chPop, chBoom })
                 {
-                    try { mciSendStringW("close zm_pat_" + i, null, 0, IntPtr.Zero); } catch { }
+                    for (int i = 0; i < ch.PoolSize; i++)
+                    {
+                        try { mciSendStringW("close " + ch.Prefix + i, null, 0, IntPtr.Zero); } catch { }
+                    }
                 }
             }
         }
     }
 
     /// <summary>
-    /// Небольшая картонная коробочка под кнопкой «О программе» в боковой панели.
+    /// Фиксированная коробочка внизу боковой панели (над футером статуса) в стиле текущей темы.
     /// После 20–35 кликов ЛКМ (на темах с летающими точками) открывает крышечку и выпускает котика.
     /// При перетаскивании котика за шкирку подсвечивается как зона возврата.
     /// </summary>
@@ -120,8 +142,8 @@ namespace ZapretManager
         public CatBoxControl()
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            Height = 46;
-            Dock = DockStyle.Top;
+            Height = 56;
+            Dock = DockStyle.Bottom;
             Cursor = Cursors.Hand;
             threshold = rng.Next(20, 36); // 20..35 нажатий
 
@@ -148,7 +170,7 @@ namespace ZapretManager
         public Rectangle GetScreenDropRect()
         {
             Rectangle r = RectangleToScreen(ClientRectangle);
-            r.Inflate(18, 16);
+            r.Inflate(20, 18);
             return r;
         }
 
@@ -226,73 +248,76 @@ namespace ZapretManager
             float cx = Width / 2f;
             float cy = Height / 2f + 4f;
 
-            // Лёгкая подсветка зоны посадки, когда котика несут за шкирку к коробочке
+            // Подсветка зоны посадки, когда котика несут за шкирку к коробочке
             if (dropHighlight)
             {
                 using (SolidBrush glow = new SolidBrush(Color.FromArgb(46, p.Accent)))
-                    g.FillEllipse(glow, cx - 28f, cy - 19f, 56f, 38f);
+                    g.FillEllipse(glow, cx - 34f, cy - 22f, 68f, 44f);
                 using (Pen dash = new Pen(p.Accent, 1.4f) { DashStyle = DashStyle.Dash })
-                    g.DrawEllipse(dash, cx - 26f, cy - 17f, 52f, 34f);
+                    g.DrawEllipse(dash, cx - 32f, cy - 20f, 64f, 40f);
             }
 
-            float shakeX = (float)Math.Sin(shakePhase) * 3.2f * shakeAmp;
-            float shakeRot = (float)Math.Sin(shakePhase) * 7.5f * shakeAmp;
+            float shakeX = (float)Math.Sin(shakePhase) * 3.5f * shakeAmp;
+            float shakeRot = (float)Math.Sin(shakePhase) * 8f * shakeAmp;
 
             GraphicsState st = g.Save();
             g.TranslateTransform(cx + shakeX, cy);
             g.RotateTransform(shakeRot);
 
-            // Цвета крафтовой коробочки (под тёмную и светлую тему)
+            // Палитра коробочки в стиле текущей темы (тёмная / светлая)
             Color boxFront = p.IsDark
-                ? (hovered || dropHighlight ? Color.FromArgb(196, 152, 102) : Color.FromArgb(164, 126, 84))
-                : (hovered || dropHighlight ? Color.FromArgb(204, 156, 102) : Color.FromArgb(182, 138, 88));
-            Color boxInside = p.IsDark ? Color.FromArgb(74, 54, 36) : Color.FromArgb(110, 78, 48);
-            Color boxOutline = p.IsDark ? Color.FromArgb(98, 72, 46) : Color.FromArgb(128, 92, 54);
-            Color tapeColor = p.IsDark ? Color.FromArgb(214, 186, 144) : Color.FromArgb(228, 204, 166);
+                ? (hovered || dropHighlight ? Color.FromArgb(42, 50, 66) : Color.FromArgb(30, 36, 48))
+                : (hovered || dropHighlight ? Color.FromArgb(224, 232, 242) : Color.FromArgb(236, 241, 248));
+            Color boxFlap = p.IsDark
+                ? (hovered || dropHighlight ? Color.FromArgb(52, 62, 82) : Color.FromArgb(38, 46, 62))
+                : (hovered || dropHighlight ? Color.FromArgb(212, 222, 236) : Color.FromArgb(226, 234, 244));
+            Color boxInside = p.IsDark ? Color.FromArgb(14, 18, 25) : Color.FromArgb(186, 198, 214);
+            Color boxOutline = (hovered || dropHighlight) ? p.Accent : p.Border;
+            Color tapeColor = Color.FromArgb(hovered || dropHighlight ? 220 : 145, p.Accent);
 
-            float bw = 34f;
-            float bh = 22f;
-            RectangleF body = new RectangleF(-bw / 2f, -bh / 2f + 2f, bw, bh);
+            float bw = 42f;
+            float bh = 26f;
+            RectangleF body = new RectangleF(-bw / 2f, -bh / 2f + 3f, bw, bh);
 
             // Внутренность открытой коробочки
             if (lidOpen > 0.05f || dropHighlight)
             {
                 using (SolidBrush ib = new SolidBrush(boxInside))
-                    g.FillRectangle(ib, body.X + 1.5f, body.Y - 3f, body.Width - 3f, 6f);
+                    g.FillRectangle(ib, body.X + 1.5f, body.Y - 3.5f, body.Width - 3f, 7f);
             }
 
             // Левый и правый клапаны крышки
-            float openAngle = Math.Max(lidOpen, dropHighlight ? 0.9f : 0f) * 118f;
+            float openAngle = Math.Max(lidOpen, dropHighlight ? 0.92f : 0f) * 118f;
             float flapW = bw / 2f;
-            float flapH = 5.5f;
+            float flapH = 6.5f;
 
-            // Левый клапан (шарнир у левого верхнего угла)
+            // Левый клапан
             GraphicsState fl = g.Save();
             g.TranslateTransform(body.Left, body.Top);
             g.RotateTransform(-openAngle);
-            using (SolidBrush fb = new SolidBrush(boxFront))
+            using (SolidBrush fb = new SolidBrush(boxFlap))
                 g.FillRectangle(fb, 0f, -flapH, flapW, flapH);
-            using (Pen fp = new Pen(boxOutline, 1f))
+            using (Pen fp = new Pen(boxOutline, 1.15f))
                 g.DrawRectangle(fp, 0f, -flapH, flapW, flapH);
             g.Restore(fl);
 
-            // Правый клапан (шарнир у правого верхнего угла)
+            // Правый клапан
             GraphicsState fr = g.Save();
             g.TranslateTransform(body.Right, body.Top);
             g.RotateTransform(openAngle);
-            using (SolidBrush fb = new SolidBrush(boxFront))
+            using (SolidBrush fb = new SolidBrush(boxFlap))
                 g.FillRectangle(fb, -flapW, -flapH, flapW, flapH);
-            using (Pen fp = new Pen(boxOutline, 1f))
+            using (Pen fp = new Pen(boxOutline, 1.15f))
                 g.DrawRectangle(fp, -flapW, -flapH, flapW, flapH);
             g.Restore(fr);
 
             // Передняя стенка коробочки
             using (SolidBrush bb = new SolidBrush(boxFront))
                 g.FillRectangle(bb, body);
-            // Полоска скотча посередине
+            // Акцентная полоска-пломба в цвет темы
             using (SolidBrush tb = new SolidBrush(tapeColor))
-                g.FillRectangle(tb, -3.5f, body.Top + 0.5f, 7f, 8.5f);
-            using (Pen op = new Pen(boxOutline, 1.2f))
+                g.FillRectangle(tb, -4f, body.Top + 0.5f, 8f, 10f);
+            using (Pen op = new Pen(boxOutline, 1.25f))
                 g.DrawRectangle(op, body.X, body.Y, body.Width, body.Height);
 
             g.Restore(st);
@@ -307,11 +332,12 @@ namespace ZapretManager
 
     /// <summary>
     /// Интерактивный 120 FPS котик в отдельном DWM layered-окне поверх приложения:
-    /// - выпрыгивает из коробочки на темах с летающими точками («Сеть»);
-    /// - бегает, приседает и прыгает за ближайшими точками, лопая их со взрывом на частицы;
-    /// - по короткому клику ЛКМ — гладится (сердечки + звук pat-pat-pat-pat);
-    /// - при удержании и перетаскивании ЛКМ — берётся за шкирку (болтается от инерции)
-    ///   и может быть посажен обратно в коробочку.
+    /// - выпрыгивает из фиксированной коробочки на темах с летающими точками («Сеть»);
+    /// - бегает, приседает и прыгает за ближайшими точками, лопая их со звуком пузырька и взрывом на частицы;
+    /// - останавливается при поглаживании (клик ЛКМ → сердечки + звук pat-pat-pat-pat);
+    /// - при 100 кликах смотрит прямо в экран 2 секунды, начинает сильно трястись и взрывается со звуком
+    ///   и облаком частиц, после чего из коробочки можно достать нового котика;
+    /// - при удержании и перетаскивании ЛКМ берётся за шкирку и может быть посажен обратно в коробочку.
     /// </summary>
     public sealed class CatOverlayWindow : Form
     {
@@ -368,7 +394,9 @@ namespace ZapretManager
             Jumping,
             Falling,
             Grabbed,
-            ReturningToBox
+            ReturningToBox,
+            Staring,
+            Shaking
         }
 
         struct HeartParticle
@@ -378,7 +406,9 @@ namespace ZapretManager
             public float Life;
         }
 
-        const int CanvasSize = 116;
+        const int CanvasSize = 172;
+        const float BaseCatScale = 1.55f;
+        const int ExplodeClickCount = 100;
 
         readonly Form ownerForm;
         readonly ParticleField field;
@@ -391,10 +421,9 @@ namespace ZapretManager
         long lastTicks;
 
         CatState state = CatState.Hidden;
-        // Позиция центра котика в клиентских координатах ownerForm
         float catX, catY;
         float vx, vy;
-        int facing = 1; // 1 = вправо, -1 = влево
+        int facing = 1;
         float walkCycle;
         float tailPhase;
         float blinkTimer = 2.5f;
@@ -402,7 +431,10 @@ namespace ZapretManager
         float crouchTimer;
         float roamTargetX;
         float patAnimTimer;
-        float squash = 1f; // <1 приплюснут, >1 вытянут
+        float patPauseTimer;
+        int patCount;
+        float doomTimer;
+        float squash = 1f;
         float scale = 1f;
         int targetParticleIdx = -1;
         float targetPx, targetPy;
@@ -458,7 +490,7 @@ namespace ZapretManager
 
         float FloorY
         {
-            get { return Math.Max(60f, ownerForm.ClientSize.Height - 44f); }
+            get { return Math.Max(72f, ownerForm.ClientSize.Height - 54f); }
         }
 
         public void SyncTheme()
@@ -466,6 +498,7 @@ namespace ZapretManager
             if (!Theme.Current.HasParticles && (state != CatState.Hidden || box.IsOpen))
             {
                 state = CatState.Hidden;
+                patCount = 0;
                 hearts.Clear();
                 animTimer.Stop();
                 clock.Stop();
@@ -505,13 +538,17 @@ namespace ZapretManager
 
             catX = boxClient.X;
             catY = boxClient.Y;
-            vx = 185f;
-            vy = -245f;
+            vx = 205f;
+            vy = -270f;
             facing = 1;
             scale = 0.25f;
             squash = 1.15f;
             swayAngle = 0f;
             swayVel = 0f;
+            patCount = 0;
+            patPauseTimer = 0f;
+            patAnimTimer = 0f;
+            doomTimer = 0f;
             state = CatState.Emerging;
             hearts.Clear();
 
@@ -524,16 +561,16 @@ namespace ZapretManager
         void ClampToFloor()
         {
             if (ownerForm.IsDisposed || state == CatState.Hidden) return;
-            float maxX = Math.Max(80f, ownerForm.ClientSize.Width - 36f);
-            catX = Math.Max(36f, Math.Min(maxX, catX));
-            if (state == CatState.Roaming || state == CatState.Crouching)
+            float maxX = Math.Max(100f, ownerForm.ClientSize.Width - 52f);
+            catX = Math.Max(52f, Math.Min(maxX, catX));
+            if (state == CatState.Roaming || state == CatState.Crouching || state == CatState.Staring || state == CatState.Shaking)
                 catY = FloorY;
         }
 
         void OnCatMouseDown(object sender, MouseEventArgs e)
         {
             if (e.Button != MouseButtons.Left) return;
-            if (state == CatState.Hidden || state == CatState.ReturningToBox) return;
+            if (state == CatState.Hidden || state == CatState.ReturningToBox || state == CatState.Staring || state == CatState.Shaking) return;
 
             mouseDown = true;
             mouseDownScreen = Cursor.Position;
@@ -549,7 +586,7 @@ namespace ZapretManager
             {
                 int dx = cur.X - mouseDownScreen.X;
                 int dy = cur.Y - mouseDownScreen.Y;
-                if (dx * dx + dy * dy >= 36) // сдвиг >= 6 px → хватаем за шкирку!
+                if (dx * dx + dy * dy >= 36) // сдвиг >= 6 px → хватаем за шкирку
                 {
                     state = CatState.Grabbed;
                     vx = 0f;
@@ -569,7 +606,7 @@ namespace ZapretManager
 
                 Point cl = ownerForm.PointToClient(cur);
                 catX = cl.X;
-                catY = cl.Y + 24f; // котик висит за загривок чуть ниже курсора
+                catY = cl.Y + 34f;
                 if (Math.Abs(moveDx) > 1.2f) facing = moveDx > 0 ? 1 : -1;
 
                 box.DropHighlight = box.GetScreenDropRect().Contains(cur);
@@ -607,26 +644,64 @@ namespace ZapretManager
             }
             else
             {
-                // Короткий клик → гладим котика + звук pat-pat-pat-pat!
+                // Короткий клик → останавливаем котика, гладим + звук pat-pat-pat-pat
                 TriggerPat();
             }
         }
 
         void TriggerPat()
         {
-            PatSoundPlayer.Play();
+            patCount++;
+            patPauseTimer = 1.45f; // Котик останавливается на месте, пока его гладят
+            vx = 0f;
+            if (state == CatState.Crouching) state = CatState.Roaming;
+
+            if (patCount >= ExplodeClickCount)
+            {
+                // 100-й клик → котик смотрит прямо в экран 2 секунды, затем сильно трясётся и взрывается!
+                patAnimTimer = 0f;
+                patPauseTimer = 0f;
+                hearts.Clear();
+                vx = 0f;
+                vy = 0f;
+                catY = FloorY;
+                doomTimer = 0f;
+                state = CatState.Staring;
+                return;
+            }
+
+            CatSoundPlayer.PlayPat();
             patAnimTimer = 0.52f;
             squash = 0.78f;
             for (int i = 0; i < 4; i++)
             {
                 hearts.Add(new HeartParticle
                 {
-                    X = (float)((rng.NextDouble() - 0.5) * 32.0),
-                    Y = -22f - (float)(rng.NextDouble() * 10.0),
-                    Vy = -(28f + (float)(rng.NextDouble() * 22.0)),
+                    X = (float)((rng.NextDouble() - 0.5) * 46.0),
+                    Y = -36f - (float)(rng.NextDouble() * 14.0),
+                    Vy = -(32f + (float)(rng.NextDouble() * 24.0)),
                     Life = 0.75f + (float)(rng.NextDouble() * 0.35f)
                 });
             }
+        }
+
+        void DetonateCat()
+        {
+            ThemePalette p = Theme.Current;
+            Color fur = p.IsDark ? Color.FromArgb(241, 245, 249) : Color.FromArgb(34, 40, 52);
+            Color earPink = Color.FromArgb(244, 143, 177);
+
+            CatSoundPlayer.PlayBoom();
+            if (field != null)
+                field.SpawnCatExplosion(catX, catY - 14f, fur, earPink, p.Accent);
+
+            state = CatState.Hidden;
+            patCount = 0;
+            hearts.Clear();
+            if (Visible) Hide();
+            box.CloseBox();
+            animTimer.Stop();
+            clock.Stop();
         }
 
         void Step()
@@ -651,6 +726,7 @@ namespace ZapretManager
             tailPhase += dt * 4.5f;
             if (huntCooldown > 0f) huntCooldown -= dt;
             if (patAnimTimer > 0f) patAnimTimer = Math.Max(0f, patAnimTimer - dt);
+            if (patPauseTimer > 0f) patPauseTimer = Math.Max(0f, patPauseTimer - dt);
             squash += (1f - squash) * Math.Min(1f, dt * 11f);
 
             // Моргание
@@ -678,15 +754,15 @@ namespace ZapretManager
                 hearts[i] = h;
             }
 
-            float minX = 38f;
-            float maxX = Math.Max(100f, ownerForm.ClientSize.Width - 38f);
+            float minX = 52f;
+            float maxX = Math.Max(120f, ownerForm.ClientSize.Width - 52f);
             float floor = FloorY;
 
             switch (state)
             {
                 case CatState.Emerging:
                     scale = Math.Min(1f, scale + dt * 3.2f);
-                    vy += 760f * dt;
+                    vy += 800f * dt;
                     catX += vx * dt;
                     catY += vy * dt;
                     if (catX < minX) { catX = minX; vx = Math.Abs(vx) * 0.5f; }
@@ -697,34 +773,37 @@ namespace ZapretManager
                         vy = 0f;
                         scale = 1f;
                         squash = 0.78f;
-                        roamTargetX = Math.Min(maxX, catX + 120f);
+                        roamTargetX = Math.Min(maxX, catX + 140f);
                         state = CatState.Roaming;
                     }
                     break;
 
                 case CatState.Roaming:
                     catY = floor;
+
+                    // Если котика только что трогали/гладили — стоит на месте и наслаждается
+                    if (patPauseTimer > 0f)
+                        break;
+
                     // Ищем ближайшую летающую точку
                     if (huntCooldown <= 0f && field != null && field.Enabled)
                     {
                         int pIdx;
                         float px, py;
-                        if (field.TryFindNearestParticle(catX, catY - 12f, Math.Max(20f, floor - 235f), floor + 22f, 280f, out pIdx, out px, out py))
+                        if (field.TryFindNearestParticle(catX, catY - 18f, Math.Max(24f, floor - 270f), floor + 26f, 320f, out pIdx, out px, out py))
                         {
                             targetParticleIdx = pIdx;
                             targetPx = px;
                             targetPy = py;
                             float dx = px - catX;
-                            if (Math.Abs(dx) > 48f)
+                            if (Math.Abs(dx) > 58f)
                             {
                                 facing = dx >= 0 ? 1 : -1;
-                                float runSpd = 175f;
-                                catX += facing * runSpd * dt;
+                                catX += facing * 185f * dt;
                                 walkCycle += dt * 13.5f;
                             }
                             else
                             {
-                                // Достаточно близко → приседаем перед прыжком!
                                 facing = dx >= 0 ? 1 : -1;
                                 crouchTimer = 0.22f;
                                 squash = 0.80f;
@@ -735,16 +814,16 @@ namespace ZapretManager
                         }
                     }
 
-                    // Если рядом точек нет — прогуливаемся по низу окна
+                    // Прогуливается по низу окна
                     float rdx = roamTargetX - catX;
-                    if (Math.Abs(rdx) < 12f)
+                    if (Math.Abs(rdx) < 14f)
                     {
-                        roamTargetX = minX + (float)(rng.NextDouble() * Math.Max(40f, maxX - minX));
+                        roamTargetX = minX + (float)(rng.NextDouble() * Math.Max(50f, maxX - minX));
                     }
                     else
                     {
                         facing = rdx >= 0 ? 1 : -1;
-                        catX += facing * 82f * dt;
+                        catX += facing * 88f * dt;
                         walkCycle += dt * 8.2f;
                     }
                     break;
@@ -755,21 +834,20 @@ namespace ZapretManager
                     crouchTimer -= dt;
                     if (crouchTimer <= 0f)
                     {
-                        // Обновляем цель перед прыжком
                         int pIdx;
                         float px, py;
-                        if (field != null && field.TryFindNearestParticle(catX, catY - 12f, Math.Max(20f, floor - 250f), floor + 24f, 260f, out pIdx, out px, out py))
+                        if (field != null && field.TryFindNearestParticle(catX, catY - 18f, Math.Max(24f, floor - 280f), floor + 28f, 300f, out pIdx, out px, out py))
                         {
                             targetParticleIdx = pIdx;
                             targetPx = px;
                             targetPy = py;
                         }
 
-                        float jumpH = Math.Max(70f, Math.Min(235f, (floor - targetPy) + 28f));
-                        float grav = 920f;
+                        float jumpH = Math.Max(80f, Math.Min(260f, (floor - targetPy) + 34f));
+                        float grav = 940f;
                         vy = -(float)Math.Sqrt(2.0 * grav * jumpH);
                         float flightTime = Math.Max(0.28f, (-2f * vy) / grav);
-                        vx = Math.Max(-290f, Math.Min(290f, (targetPx - catX) / (flightTime * 0.55f)));
+                        vx = Math.Max(-300f, Math.Min(300f, (targetPx - catX) / (flightTime * 0.55f)));
                         if (Math.Abs(vx) > 5f) facing = vx > 0 ? 1 : -1;
                         squash = 1.24f;
                         state = CatState.Jumping;
@@ -778,12 +856,12 @@ namespace ZapretManager
 
                 case CatState.Jumping:
                 case CatState.Falling:
-                    vy += 920f * dt;
+                    vy += 940f * dt;
                     catX += vx * dt;
                     catY += vy * dt;
                     if (catX < minX) { catX = minX; vx = -vx * 0.4f; }
                     if (catX > maxX) { catX = maxX; vx = -vx * 0.4f; }
-                    if (catY < 32f) { catY = 32f; vy = Math.Abs(vy) * 0.3f; }
+                    if (catY < 42f) { catY = 42f; vy = Math.Abs(vy) * 0.3f; }
 
                     CheckCatchAnyParticle();
 
@@ -799,7 +877,6 @@ namespace ZapretManager
                     break;
 
                 case CatState.Grabbed:
-                    // Пружинный маятник покачивания за шкирку
                     float springAcc = -48f * swayAngle - 6.2f * swayVel;
                     swayVel += springAcc * dt;
                     swayAngle += swayVel * dt;
@@ -811,6 +888,7 @@ namespace ZapretManager
                     if (returnProgress >= 1f)
                     {
                         state = CatState.Hidden;
+                        patCount = 0;
                         hearts.Clear();
                         if (Visible) Hide();
                         box.CloseBox();
@@ -824,6 +902,28 @@ namespace ZapretManager
                     scale = Math.Max(0.12f, 1f - ease * 0.88f);
                     swayAngle *= (1f - ease);
                     break;
+
+                case CatState.Staring:
+                    // 2 секунды смотрит прямо в экран в полной тишине
+                    catY = floor;
+                    doomTimer += dt;
+                    if (doomTimer >= 2.0f)
+                    {
+                        doomTimer = 0f;
+                        state = CatState.Shaking;
+                    }
+                    break;
+
+                case CatState.Shaking:
+                    // 1.4 секунды нарастающей сильной тряски и раздувания перед взрывом
+                    catY = floor;
+                    doomTimer += dt;
+                    if (doomTimer >= 1.4f)
+                    {
+                        DetonateCat();
+                        return;
+                    }
+                    break;
             }
 
             catX = Math.Max(minX, Math.Min(maxX, catX));
@@ -835,11 +935,12 @@ namespace ZapretManager
             if (field == null || !field.Enabled) return;
             int idx;
             float px, py;
-            float pawX = catX + facing * 14f;
-            float pawY = catY - 12f;
-            if (field.TryFindNearestParticle(pawX, pawY, 0f, ownerForm.ClientSize.Height, 34f, out idx, out px, out py))
+            float pawX = catX + facing * 22f;
+            float pawY = catY - 18f;
+            if (field.TryFindNearestParticle(pawX, pawY, 0f, ownerForm.ClientSize.Height, 46f, out idx, out px, out py))
             {
                 field.PopParticle(idx, Theme.Current.Accent);
+                CatSoundPlayer.PlayBubblePop();
                 squash = 1.18f;
                 huntCooldown = 0.32f;
             }
@@ -857,18 +958,32 @@ namespace ZapretManager
                 g.Clear(Color.Transparent);
 
                 GraphicsState rootSt = g.Save();
-                g.TranslateTransform(CanvasSize / 2f, CanvasSize / 2f + 10f);
+                float shakeOx = 0f, shakeOy = 0f;
+                float shakeSwell = 1f;
+                float dangerTint = 0f;
+
+                if (state == CatState.Shaking)
+                {
+                    float t = Math.Min(1f, doomTimer / 1.4f);
+                    float amp = 2.5f + t * 11.5f;
+                    shakeOx = (float)((rng.NextDouble() * 2.0 - 1.0) * amp);
+                    shakeOy = (float)((rng.NextDouble() * 2.0 - 1.0) * amp);
+                    shakeSwell = 1f + t * 0.28f;
+                    dangerTint = t;
+                }
+
+                g.TranslateTransform(CanvasSize / 2f + shakeOx, CanvasSize / 2f + 14f + shakeOy);
 
                 if (state == CatState.Grabbed)
                 {
-                    // Поворот вокруг точки захвата за шкирку (верх спины/шеи)
-                    g.TranslateTransform(0f, -20f);
+                    g.TranslateTransform(0f, -30f);
                     g.RotateTransform(swayAngle);
-                    g.TranslateTransform(0f, 20f);
+                    g.TranslateTransform(0f, 30f);
                 }
 
-                float sx = scale * (2f - squash) * facing;
-                float sy = scale * squash;
+                bool frontFacing = (state == CatState.Staring || state == CatState.Shaking);
+                float sx = scale * BaseCatScale * shakeSwell * (2f - squash) * (frontFacing ? 1f : facing);
+                float sy = scale * BaseCatScale * shakeSwell * squash;
                 if (patAnimTimer > 0f)
                 {
                     float bounce = (float)Math.Abs(Math.Sin(patAnimTimer * 24f)) * 0.14f;
@@ -877,22 +992,26 @@ namespace ZapretManager
                 }
                 g.ScaleTransform(sx, sy);
 
-                DrawCat(g, p);
+                if (frontFacing)
+                    DrawCatFrontStare(g, p, dangerTint);
+                else
+                    DrawCat(g, p);
+
                 g.Restore(rootSt);
 
-                // Рисуем сердечки при поглаживании (без зеркалирования)
+                // Сердечки при поглаживании
                 for (int i = 0; i < hearts.Count; i++)
                 {
                     HeartParticle h = hearts[i];
                     int a = (int)(255f * Math.Max(0f, Math.Min(1f, h.Life / 0.85f)));
                     if (a <= 4) continue;
-                    DrawHeart(g, CanvasSize / 2f + h.X, CanvasSize / 2f + h.Y, 5.2f, Color.FromArgb(a, 244, 114, 182));
+                    DrawHeart(g, CanvasSize / 2f + h.X, CanvasSize / 2f + h.Y, 6.4f, Color.FromArgb(a, 244, 114, 182));
                 }
             }
 
             Point origin = ownerForm.PointToScreen(Point.Empty);
             int screenX = origin.X + (int)Math.Round(catX) - CanvasSize / 2;
-            int screenY = origin.Y + (int)Math.Round(catY) - CanvasSize / 2 - 10;
+            int screenY = origin.Y + (int)Math.Round(catY) - CanvasSize / 2 - 14;
 
             IntPtr screenDc = GetDC(IntPtr.Zero);
             IntPtr memDc = CreateCompatibleDC(screenDc);
@@ -923,9 +1042,93 @@ namespace ZapretManager
             }
         }
 
+        static Color LerpColor(Color a, Color b, float t)
+        {
+            t = Math.Max(0f, Math.Min(1f, t));
+            return Color.FromArgb(
+                (int)(a.A + (b.A - a.A) * t),
+                (int)(a.R + (b.R - a.R) * t),
+                (int)(a.G + (b.G - a.G) * t),
+                (int)(a.B + (b.B - a.B) * t));
+        }
+
+        /// <summary>
+        /// Котик анфас — смотрит прямо в экран перед взрывом (при 100 кликах).
+        /// </summary>
+        void DrawCatFrontStare(Graphics g, ThemePalette p, float dangerTint)
+        {
+            Color baseFur = p.IsDark ? Color.FromArgb(241, 245, 249) : Color.FromArgb(34, 40, 52);
+            Color fur = dangerTint > 0.01f ? LerpColor(baseFur, Color.FromArgb(255, 110, 96), dangerTint * 0.65f) : baseFur;
+            Color outline = p.IsDark ? Color.FromArgb(71, 85, 105) : Color.FromArgb(15, 19, 28);
+            Color earPink = Color.FromArgb(244, 143, 177);
+            Color eyeCol = dangerTint > 0.2f ? Color.FromArgb(220, 38, 38) : (p.IsDark ? Color.FromArgb(18, 22, 32) : Color.FromArgb(56, 189, 248));
+
+            // Сидящее тельце анфас
+            using (SolidBrush fb = new SolidBrush(fur))
+            using (Pen op = new Pen(outline, 1.4f))
+            {
+                RectangleF body = new RectangleF(-12f, -4f, 24f, 20f);
+                g.FillEllipse(fb, body);
+                g.DrawEllipse(op, body);
+
+                // Передние лапки вместе
+                g.FillEllipse(fb, -9f, 9f, 7.5f, 7.5f); g.DrawEllipse(op, -9f, 9f, 7.5f, 7.5f);
+                g.FillEllipse(fb, 1.5f, 9f, 7.5f, 7.5f); g.DrawEllipse(op, 1.5f, 9f, 7.5f, 7.5f);
+            }
+
+            // Симметричная голова анфас
+            float headY = -14f;
+            PointF[] leftEar = { new PointF(-12f, headY - 3f), new PointF(-14f, headY - 17f), new PointF(-3f, headY - 10f) };
+            PointF[] rightEar = { new PointF(3f, headY - 10f), new PointF(14f, headY - 17f), new PointF(12f, headY - 3f) };
+
+            using (SolidBrush fb = new SolidBrush(fur))
+            using (SolidBrush pb = new SolidBrush(earPink))
+            using (Pen op = new Pen(outline, 1.4f) { LineJoin = LineJoin.Round })
+            {
+                g.FillPolygon(fb, leftEar); g.DrawPolygon(op, leftEar);
+                g.FillPolygon(fb, rightEar); g.DrawPolygon(op, rightEar);
+                g.FillPolygon(pb, new[] { new PointF(-10.5f, headY - 5f), new PointF(-12f, headY - 13.5f), new PointF(-5f, headY - 9f) });
+                g.FillPolygon(pb, new[] { new PointF(5f, headY - 9f), new PointF(12f, headY - 13.5f), new PointF(10.5f, headY - 5f) });
+
+                RectangleF head = new RectangleF(-13.5f, headY - 11.5f, 27f, 22f);
+                g.FillEllipse(fb, head);
+                g.DrawEllipse(op, head);
+            }
+
+            // Пристальный взгляд прямо в камеру (большие круглые глаза + зрачки по центру)
+            using (SolidBrush wb = new SolidBrush(Color.White))
+            using (SolidBrush eb = new SolidBrush(eyeCol))
+            using (Pen op = new Pen(outline, 1f))
+            {
+                g.FillEllipse(wb, -9.5f, headY - 5.5f, 7.5f, 7.5f);
+                g.DrawEllipse(op, -9.5f, headY - 5.5f, 7.5f, 7.5f);
+                g.FillEllipse(wb, 2.0f, headY - 5.5f, 7.5f, 7.5f);
+                g.DrawEllipse(op, 2.0f, headY - 5.5f, 7.5f, 7.5f);
+
+                float pupilSize = dangerTint > 0.01f ? Math.Max(2.0f, 4.4f - dangerTint * 2.0f) : 4.4f;
+                float pOff = (7.5f - pupilSize) / 2f;
+                g.FillEllipse(eb, -9.5f + pOff, headY - 5.5f + pOff, pupilSize, pupilSize);
+                g.FillEllipse(eb, 2.0f + pOff, headY - 5.5f + pOff, pupilSize, pupilSize);
+            }
+
+            // Носик и серьёзный ротик
+            using (SolidBrush nb = new SolidBrush(earPink))
+                g.FillEllipse(nb, -1.8f, headY + 2.2f, 3.6f, 2.5f);
+            using (Pen mp = new Pen(outline, 1.2f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                g.DrawLine(mp, -3.5f, headY + 6.5f, 3.5f, headY + 6.5f);
+
+            // Усики
+            using (Pen wp = new Pen(Color.FromArgb(165, outline), 0.95f))
+            {
+                g.DrawLine(wp, -10f, headY + 2f, -18f, headY + 1f);
+                g.DrawLine(wp, -10f, headY + 4.5f, -18f, headY + 5.5f);
+                g.DrawLine(wp, 10f, headY + 2f, 18f, headY + 1f);
+                g.DrawLine(wp, 10f, headY + 4.5f, 18f, headY + 5.5f);
+            }
+        }
+
         void DrawCat(Graphics g, ThemePalette p)
         {
-            // Контрастная палитра котика: на тёмной теме — светло-кремовый с мягким контуром; на светлой — графитовый
             Color fur = p.IsDark ? Color.FromArgb(241, 245, 249) : Color.FromArgb(34, 40, 52);
             Color furShade = p.IsDark ? Color.FromArgb(203, 213, 225) : Color.FromArgb(52, 62, 78);
             Color outline = p.IsDark ? Color.FromArgb(71, 85, 105) : Color.FromArgb(15, 19, 28);
@@ -935,7 +1138,7 @@ namespace ZapretManager
             bool grabbed = state == CatState.Grabbed;
             bool jumping = state == CatState.Jumping || state == CatState.Emerging;
 
-            // 1. Хвост (плавно виляет)
+            // 1. Хвост
             float wag = (float)Math.Sin(tailPhase) * (state == CatState.Crouching ? 9f : 5.5f);
             using (Pen tailPen = new Pen(fur, 4.6f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
             using (Pen tailOut = new Pen(outline, 6.4f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
@@ -948,13 +1151,12 @@ namespace ZapretManager
             }
 
             // 2. Задние лапки
-            float legSwing = (state == CatState.Roaming) ? (float)Math.Sin(walkCycle) * 4.5f : 0f;
+            float legSwing = (state == CatState.Roaming && patPauseTimer <= 0f) ? (float)Math.Sin(walkCycle) * 4.5f : 0f;
             using (SolidBrush fb = new SolidBrush(furShade))
             using (Pen op = new Pen(outline, 1.3f))
             {
                 if (grabbed)
                 {
-                    // Болтающиеся лапки вниз, когда держат за шкирку
                     g.FillEllipse(fb, -9f, 14f, 6f, 11f);
                     g.DrawEllipse(op, -9f, 14f, 6f, 11f);
                     g.FillEllipse(fb, 3f, 15f, 6f, 11f);
@@ -978,7 +1180,7 @@ namespace ZapretManager
                 g.DrawEllipse(op, bodyRect);
             }
 
-            // 4. Передние лапки (при прыжке тянутся вверх к точке!)
+            // 4. Передние лапки
             using (SolidBrush fb = new SolidBrush(fur))
             using (Pen op = new Pen(outline, 1.3f))
             {
@@ -991,7 +1193,6 @@ namespace ZapretManager
                 }
                 else if (jumping)
                 {
-                    // Вытянутая лапка-охотник вперёд и вверх
                     g.FillEllipse(fb, 11f, -16f, 11f, 6f);
                     g.DrawEllipse(op, 11f, -16f, 11f, 6f);
                     g.FillEllipse(fb, -14f, 6f, 9f, 6f);
@@ -1008,7 +1209,6 @@ namespace ZapretManager
             float headX = grabbed ? 0f : 9f;
             float headY = grabbed ? -16f : -12f;
 
-            // Ушки
             PointF[] leftEar = { new PointF(headX - 10f, headY - 4f), new PointF(headX - 12f, headY - 17f), new PointF(headX - 2f, headY - 10f) };
             PointF[] rightEar = { new PointF(headX + 2f, headY - 10f), new PointF(headX + 10f, headY - 17f), new PointF(headX + 11f, headY - 4f) };
             using (SolidBrush fb = new SolidBrush(fur))
@@ -1020,7 +1220,6 @@ namespace ZapretManager
                 g.FillPolygon(pb, new[] { new PointF(headX - 9f, headY - 6f), new PointF(headX - 10.5f, headY - 13.5f), new PointF(headX - 4f, headY - 9.5f) });
                 g.FillPolygon(pb, new[] { new PointF(headX + 4f, headY - 9.5f), new PointF(headX + 9f, headY - 13.5f), new PointF(headX + 9.5f, headY - 6f) });
 
-                // Круглая голова
                 RectangleF headRect = new RectangleF(headX - 12f, headY - 11f, 24f, 21f);
                 g.FillEllipse(fb, headRect);
                 g.DrawEllipse(op, headRect);
@@ -1029,7 +1228,6 @@ namespace ZapretManager
             // 6. Глазки и мордочка
             if (patAnimTimer > 0f)
             {
-                // Счастливые прижмуренные глазки ^ ^
                 using (Pen ep = new Pen(eyeCol, 1.7f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
                 {
                     g.DrawArc(ep, headX - 7f, headY - 4f, 5.5f, 5f, 190, 160);
@@ -1038,7 +1236,6 @@ namespace ZapretManager
             }
             else if (grabbed)
             {
-                // Удивлённые круглые глазки O_O
                 using (SolidBrush eb = new SolidBrush(eyeCol))
                 using (SolidBrush wb = new SolidBrush(Color.White))
                 {
@@ -1102,7 +1299,7 @@ namespace ZapretManager
                 animTimer.Dispose();
                 clock.Stop();
                 surface.Dispose();
-                PatSoundPlayer.Shutdown();
+                CatSoundPlayer.Shutdown();
             }
             base.Dispose(disposing);
         }

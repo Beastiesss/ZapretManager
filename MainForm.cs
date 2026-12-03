@@ -428,7 +428,9 @@ namespace ZapretManager
                 }
             };
 
+            catBox = new CatBoxControl { Dock = DockStyle.Bottom, Height = 56 };
             sidebarPanel.Controls.Add(sidebarNavPanel);
+            sidebarPanel.Controls.Add(catBox);
             sidebarPanel.Controls.Add(sidebarFooter);
             sidebarPanel.Controls.Add(sidebarHeader);
 
@@ -565,10 +567,6 @@ namespace ZapretManager
             AddNav("Лог", "Подробный журнал операций и ошибок", GlyphKind.Terminal, pageLog);
             AddNav("О программе", "Описание Zapret Manager, обратная связь и вопрос-ответ", GlyphKind.Info, pageAbout);
 
-            // Коробочка под «О программе» (пасхалка с котиком на темах с точками)
-            catBox = new CatBoxControl();
-            sidebarNavPanel.Controls.Add(catBox);
-            catBox.BringToFront();
             catOverlay = new CatOverlayWindow(this, particles, catBox);
         }
 
