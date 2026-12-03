@@ -146,6 +146,10 @@ namespace ZapretManager
         RichTextBox txtLog;
         Button btnLogSave, btnLogClear;
 
+        // ---------- страница 7: О программе ----------
+        Panel pageAbout;
+        readonly List<LinkLabel> allLinks = new List<LinkLabel>();
+
         // ---------- справочные коллекции для темизации ----------
         readonly List<Label> primaryLabels = new List<Label>();
         readonly List<Label> secondaryLabels = new List<Label>();
@@ -479,6 +483,7 @@ namespace ZapretManager
             pageService = BuildServicePage();
             pageSettings = BuildSettingsPage();
             pageLog = BuildLogPage();
+            pageAbout = BuildAboutPage();
         }
 
         void RegisterNavPages()
@@ -490,6 +495,7 @@ namespace ZapretManager
             AddNav("Служба и система", "Диагностика, Discord, hosts и перенос профиля настроек", GlyphKind.Service, pageService);
             AddNav("Настройки", "Тема оформления, автозапуск и фоновый мониторинг", GlyphKind.Settings, pageSettings);
             AddNav("Лог", "Подробный журнал операций и ошибок", GlyphKind.Terminal, pageLog);
+            AddNav("О программе", "Описание Zapret Manager, обратная связь и вопрос-ответ", GlyphKind.Info, pageAbout);
         }
 
         void AddNav(string title, string subtitle, GlyphKind icon, Panel page)
@@ -1369,13 +1375,13 @@ namespace ZapretManager
             btnThemeLight.Margin = new Padding(0, 0, 8, 0);
             btnThemeLight.Click += delegate { SwitchTheme(AppThemeMode.Light); };
 
-            btnThemeNeuralDark = RegisterButton(Theme.CreateButton("Нейросеть (Тёмная)"));
-            btnThemeNeuralDark.Width = 166;
+            btnThemeNeuralDark = RegisterButton(Theme.CreateButton("Сеть (Тёмная)"));
+            btnThemeNeuralDark.Width = 140;
             btnThemeNeuralDark.Margin = new Padding(0, 0, 8, 0);
             btnThemeNeuralDark.Click += delegate { SwitchTheme(AppThemeMode.NeuralDark); };
 
-            btnThemeNeuralLight = RegisterButton(Theme.CreateButton("Нейросеть (Светлая)"));
-            btnThemeNeuralLight.Width = 172;
+            btnThemeNeuralLight = RegisterButton(Theme.CreateButton("Сеть (Светлая)"));
+            btnThemeNeuralLight.Width = 146;
             btnThemeNeuralLight.Click += delegate { SwitchTheme(AppThemeMode.NeuralLight); };
 
             themeFlow.Controls.Add(btnThemeDark);
@@ -1384,12 +1390,12 @@ namespace ZapretManager
             themeFlow.Controls.Add(btnThemeNeuralLight);
             cardTheme.Controls.Add(themeFlow);
 
-            // Карточка настроек темы «Нейросеть»
+            // Карточка настроек темы «Сеть»
             Panel spacerNeural = new Panel { Dock = DockStyle.Top, Height = 12 };
             Panel cardNeural = RegisterCard(Theme.CreateCard(14));
             cardNeural.Dock = DockStyle.Top;
             cardNeural.Height = 178;
-            cardNeural.Controls.Add(RegisterPrimary(new Label { Text = "Настройки темы «Нейросеть»", Font = new Font("Segoe UI Semibold", 10.2f), Location = new Point(14, 12), AutoSize = true }));
+            cardNeural.Controls.Add(RegisterPrimary(new Label { Text = "Настройки темы «Сеть»", Font = new Font("Segoe UI Semibold", 10.2f), Location = new Point(14, 12), AutoSize = true }));
 
             cardNeural.Controls.Add(RegisterSecondary(new Label { Text = "Количество точек:", Location = new Point(14, 48), Size = new Size(155, 22) }));
             trkNeuralCount = new TrackBar { Location = new Point(172, 42), Size = new Size(250, 32), Minimum = 15, Maximum = 80, TickStyle = TickStyle.None, Value = 46 };
@@ -1574,6 +1580,140 @@ namespace ZapretManager
         }
 
         // =================================================================
+        // Страница 7: О программе и обратная связь
+        // =================================================================
+        Panel BuildAboutPage()
+        {
+            Panel page = new ParticleHostPanel { AutoScroll = true };
+
+            // Карточка 1: Описание программы
+            Panel cardDesc = RegisterCard(Theme.CreateCard(16));
+            cardDesc.Dock = DockStyle.Top;
+            cardDesc.Height = 200;
+
+            PictureBox logo = new PictureBox
+            {
+                Location = new Point(16, 16),
+                Size = new Size(52, 52),
+                SizeMode = PictureBoxSizeMode.Zoom,
+                BackColor = Color.Transparent,
+                Image = AppIcons.GetBrandBitmap(52)
+            };
+            cardDesc.Controls.Add(logo);
+            cardDesc.Controls.Add(RegisterPrimary(new Label
+            {
+                Text = "Zapret Manager  v" + SelfUpdater.CurrentVersion,
+                Font = new Font("Segoe UI Semibold", 13.5f),
+                Location = new Point(80, 16),
+                AutoSize = true
+            }));
+            cardDesc.Controls.Add(RegisterSecondary(new Label
+            {
+                Text = "Независимая современная графическая оболочка для Flowseal/zapret-discord-youtube",
+                Font = new Font("Segoe UI", 9.2f),
+                Location = new Point(81, 44),
+                AutoSize = true
+            }));
+            cardDesc.Controls.Add(RegisterSecondary(new Label
+            {
+                Text = "Программа упрощает установку и обновление версий Zapret, изолированный подбор лучшей стратегии без разрыва сети, мониторинг пинга Discord / YouTube в реальном времени, редактирование пользовательских списков доменов и работу со службой Windows.",
+                Font = new Font("Segoe UI", 9f),
+                Location = new Point(16, 82),
+                Size = new Size(740, 52),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+            }));
+
+            LinkLabel lnkRepo = RegisterLink(new LinkLabel
+            {
+                Text = "Репозиторий Zapret Manager: " + SelfUpdater.RepoUrl,
+                Location = new Point(16, 142),
+                AutoSize = true,
+                Font = new Font("Segoe UI", 9f)
+            });
+            lnkRepo.LinkClicked += delegate { OpenUrl(SelfUpdater.RepoUrl); };
+            cardDesc.Controls.Add(lnkRepo);
+
+            LinkLabel lnkFlow = RegisterLink(new LinkLabel
+            {
+                Text = "Оригинальный zapret-discord-youtube (Flowseal): " + Zapret.RepoUrl,
+                Location = new Point(16, 166),
+                AutoSize = true,
+                Font = new Font("Segoe UI", 9f)
+            });
+            lnkFlow.LinkClicked += delegate { OpenUrl(Zapret.RepoUrl); };
+            cardDesc.Controls.Add(lnkFlow);
+
+            // Карточка 2: Обратная связь и Вопрос-Ответ
+            Panel spacer = new Panel { Dock = DockStyle.Top, Height = 12 };
+            Panel cardFeedback = RegisterCard(Theme.CreateCard(16));
+            cardFeedback.Dock = DockStyle.Top;
+            cardFeedback.Height = 206;
+
+            cardFeedback.Controls.Add(RegisterPrimary(new Label
+            {
+                Text = "Обратная связь и Вопрос-Ответ",
+                Font = new Font("Segoe UI Semibold", 10.8f),
+                Location = new Point(16, 14),
+                AutoSize = true
+            }));
+
+            // Telegram
+            cardFeedback.Controls.Add(RegisterSecondary(new Label { Text = "Telegram:", Location = new Point(16, 54), Size = new Size(130, 22), Font = new Font("Segoe UI Semibold", 9.2f) }));
+            LinkLabel lnkTg = RegisterLink(new LinkLabel { Text = "@yafukuda", Location = new Point(150, 54), AutoSize = true, Font = new Font("Segoe UI", 9.5f) });
+            lnkTg.LinkClicked += delegate { OpenUrl("https://t.me/yafukuda"); };
+            Button btnCopyTg = RegisterButton(Theme.CreateButton("Скопировать"));
+            btnCopyTg.Location = new Point(470, 48);
+            btnCopyTg.Size = new Size(118, 30);
+            btnCopyTg.Click += delegate { CopyTextToClipboard("@yafukuda"); };
+            cardFeedback.Controls.Add(lnkTg);
+            cardFeedback.Controls.Add(btnCopyTg);
+
+            // Discord
+            cardFeedback.Controls.Add(RegisterSecondary(new Label { Text = "Discord:", Location = new Point(16, 94), Size = new Size(130, 22), Font = new Font("Segoe UI Semibold", 9.2f) }));
+            cardFeedback.Controls.Add(RegisterPrimary(new Label { Text = "beastieya", Location = new Point(150, 94), AutoSize = true, Font = new Font("Segoe UI", 9.5f) }));
+            Button btnCopyDs = RegisterButton(Theme.CreateButton("Скопировать"));
+            btnCopyDs.Location = new Point(470, 88);
+            btnCopyDs.Size = new Size(118, 30);
+            btnCopyDs.Click += delegate { CopyTextToClipboard("beastieya"); };
+            cardFeedback.Controls.Add(btnCopyDs);
+
+            // GitHub Issues (Вопрос-ответ)
+            cardFeedback.Controls.Add(RegisterSecondary(new Label { Text = "Вопрос-ответ / Баги:", Location = new Point(16, 134), Size = new Size(134, 22), Font = new Font("Segoe UI Semibold", 9.2f) }));
+            string issuesUrl = SelfUpdater.RepoUrl + "/issues";
+            LinkLabel lnkIssues = RegisterLink(new LinkLabel { Text = issuesUrl, Location = new Point(150, 134), AutoSize = true, Font = new Font("Segoe UI", 9.2f) });
+            lnkIssues.LinkClicked += delegate { OpenUrl(issuesUrl); };
+            Button btnOpenIssues = RegisterButton(Theme.CreateButton("Открыть GitHub Issues", primary: true));
+            btnOpenIssues.Location = new Point(470, 128);
+            btnOpenIssues.Size = new Size(180, 32);
+            btnOpenIssues.Click += delegate { OpenUrl(issuesUrl); };
+            cardFeedback.Controls.Add(lnkIssues);
+            cardFeedback.Controls.Add(btnOpenIssues);
+
+            cardFeedback.Controls.Add(RegisterSecondary(new Label
+            {
+                Text = "Если нашли баг, есть идея по улучшению или вопрос — пишите в Telegram, Discord или создавайте тикет в GitHub Issues.",
+                Location = new Point(16, 170),
+                Size = new Size(730, 24),
+                Font = new Font("Segoe UI", 8.5f)
+            }));
+
+            page.Controls.Add(cardFeedback);
+            page.Controls.Add(spacer);
+            page.Controls.Add(cardDesc);
+            return page;
+        }
+
+        void CopyTextToClipboard(string text)
+        {
+            try
+            {
+                Clipboard.SetText(text);
+                Notify("Скопировано в буфер обмена: " + text, ToastKind.Success);
+            }
+            catch (Exception ex) { Warn("Не удалось скопировать: " + ex.Message); }
+        }
+
+        // =================================================================
         // Темизация (Dark / Light)
         // =================================================================
         void SwitchTheme(AppThemeMode mode)
@@ -1635,6 +1775,12 @@ namespace ZapretManager
                 lnkFlowseal.LinkColor = p.Accent;
                 lnkFlowseal.ActiveLinkColor = p.AccentHover;
                 lnkFlowseal.VisitedLinkColor = p.Accent;
+            }
+            foreach (LinkLabel lnk in allLinks)
+            {
+                lnk.LinkColor = p.Accent;
+                lnk.ActiveLinkColor = p.AccentHover;
+                lnk.VisitedLinkColor = p.Accent;
             }
 
             // Кнопки переключения темы подсвечиваем активным акцентом
@@ -3183,14 +3329,7 @@ namespace ZapretManager
 
         void ShowAbout()
         {
-            MessageBox.Show(this,
-                "Zapret Manager v" + SelfUpdater.CurrentVersion +
-                "\n\nНезависимая графическая оболочка для zapret-discord-youtube (Flowseal).\n" +
-                "Активная версия Zapret: " + Zapret.LocalVersion + "\n" +
-                "Хранилище данных: " + Zapret.ManagerDataDir + "\n" +
-                "GitHub Zapret Manager: " + SelfUpdater.RepoUrl + "\n" +
-                "GitHub Flowseal: " + Zapret.RepoUrl,
-                "О программе", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            SwitchPage(7);
         }
 
         Label RegisterPrimary(Label l) { primaryLabels.Add(l); return l; }
@@ -3213,5 +3352,6 @@ namespace ZapretManager
             return false;
         }
         CheckBox RegisterCheck(CheckBox c) { allCheckBoxes.Add(c); return c; }
+        LinkLabel RegisterLink(LinkLabel l) { allLinks.Add(l); return l; }
     }
 }

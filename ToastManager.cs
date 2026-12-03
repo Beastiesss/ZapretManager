@@ -80,11 +80,19 @@ namespace ZapretManager
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 ThemePalette p = Theme.Current;
                 Color acc = AccentColor(p);
+                float vis = Math.Max(0f, Math.Min(1f, SlideT));
 
-                // Фон карточки
-                Color bgCol = p.IsDark ? Color.FromArgb(30, 34, 44) : Color.FromArgb(255, 255, 255);
+                // Плавное появление цвета из фона окна (мягкий fade-in + slide)
+                Color targetBg = p.IsDark ? Color.FromArgb(30, 34, 44) : Color.FromArgb(255, 255, 255);
                 if (Hovered)
-                    bgCol = p.IsDark ? Color.FromArgb(38, 43, 56) : Color.FromArgb(248, 250, 253);
+                    targetBg = p.IsDark ? Color.FromArgb(38, 43, 56) : Color.FromArgb(248, 250, 253);
+                Color bgCol = UiAnim.LerpColor(p.BgMain, targetBg, vis);
+                Color borderCol = UiAnim.LerpColor(p.BgMain, Hovered ? acc : p.Border, vis);
+                Color textCol = UiAnim.LerpColor(bgCol, p.TextPrimary, vis);
+                Color accVis = UiAnim.LerpColor(bgCol, acc, vis);
+
+                using (SolidBrush clear = new SolidBrush(p.BgMain))
+                    g.FillRectangle(clear, ClientRectangle);
 
                 RectangleF rect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
                 using (GraphicsPath path = RoundedRect(rect, 8f))
@@ -96,7 +104,7 @@ namespace ZapretManager
                     g.SetClip(path, CombineMode.Intersect);
 
                     // Цветная вертикальная полоска слева
-                    using (SolidBrush bar = new SolidBrush(acc))
+                    using (SolidBrush bar = new SolidBrush(accVis))
                         g.FillRectangle(bar, 0, 0, 4, Height);
 
                     // Тонкий прогресс-бар оставшегося времени внизу
@@ -104,13 +112,13 @@ namespace ZapretManager
                     int barW = (int)((Width - 4) * remain);
                     if (barW > 0)
                     {
-                        using (SolidBrush pb = new SolidBrush(Color.FromArgb(140, acc)))
+                        using (SolidBrush pb = new SolidBrush(Color.FromArgb((int)(145 * vis), acc)))
                             g.FillRectangle(pb, 4, Height - 3, barW, 3);
                     }
 
                     g.Clip = prevClip;
 
-                    using (Pen border = new Pen(Hovered ? acc : p.Border, 1f))
+                    using (Pen border = new Pen(borderCol, 1f))
                         g.DrawPath(border, path);
                 }
 
@@ -122,21 +130,22 @@ namespace ZapretManager
                                 : Kind == ToastKind.Warning ? GlyphKind.Warning
                                 : Kind == ToastKind.Error ? GlyphKind.Power
                                 : GlyphKind.Shield;
-                using (SolidBrush circle = new SolidBrush(Color.FromArgb(32, acc)))
+                using (SolidBrush circle = new SolidBrush(Color.FromArgb((int)(34 * vis), acc)))
                     g.FillEllipse(circle, iconX - 4, iconY - 4, iconSize + 8, iconSize + 8);
-                using (Bitmap bmp = AppIcons.RenderGlyph(glyph, 16, acc))
+                using (Bitmap bmp = AppIcons.RenderGlyph(glyph, 16, accVis))
                     g.DrawImage(bmp, iconX + 2, iconY + 2, 16, 16);
 
                 // Текст уведомления
                 Rectangle textRect = new Rectangle(46, 10, Width - 74, Height - 20);
                 using (Font f = new Font("Segoe UI", 9f))
                 {
-                    TextRenderer.DrawText(g, Message, f, textRect, p.TextPrimary,
+                    TextRenderer.DrawText(g, Message, f, textRect, textCol,
                         TextFormatFlags.WordBreak | TextFormatFlags.VerticalCenter | TextFormatFlags.TextBoxControl);
                 }
 
                 // Крестик закрытия справа сверху
-                using (Pen xp = new Pen(Hovered ? p.TextPrimary : p.TextMuted, 1.4f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                Color xCol = UiAnim.LerpColor(bgCol, Hovered ? p.TextPrimary : p.TextMuted, vis);
+                using (Pen xp = new Pen(xCol, 1.4f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
                 {
                     int cx = Width - 18;
                     int cy = 14;
@@ -256,7 +265,7 @@ namespace ZapretManager
 
                 if (!c.Closing)
                 {
-                    if (c.SlideT < 1f) c.SlideT = Math.Min(1f, c.SlideT + 0.09f);
+                    if (c.SlideT < 1f) c.SlideT = Math.Min(1f, c.SlideT + 0.042f); // ~380 мс мягкий выезд
                     if (!c.Hovered)
                     {
                         c.ElapsedMs += animTimer.Interval;
@@ -265,7 +274,7 @@ namespace ZapretManager
                 }
                 else
                 {
-                    c.SlideT = Math.Max(0f, c.SlideT - 0.11f);
+                    c.SlideT = Math.Max(0f, c.SlideT - 0.055f); // ~290 мс мягкое скрытие
                     if (c.SlideT <= 0.01f)
                     {
                         active.RemoveAt(i);
@@ -275,10 +284,12 @@ namespace ZapretManager
                     }
                 }
 
-                c.CurrentY += (c.TargetY - c.CurrentY) * 0.24f;
-                float ease = EaseOutCubic(c.SlideT);
+                c.CurrentY += (c.TargetY - c.CurrentY) * 0.16f;
+                float ease = EaseOutQuart(c.SlideT);
                 int targetX = baseRight - c.Width;
-                c.Left = (int)(startX + (targetX - startX) * ease);
+                // Короткий элегантный ход (72 px) + плавный fade-in вместо резкого рывка издалека
+                int slideStartX = targetX + 72;
+                c.Left = (int)(slideStartX + (targetX - slideStartX) * ease);
                 c.Top = (int)Math.Round(c.CurrentY);
                 c.Invalidate();
             }
@@ -286,12 +297,17 @@ namespace ZapretManager
             if (active.Count == 0) animTimer.Stop();
         }
 
-        static float EaseOutCubic(float t)
+        static float EaseOutQuart(float t)
         {
             if (t <= 0f) return 0f;
             if (t >= 1f) return 1f;
             float inv = 1f - t;
-            return 1f - inv * inv * inv;
+            return 1f - inv * inv * inv * inv;
+        }
+
+        static float EaseOutCubic(float t)
+        {
+            return EaseOutQuart(t);
         }
 
         public void Dispose()

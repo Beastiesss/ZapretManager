@@ -30,7 +30,8 @@ namespace ZapretManager
         ArrowRight,
         Power,
         Check,
-        Warning
+        Warning,
+        Info
     }
 
     /// <summary>
@@ -440,6 +441,12 @@ namespace ZapretManager
                             });
                             g.DrawLine(pen, s * 0.50f, s * 0.40f, s * 0.50f, s * 0.59f);
                             g.FillEllipse(brush, s * 0.45f, s * 0.67f, s * 0.10f, s * 0.10f);
+                            break;
+
+                        case GlyphKind.Info:
+                            g.DrawEllipse(pen, s * 0.14f, s * 0.14f, s * 0.72f, s * 0.72f);
+                            g.FillEllipse(brush, s * 0.45f, s * 0.28f, s * 0.10f, s * 0.10f);
+                            g.DrawLine(pen, s * 0.50f, s * 0.46f, s * 0.50f, s * 0.70f);
                             break;
                     }
                 }

@@ -49,8 +49,22 @@ namespace ZapretManager
         [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
         static extern int SetWindowTheme(IntPtr hWnd, string pszSubAppName, string pszSubIdList);
 
+        [DllImport("user32.dll", SetLastError = true)]
+        static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+        [DllImport("user32.dll")]
+        static extern bool SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
         const int DWMWA_USE_IMMERSIVE_DARK_MODE_20 = 20;
         const int DWMWA_USE_IMMERSIVE_DARK_MODE_19 = 19;
+        const int DWMWA_CAPTION_COLOR = 35;
+        const int DWMWA_TEXT_COLOR = 36;
+        const uint SWP_NOSIZE = 0x0001;
+        const uint SWP_NOMOVE = 0x0002;
+        const uint SWP_NOZORDER = 0x0004;
+        const uint SWP_NOACTIVATE = 0x0010;
+        const uint SWP_FRAMECHANGED = 0x0020;
+        const int WM_NCACTIVATE = 0x0086;
 
         public static readonly ThemePalette Dark = new ThemePalette
         {
@@ -204,6 +218,21 @@ namespace ZapretManager
                 int val = p.IsDark ? 1 : 0;
                 if (DwmSetWindowAttribute(form.Handle, DWMWA_USE_IMMERSIVE_DARK_MODE_20, ref val, sizeof(int)) != 0)
                     DwmSetWindowAttribute(form.Handle, DWMWA_USE_IMMERSIVE_DARK_MODE_19, ref val, sizeof(int));
+
+                // Windows 11: явный цвет заголовка и текста заголовка (0x00BBGGRR)
+                Color cap = p.BgSidebar;
+                int capRef = cap.R | (cap.G << 8) | (cap.B << 16);
+                DwmSetWindowAttribute(form.Handle, DWMWA_CAPTION_COLOR, ref capRef, sizeof(int));
+
+                Color txt = p.TextPrimary;
+                int txtRef = txt.R | (txt.G << 8) | (txt.B << 16);
+                DwmSetWindowAttribute(form.Handle, DWMWA_TEXT_COLOR, ref txtRef, sizeof(int));
+
+                // Принудительная мгновенная перерисовка системной рамки (без переключения фокуса)
+                SetWindowPos(form.Handle, IntPtr.Zero, 0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+                SendMessage(form.Handle, WM_NCACTIVATE, IntPtr.Zero, IntPtr.Zero);
+                SendMessage(form.Handle, WM_NCACTIVATE, (IntPtr)1, IntPtr.Zero);
             }
             catch { }
         }

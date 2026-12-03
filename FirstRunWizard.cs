@@ -76,8 +76,8 @@ namespace ZapretManager
             // Сетка 2×2 из 4 тем
             themeCards.Add(BuildThemeCard("Тёмная", "Спокойный графит", AppThemeMode.Dark, new Point(24, 84)));
             themeCards.Add(BuildThemeCard("Светлая", "Чистая дневная палитра", AppThemeMode.Light, new Point(292, 84)));
-            themeCards.Add(BuildThemeCard("Нейросеть (Тёмная)", "Тёмный фон + белые точки", AppThemeMode.NeuralDark, new Point(24, 240)));
-            themeCards.Add(BuildThemeCard("Нейросеть (Светлая)", "Светлый фон + чёрные точки", AppThemeMode.NeuralLight, new Point(292, 240)));
+            themeCards.Add(BuildThemeCard("Сеть (Тёмная)", "Тёмный фон + белые точки", AppThemeMode.NeuralDark, new Point(24, 240)));
+            themeCards.Add(BuildThemeCard("Сеть (Светлая)", "Светлый фон + чёрные точки", AppThemeMode.NeuralLight, new Point(292, 240)));
 
             chkAutoSelect = new CheckBox
             {
