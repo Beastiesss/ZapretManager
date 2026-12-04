@@ -146,7 +146,8 @@ namespace ZapretManager
 
         // ---------- страница 5: Настройки ----------
         Panel pageSettings;
-        Button btnThemeDark, btnThemeLight, btnThemeNeuralDark, btnThemeNeuralLight;
+        Button btnOpenThemePicker;
+        Label lblCurrentThemeName;
         TrackBar trkNeuralCount, trkNeuralOpacity, trkNeuralRadius;
         Label lblNeuralCountVal, lblNeuralOpacityVal, lblNeuralRadiusVal;
         CheckBox chkAutostart, chkSelfAutoUpdate, chkAutoUpdate, chkProbeAuto, chkWatchdog;
@@ -1568,44 +1569,31 @@ namespace ZapretManager
         {
             Panel page = new ParticleHostPanel { AutoScroll = true, Particles = particles };
 
-            // Карточка выбора темы (4 варианта)
+            // Карточка выбора темы (кнопка «Тема» открывает центральное окно с Blur + предпросмотром)
             Panel cardTheme = RegisterCard(Theme.CreateCard(14));
             cardTheme.Dock = DockStyle.Top;
-            cardTheme.Height = 98;
+            cardTheme.Height = 96;
             cardTheme.Controls.Add(RegisterPrimary(new Label { Text = "Тема оформления", Font = new Font("Segoe UI Semibold", 10.2f), Location = new Point(14, 12), AutoSize = true }));
 
-            FlowLayoutPanel themeFlow = new FlowLayoutPanel
+            btnOpenThemePicker = RegisterButton(Theme.CreateButton("Тема", primary: true));
+            btnOpenThemePicker.Location = new Point(14, 44);
+            btnOpenThemePicker.Size = new Size(140, 36);
+            btnOpenThemePicker.Click += delegate
             {
-                Location = new Point(14, 44),
-                Size = new Size(760, 40),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
-                WrapContents = false
+                using (ThemePickerOverlay picker = new ThemePickerOverlay(this, mode => SwitchTheme(mode)))
+                    picker.ShowDialog(this);
             };
 
-            btnThemeDark = RegisterButton(Theme.CreateButton("Тёмная"));
-            btnThemeDark.Width = 110;
-            btnThemeDark.Margin = new Padding(0, 0, 8, 0);
-            btnThemeDark.Click += delegate { SwitchTheme(AppThemeMode.Dark); };
+            lblCurrentThemeName = RegisterSecondary(new Label
+            {
+                Text = "Текущая: " + ThemeDisplayName(Theme.Current.Mode),
+                Location = new Point(168, 53),
+                AutoSize = true,
+                Font = new Font("Segoe UI", 9.2f)
+            });
 
-            btnThemeLight = RegisterButton(Theme.CreateButton("Светлая"));
-            btnThemeLight.Width = 110;
-            btnThemeLight.Margin = new Padding(0, 0, 8, 0);
-            btnThemeLight.Click += delegate { SwitchTheme(AppThemeMode.Light); };
-
-            btnThemeNeuralDark = RegisterButton(Theme.CreateButton("Сеть (Тёмная)"));
-            btnThemeNeuralDark.Width = 140;
-            btnThemeNeuralDark.Margin = new Padding(0, 0, 8, 0);
-            btnThemeNeuralDark.Click += delegate { SwitchTheme(AppThemeMode.NeuralDark); };
-
-            btnThemeNeuralLight = RegisterButton(Theme.CreateButton("Сеть (Светлая)"));
-            btnThemeNeuralLight.Width = 146;
-            btnThemeNeuralLight.Click += delegate { SwitchTheme(AppThemeMode.NeuralLight); };
-
-            themeFlow.Controls.Add(btnThemeDark);
-            themeFlow.Controls.Add(btnThemeLight);
-            themeFlow.Controls.Add(btnThemeNeuralDark);
-            themeFlow.Controls.Add(btnThemeNeuralLight);
-            cardTheme.Controls.Add(themeFlow);
+            cardTheme.Controls.Add(btnOpenThemePicker);
+            cardTheme.Controls.Add(lblCurrentThemeName);
 
             // Карточка настроек темы «Сеть»
             Panel spacerNeural = new Panel { Dock = DockStyle.Top, Height = 12 };
@@ -1839,7 +1827,7 @@ namespace ZapretManager
             }));
             cardDesc.Controls.Add(RegisterSecondary(new Label
             {
-                Text = "Независимая современная графическая оболочка для Flowseal/zapret-discord-youtube",
+                Text = "GUI для Flowseal/zapret-discord-youtube",
                 Font = new Font("Segoe UI", 9.2f),
                 Location = new Point(81, 44),
                 AutoSize = true
@@ -2024,14 +2012,8 @@ namespace ZapretManager
                 lnk.VisitedLinkColor = p.Accent;
             }
 
-            // Кнопки переключения темы подсвечиваем активным акцентом
-            if (btnThemeDark != null && btnThemeLight != null)
-            {
-                btnThemeDark.Tag = p.Mode == AppThemeMode.Dark ? "primary" : "secondary";
-                btnThemeLight.Tag = p.Mode == AppThemeMode.Light ? "primary" : "secondary";
-                if (btnThemeNeuralDark != null) btnThemeNeuralDark.Tag = p.Mode == AppThemeMode.NeuralDark ? "primary" : "secondary";
-                if (btnThemeNeuralLight != null) btnThemeNeuralLight.Tag = p.Mode == AppThemeMode.NeuralLight ? "primary" : "secondary";
-            }
+            if (lblCurrentThemeName != null)
+                lblCurrentThemeName.Text = "Текущая: " + ThemeDisplayName(p.Mode);
 
             if (p.HasParticles)
             {
@@ -2696,8 +2678,18 @@ namespace ZapretManager
                 y = lvProbe.PointToScreen(new Point(cell.Left, cell.Top)).Y - probeDetailPopup.Height - 4;
             if (y < wa.Top + 8) y = wa.Top + 8;
 
-            probeDetailPopup.Location = new Point(x, y);
-            probeDetailPopup.Show();
+            probeDetailPopup.ShowNoActivateAt(new Point(x, y));
+        }
+
+        static string ThemeDisplayName(AppThemeMode mode)
+        {
+            switch (mode)
+            {
+                case AppThemeMode.Light: return "Светлая";
+                case AppThemeMode.NeuralDark: return "Сеть (Тёмная)";
+                case AppThemeMode.NeuralLight: return "Сеть (Светлая)";
+                default: return "Тёмная";
+            }
         }
 
         void TickLivePing()

@@ -1,6 +1,9 @@
 using System;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace ZapretManager
@@ -261,11 +264,24 @@ namespace ZapretManager
 
     /// <summary>
     /// Всплывающее окно с подробным пояснением функции при наведении на значок «?».
+    /// Показывается через WinAPI SW_SHOWNOACTIVATE, чтобы главное окно не теряло фокус и не меняло цвет заголовка.
     /// </summary>
     public sealed class HelpTooltipPopup : Form
     {
         const int WS_EX_NOACTIVATE = 0x08000000;
         const int WS_EX_TOOLWINDOW = 0x80;
+        const int WM_MOUSEACTIVATE = 0x0021;
+        const int MA_NOACTIVATE = 3;
+        const int SW_SHOWNOACTIVATE = 4;
+        const uint SWP_NOACTIVATE = 0x0010;
+        const uint SWP_SHOWWINDOW = 0x0040;
+        static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
+
+        [DllImport("user32.dll")]
+        static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
         readonly string titleText;
         readonly string bodyText;
@@ -282,6 +298,16 @@ namespace ZapretManager
 
         protected override bool ShowWithoutActivation { get { return true; } }
 
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == WM_MOUSEACTIVATE)
+            {
+                m.Result = (IntPtr)MA_NOACTIVATE;
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
         public HelpTooltipPopup(string title, string body)
         {
             titleText = title ?? "";
@@ -290,7 +316,6 @@ namespace ZapretManager
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
-            TopMost = true;
             DoubleBuffered = true;
             BackColor = Theme.Current.BgCard;
 
@@ -302,6 +327,15 @@ namespace ZapretManager
                 bodyH = sz.Height;
             }
             Size = new Size(340, bodyH + 48);
+        }
+
+        public void ShowNoActivateAt(Point screenLocation)
+        {
+            Location = screenLocation;
+            if (!IsHandleCreated) CreateHandle();
+            SetWindowPos(Handle, HWND_TOPMOST, screenLocation.X, screenLocation.Y, Width, Height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            ShowWindow(Handle, SW_SHOWNOACTIVATE);
+            Invalidate();
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -378,8 +412,7 @@ namespace ZapretManager
             if (y < wa.Top + 8)
                 y = wa.Top + 8;
 
-            popup.Location = new Point(x, y);
-            popup.Show();
+            popup.ShowNoActivateAt(new Point(x, y));
         }
 
         void ClosePopup()
@@ -415,6 +448,425 @@ namespace ZapretManager
         protected override void Dispose(bool disposing)
         {
             if (disposing) ClosePopup();
+            base.Dispose(disposing);
+        }
+    }
+
+    /// <summary>
+    /// Встроенное центральное окно выбора темы с плавным Fade-In и эффектом Blur 40% поверх окна программы,
+    /// содержащее 4 интерактивные карточки с мини-предпросмотром каждой темы.
+    /// </summary>
+    public sealed class ThemePickerOverlay : Form
+    {
+        readonly Form ownerForm;
+        readonly Action<AppThemeMode> onSelect;
+        readonly Bitmap blurredBackdrop;
+        readonly System.Windows.Forms.Timer animTimer;
+        readonly Stopwatch clock = new Stopwatch();
+        long lastTicks;
+
+        float animProgress; // 0..1
+        bool closing;
+        int hoveredIndex = -1;
+        bool closeHovered;
+
+        readonly Rectangle dialogRect;
+        readonly Rectangle closeBtnRect;
+        readonly Rectangle[] cardRects = new Rectangle[4];
+        static readonly (AppThemeMode Mode, string Title, string Sub)[] Themes = new[]
+        {
+            (AppThemeMode.Dark,        "Тёмная",         "Классическая тёмная"),
+            (AppThemeMode.Light,       "Светлая",        "Чистая светлая"),
+            (AppThemeMode.NeuralDark,  "Сеть (Тёмная)",  "Тёмная с частицами"),
+            (AppThemeMode.NeuralLight, "Сеть (Светлая)", "Светлая с частицами")
+        };
+
+        public ThemePickerOverlay(Form owner, Action<AppThemeMode> selectCallback)
+        {
+            ownerForm = owner;
+            onSelect = selectCallback;
+
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.Manual;
+            DoubleBuffered = true;
+            KeyPreview = true;
+            Owner = ownerForm;
+            Opacity = 0.0;
+
+            Point origin = ownerForm.PointToScreen(Point.Empty);
+            Size clientSz = ownerForm.ClientSize;
+            Bounds = new Rectangle(origin, clientSz);
+
+            blurredBackdrop = CaptureBlurredBackdrop(origin, clientSz);
+
+            int dw = Math.Min(548, Math.Max(380, clientSz.Width - 48));
+            int dh = Math.Min(396, Math.Max(310, clientSz.Height - 48));
+            dialogRect = new Rectangle((clientSz.Width - dw) / 2, (clientSz.Height - dh) / 2, dw, dh);
+            closeBtnRect = new Rectangle(dialogRect.Right - 36, dialogRect.Top + 12, 24, 24);
+
+            int padX = 20, padTop = 58, gapX = 14, gapY = 14;
+            int cw = (dw - padX * 2 - gapX) / 2;
+            int ch = (dh - padTop - 20 - gapY) / 2;
+            for (int i = 0; i < 4; i++)
+            {
+                int col = i % 2;
+                int row = i / 2;
+                cardRects[i] = new Rectangle(
+                    dialogRect.Left + padX + col * (cw + gapX),
+                    dialogRect.Top + padTop + row * (ch + gapY),
+                    cw, ch);
+            }
+
+            animTimer = new System.Windows.Forms.Timer { Interval = 8 }; // ~120 FPS
+            animTimer.Tick += delegate { StepAnim(); };
+
+            KeyDown += delegate(object s, KeyEventArgs e)
+            {
+                if (e.KeyCode == Keys.Escape) BeginClose();
+            };
+            MouseMove += OnOverlayMouseMove;
+            MouseClick += OnOverlayMouseClick;
+
+            clock.Restart();
+            lastTicks = 0;
+            animTimer.Start();
+        }
+
+        static Bitmap CaptureBlurredBackdrop(Point screenOrigin, Size size)
+        {
+            if (size.Width < 10 || size.Height < 10) return null;
+            try
+            {
+                using (Bitmap raw = new Bitmap(size.Width, size.Height, PixelFormat.Format24bppRgb))
+                {
+                    using (Graphics g = Graphics.FromImage(raw))
+                        g.CopyFromScreen(screenOrigin, Point.Empty, size);
+
+                    // Быстрый двухэтапный Blur (~40% размытия): уменьшаем и мягко растягиваем обратно с HighQualityBicubic
+                    int smallW = Math.Max(16, size.Width / 6);
+                    int smallH = Math.Max(16, size.Height / 6);
+                    using (Bitmap small1 = new Bitmap(smallW, smallH, PixelFormat.Format24bppRgb))
+                    using (Bitmap small2 = new Bitmap(Math.Max(12, smallW / 2), Math.Max(12, smallH / 2), PixelFormat.Format24bppRgb))
+                    {
+                        using (Graphics g1 = Graphics.FromImage(small1))
+                        {
+                            g1.InterpolationMode = InterpolationMode.HighQualityBilinear;
+                            g1.DrawImage(raw, 0, 0, smallW, smallH);
+                        }
+                        using (Graphics g2 = Graphics.FromImage(small2))
+                        {
+                            g2.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                            g2.DrawImage(small1, 0, 0, small2.Width, small2.Height);
+                        }
+
+                        Bitmap blurred = new Bitmap(size.Width, size.Height, PixelFormat.Format24bppRgb);
+                        using (Graphics gb = Graphics.FromImage(blurred))
+                        {
+                            gb.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                            gb.DrawImage(small2, 0, 0, size.Width, size.Height);
+                            // Мягкое затемнение матового стекла (40%)
+                            Color dim = Theme.Current.IsDark
+                                ? Color.FromArgb(105, 8, 11, 18)
+                                : Color.FromArgb(88, 15, 23, 42);
+                            using (SolidBrush br = new SolidBrush(dim))
+                                gb.FillRectangle(br, 0, 0, size.Width, size.Height);
+                        }
+                        return blurred;
+                    }
+                }
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        void BeginClose()
+        {
+            if (closing) return;
+            closing = true;
+            if (!clock.IsRunning) { clock.Restart(); lastTicks = 0; }
+            if (!animTimer.Enabled) animTimer.Start();
+        }
+
+        void StepAnim()
+        {
+            long now = clock.ElapsedTicks;
+            double dt = (double)(now - lastTicks) / Stopwatch.Frequency;
+            lastTicks = now;
+            if (dt <= 0.0 || dt > 0.08) dt = 1.0 / 120.0;
+
+            if (!closing)
+            {
+                animProgress = Math.Min(1f, animProgress + (float)(dt / 0.22)); // 220 мс плавный fade-in
+                float ease = 1f - (1f - animProgress) * (1f - animProgress) * (1f - animProgress);
+                Opacity = ease;
+                Invalidate();
+                if (animProgress >= 1f)
+                {
+                    animTimer.Stop();
+                    clock.Stop();
+                }
+            }
+            else
+            {
+                animProgress = Math.Max(0f, animProgress - (float)(dt / 0.15)); // 150 мс плавный fade-out
+                Opacity = animProgress * animProgress;
+                if (animProgress <= 0.01f)
+                {
+                    animTimer.Stop();
+                    clock.Stop();
+                    Close();
+                }
+            }
+        }
+
+        void OnOverlayMouseMove(object sender, MouseEventArgs e)
+        {
+            int nextHover = -1;
+            for (int i = 0; i < 4; i++)
+            {
+                if (cardRects[i].Contains(e.Location)) { nextHover = i; break; }
+            }
+            bool nextClose = closeBtnRect.Contains(e.Location);
+            if (nextHover != hoveredIndex || nextClose != closeHovered)
+            {
+                hoveredIndex = nextHover;
+                closeHovered = nextClose;
+                Cursor = (hoveredIndex >= 0 || closeHovered) ? Cursors.Hand : Cursors.Default;
+                Invalidate();
+            }
+        }
+
+        void OnOverlayMouseClick(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left) return;
+            if (closeBtnRect.Contains(e.Location) || !dialogRect.Contains(e.Location))
+            {
+                BeginClose();
+                return;
+            }
+            for (int i = 0; i < 4; i++)
+            {
+                if (cardRects[i].Contains(e.Location))
+                {
+                    AppThemeMode chosen = Themes[i].Mode;
+                    if (onSelect != null) onSelect(chosen);
+                    BeginClose();
+                    return;
+                }
+            }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            ThemePalette p = Theme.Current;
+
+            if (blurredBackdrop != null)
+                g.DrawImageUnscaled(blurredBackdrop, 0, 0);
+            else
+                g.Clear(Color.FromArgb(16, 20, 28));
+
+            // Лёгкий масштаб при появлении (0.95 -> 1.0)
+            float ease = 1f - (1f - animProgress) * (1f - animProgress) * (1f - animProgress);
+            float sc = 0.95f + 0.05f * ease;
+            float cx = dialogRect.X + dialogRect.Width / 2f;
+            float cy = dialogRect.Y + dialogRect.Height / 2f;
+
+            GraphicsState st = g.Save();
+            g.TranslateTransform(cx, cy);
+            g.ScaleTransform(sc, sc);
+            g.TranslateTransform(-cx, -cy);
+
+            // Тень центральной карточки
+            using (GraphicsPath shadowPath = RoundedRect(new RectangleF(dialogRect.X - 4, dialogRect.Y + 4, dialogRect.Width + 8, dialogRect.Height + 8), 14f))
+            using (SolidBrush sh = new SolidBrush(Color.FromArgb(75, 0, 0, 0)))
+                g.FillPath(sh, shadowPath);
+
+            // Центральная карточка
+            using (GraphicsPath panelPath = RoundedRect(dialogRect, 12f))
+            {
+                using (SolidBrush bg = new SolidBrush(p.BgMain))
+                    g.FillPath(bg, panelPath);
+                using (Pen border = new Pen(p.Border, 1.2f))
+                    g.DrawPath(border, panelPath);
+            }
+
+            // Заголовок
+            using (Font tf = new Font("Segoe UI Semibold", 11.5f))
+                TextRenderer.DrawText(g, "Выбор темы оформления", tf, new Point(dialogRect.Left + 20, dialogRect.Top + 16), p.TextPrimary);
+
+            // Крестик закрытия
+            if (closeHovered)
+            {
+                using (SolidBrush hb = new SolidBrush(p.BgHover))
+                    g.FillEllipse(hb, closeBtnRect);
+            }
+            using (Pen xp = new Pen(closeHovered ? p.TextPrimary : p.TextSecondary, 1.6f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            {
+                int xMid = closeBtnRect.X + closeBtnRect.Width / 2;
+                int yMid = closeBtnRect.Y + closeBtnRect.Height / 2;
+                g.DrawLine(xp, xMid - 4, yMid - 4, xMid + 4, yMid + 4);
+                g.DrawLine(xp, xMid + 4, yMid - 4, xMid - 4, yMid + 4);
+            }
+
+            // 4 карточки с мини-предпросмотром тем
+            for (int i = 0; i < 4; i++)
+                DrawThemePreviewCard(g, cardRects[i], Themes[i].Mode, Themes[i].Title, Themes[i].Sub, p.Mode == Themes[i].Mode, i == hoveredIndex);
+
+            g.Restore(st);
+        }
+
+        static void DrawThemePreviewCard(Graphics g, Rectangle rect, AppThemeMode mode, string title, string sub, bool selected, bool hovered)
+        {
+            ThemePalette cur = Theme.Current;
+            ThemePalette tp = Theme.GetPalette(mode);
+
+            using (GraphicsPath cp = RoundedRect(rect, 9f))
+            {
+                using (SolidBrush bg = new SolidBrush(cur.BgCard))
+                    g.FillPath(bg, cp);
+
+                // Область мини-предпросмотра интерфейса (верхняя часть карточки)
+                Rectangle prev = new Rectangle(rect.X + 8, rect.Y + 8, rect.Width - 16, rect.Height - 52);
+                using (GraphicsPath pp = RoundedRect(prev, 6f))
+                {
+                    Region oldClip = g.Clip;
+                    g.SetClip(pp, CombineMode.Intersect);
+
+                    // Фон окна превью
+                    using (SolidBrush mbg = new SolidBrush(tp.BgMain))
+                        g.FillRectangle(mbg, prev);
+
+                    // Мини-сайдбар слева
+                    int sbW = Math.Max(42, prev.Width / 4);
+                    using (SolidBrush sbg = new SolidBrush(tp.BgSidebar))
+                        g.FillRectangle(sbg, prev.X, prev.Y, sbW, prev.Height);
+
+                    // Активная вкладка в мини-сайдбаре
+                    using (SolidBrush selBg = new SolidBrush(tp.BgSelected))
+                        g.FillRectangle(selBg, prev.X + 4, prev.Y + 18, sbW - 8, 12);
+                    using (SolidBrush acc = new SolidBrush(tp.Accent))
+                        g.FillRectangle(acc, prev.X + 2, prev.Y + 20, 2, 8);
+                    using (SolidBrush line = new SolidBrush(tp.TextMuted))
+                    {
+                        g.FillRectangle(line, prev.X + 8, prev.Y + 36, sbW - 18, 4);
+                        g.FillRectangle(line, prev.X + 8, prev.Y + 46, sbW - 22, 4);
+                        g.FillRectangle(line, prev.X + 8, prev.Y + 56, sbW - 16, 4);
+                    }
+
+                    // Мини-шапка и пилл-индикаторы справа
+                    int rx = prev.X + sbW + 8;
+                    int rw = prev.Right - rx - 8;
+                    using (SolidBrush okBr = new SolidBrush(Color.FromArgb(65, tp.Success)))
+                        g.FillRectangle(okBr, prev.Right - 46, prev.Y + 6, 38, 9);
+                    using (SolidBrush cardBr = new SolidBrush(tp.BgCard))
+                    using (Pen cardPen = new Pen(tp.Border, 1f))
+                    {
+                        Rectangle c1 = new Rectangle(rx, prev.Y + 20, rw, 24);
+                        g.FillRectangle(cardBr, c1);
+                        g.DrawRectangle(cardPen, c1);
+                        using (SolidBrush accBtn = new SolidBrush(tp.Accent))
+                            g.FillRectangle(accBtn, c1.Right - 36, c1.Y + 6, 30, 11);
+
+                        Rectangle c2 = new Rectangle(rx, prev.Y + 50, rw, Math.Max(18, prev.Bottom - prev.Y - 56));
+                        g.FillRectangle(cardBr, c2);
+                        g.DrawRectangle(cardPen, c2);
+                    }
+
+                    // Если тема с частицами («Сеть») — рисуем мини-точки и связи
+                    if (tp.HasParticles)
+                    {
+                        Color ptCol = tp.IsDark ? Color.FromArgb(195, 255, 255, 255) : Color.FromArgb(165, 15, 23, 42);
+                        Color lnCol = tp.IsDark ? Color.FromArgb(75, 203, 213, 225) : Color.FromArgb(65, 51, 65, 85);
+                        PointF[] dots =
+                        {
+                            new PointF(prev.X + prev.Width * 0.22f, prev.Y + prev.Height * 0.25f),
+                            new PointF(prev.X + prev.Width * 0.48f, prev.Y + prev.Height * 0.18f),
+                            new PointF(prev.X + prev.Width * 0.72f, prev.Y + prev.Height * 0.36f),
+                            new PointF(prev.X + prev.Width * 0.36f, prev.Y + prev.Height * 0.68f),
+                            new PointF(prev.X + prev.Width * 0.64f, prev.Y + prev.Height * 0.76f),
+                            new PointF(prev.X + prev.Width * 0.86f, prev.Y + prev.Height * 0.62f)
+                        };
+                        using (Pen lp = new Pen(lnCol, 0.9f))
+                        {
+                            g.DrawLine(lp, dots[0], dots[1]);
+                            g.DrawLine(lp, dots[1], dots[2]);
+                            g.DrawLine(lp, dots[0], dots[3]);
+                            g.DrawLine(lp, dots[3], dots[4]);
+                            g.DrawLine(lp, dots[2], dots[4]);
+                            g.DrawLine(lp, dots[2], dots[5]);
+                            g.DrawLine(lp, dots[4], dots[5]);
+                        }
+                        using (SolidBrush pb = new SolidBrush(ptCol))
+                        {
+                            foreach (PointF d in dots)
+                                g.FillEllipse(pb, d.X - 2f, d.Y - 2f, 4f, 4f);
+                        }
+                    }
+
+                    g.Clip = oldClip;
+                    using (Pen pBorder = new Pen(tp.Border, 1f))
+                        g.DrawPath(pBorder, pp);
+                }
+
+                // Название и подпись темы внизу карточки
+                using (Font fTitle = new Font("Segoe UI Semibold", 9.3f))
+                using (Font fSub = new Font("Segoe UI", 8f))
+                {
+                    TextRenderer.DrawText(g, title, fTitle, new Point(rect.X + 10, rect.Bottom - 39), selected ? cur.Accent : cur.TextPrimary);
+                    TextRenderer.DrawText(g, sub, fSub, new Point(rect.X + 10, rect.Bottom - 20), cur.TextSecondary);
+                }
+
+                // Галочка у активной темы
+                if (selected)
+                {
+                    Rectangle chk = new Rectangle(rect.Right - 26, rect.Bottom - 34, 18, 18);
+                    using (SolidBrush cb = new SolidBrush(cur.Accent))
+                        g.FillEllipse(cb, chk);
+                    using (Pen wp = new Pen(Color.White, 1.7f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                    {
+                        g.DrawLines(wp, new[]
+                        {
+                            new PointF(chk.X + 4.5f, chk.Y + 9.2f),
+                            new PointF(chk.X + 7.8f, chk.Y + 12.5f),
+                            new PointF(chk.X + 13.5f, chk.Y + 6.0f)
+                        });
+                    }
+                }
+
+                // Рамка карточки
+                Color bCol = selected ? cur.Accent : (hovered ? Color.FromArgb(180, cur.Accent) : cur.Border);
+                using (Pen bp = new Pen(bCol, selected ? 2f : 1.1f))
+                    g.DrawPath(bp, cp);
+            }
+        }
+
+        static GraphicsPath RoundedRect(RectangleF r, float radius)
+        {
+            GraphicsPath p = new GraphicsPath();
+            float d = radius * 2f;
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                animTimer.Stop();
+                animTimer.Dispose();
+                clock.Stop();
+                if (blurredBackdrop != null) blurredBackdrop.Dispose();
+            }
             base.Dispose(disposing);
         }
     }

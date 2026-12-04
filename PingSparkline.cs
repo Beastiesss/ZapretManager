@@ -61,8 +61,7 @@ namespace ZapretManager
             g.SmoothingMode = SmoothingMode.AntiAlias;
             ThemePalette p = Theme.Current;
 
-            Color parentBg = Parent != null ? Parent.BackColor : p.BgMain;
-            using (SolidBrush clr = new SolidBrush(parentBg))
+            using (SolidBrush clr = new SolidBrush(p.BgMain))
                 g.FillRectangle(clr, ClientRectangle);
 
             int gap = 10;
@@ -156,22 +155,20 @@ namespace ZapretManager
                 pts[i] = new PointF(px, py);
             }
 
-            // 1. Заливка под графиком и линия (разрывается на потерях)
-            List<PointF> seg = new List<PointF>();
-            using (Pen linePen = new Pen(color, 1.7f) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round })
+            // 1. Непрерывная линия и заливка под графиком (при потере спускается к 0 мс, как в Диспетчере задач)
+            if (pts.Length >= 2)
             {
-                for (int i = 0; i < data.Count; i++)
+                using (Pen linePen = new Pen(color, 1.7f) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round })
+                using (GraphicsPath area = new GraphicsPath())
                 {
-                    if (data[i] < 0)
-                    {
-                        FlushSegment(g, seg, linePen, color, plot.Bottom);
-                    }
-                    else
-                    {
-                        seg.Add(pts[i]);
-                    }
+                    area.AddLines(pts);
+                    area.AddLine(pts[pts.Length - 1].X, pts[pts.Length - 1].Y, pts[pts.Length - 1].X, plot.Bottom);
+                    area.AddLine(pts[pts.Length - 1].X, plot.Bottom, pts[0].X, plot.Bottom);
+                    area.CloseFigure();
+                    using (SolidBrush fill = new SolidBrush(Color.FromArgb(34, color)))
+                        g.FillPath(fill, area);
+                    g.DrawLines(linePen, pts);
                 }
-                FlushSegment(g, seg, linePen, color, plot.Bottom);
             }
 
             // 2. Точки замеров: старые (слева) — полупрозрачные, свежие (справа) — яркие
@@ -252,24 +249,6 @@ namespace ZapretManager
             if (target <= 800) return 800;
             if (target <= 1000) return 1000;
             return ((target + 499) / 500) * 500;
-        }
-
-        static void FlushSegment(Graphics g, List<PointF> seg, Pen pen, Color color, float bottomY)
-        {
-            if (seg.Count >= 2)
-            {
-                using (GraphicsPath area = new GraphicsPath())
-                {
-                    area.AddLines(seg.ToArray());
-                    area.AddLine(seg[seg.Count - 1].X, seg[seg.Count - 1].Y, seg[seg.Count - 1].X, bottomY);
-                    area.AddLine(seg[seg.Count - 1].X, bottomY, seg[0].X, bottomY);
-                    area.CloseFigure();
-                    using (SolidBrush fill = new SolidBrush(Color.FromArgb(34, color)))
-                        g.FillPath(fill, area);
-                }
-                g.DrawLines(pen, seg.ToArray());
-            }
-            seg.Clear();
         }
 
         static string FormatCurrent(List<long> data)
