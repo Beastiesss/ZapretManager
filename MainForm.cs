@@ -90,6 +90,12 @@ namespace ZapretManager
         Button btnGameApply;
         ComboBox cmbIpset;
         Button btnIpsetApply, btnIpsetUpdate;
+        string savedFakeDiscord = "";
+        string savedFakeGame = "";
+        string savedGameMode = "disabled";
+        string savedGameTcp = "1024-65535";
+        string savedGameUdp = "1024-65535";
+        int savedIpsetIndex = 1;
 
         // ---------- страница 1: Пинг и тест ----------
         Panel pageProbe;
@@ -518,10 +524,10 @@ namespace ZapretManager
         void RegisterNavPages()
         {
             AddNav("Обход", "Управление стратегиями, службой и фильтрами обхода", GlyphKind.Shield, pageBypass);
-            AddNav("Пинг и тест", "Проверка доступности Discord / YouTube и безопасное сравнение стратегий", GlyphKind.Pulse, pageProbe);
+            AddNav("Пинг и тест", "Проверка доступности Discord / YouTube", GlyphKind.Pulse, pageProbe);
             AddNav("Списки доменов", "Пользовательские домены для обхода и исключения", GlyphKind.Folder, pageLists);
-            AddNav("Версии Zapret", "Установка, переключение и автообновление релизов Flowseal", GlyphKind.Package, pageVersions);
-            AddNav("Служба и система", "Диагностика, Discord, hosts и перенос профиля настроек", GlyphKind.Service, pageService);
+            AddNav("Версии Zapret", "", GlyphKind.Package, pageVersions);
+            AddNav("Служба и система", "", GlyphKind.Service, pageService);
             // Значок предупреждения справа в пункте «Служба и система» при наличии неигнорированных конфликтов
             Button svcNavBtn = navEntries[4].Button;
             svcNavBtn.Paint += delegate(object s, PaintEventArgs e)
@@ -536,7 +542,7 @@ namespace ZapretManager
                     }
                 }
             };
-            AddNav("Настройки", "Тема оформления, автозапуск и фоновый мониторинг", GlyphKind.Settings, pageSettings);
+            AddNav("Настройки", "", GlyphKind.Settings, pageSettings);
             // Прыгающий значок уведомления о новой версии справа в пункте «Настройки» (когда автообновление выключено)
             Button settingsNavBtn = navEntries[5].Button;
             settingsNavBtn.Paint += delegate(object s, PaintEventArgs e)
@@ -625,7 +631,10 @@ namespace ZapretManager
                 if (active)
                 {
                     lblPageTitle.Text = navEntries[i].Title;
+                    bool hasSub = !string.IsNullOrWhiteSpace(navEntries[i].Subtitle);
                     lblPageSubtitle.Text = navEntries[i].Subtitle;
+                    lblPageSubtitle.Visible = hasSub;
+                    lblPageTitle.Location = hasSub ? new Point(22, 10) : new Point(22, 18);
                     Theme.ApplyNativeScrollbars(navEntries[i].Page, Theme.Current);
                 }
             }
@@ -821,18 +830,28 @@ namespace ZapretManager
             Panel fakeCard = RegisterCard(Theme.CreateCard(12));
             fakeCard.Dock = DockStyle.Fill;
             fakeCard.Margin = new Padding(0, 0, 0, 10);
-            fakeCard.Controls.Add(RegisterPrimary(new Label { Text = "Активные fake-пакеты (ACTIVE_*.bin)", Font = new Font("Segoe UI Semibold", 9.8f), Location = new Point(12, 10), AutoSize = true }));
+            Label lblFakeTitle = RegisterPrimary(new Label { Text = "Активные fake-пакеты (ACTIVE_*.bin)", Font = new Font("Segoe UI Semibold", 9.8f), Location = new Point(12, 10), AutoSize = true });
+            fakeCard.Controls.Add(lblFakeTitle);
+            fakeCard.Controls.Add(new HelpBadgeControl(
+                "Активные fake-пакеты",
+                "Фейковые QUIC/UDP-пакеты, которые отправляются перед реальным трафиком, чтобы сбить DPI провайдера с толку при установке голосового соединения в Discord и онлайн-играх.\n\nЕсли голос в Discord или игры не подключаются — попробуйте выбрать другой пакет и нажать «Применить».")
+            {
+                Location = new Point(lblFakeTitle.Left + lblFakeTitle.PreferredSize.Width + 8, lblFakeTitle.Top - 1)
+            });
             fakeCard.Controls.Add(RegisterSecondary(new Label { Text = "Discord UDP:", Location = new Point(12, 42), AutoSize = true }));
             cmbFakeDiscord = new ComboBox { Location = new Point(108, 38), Width = 190, DropDownStyle = ComboBoxStyle.DropDownList };
+            cmbFakeDiscord.SelectedIndexChanged += delegate { if (!suppressSettingEvents) UpdateFilterApplyButtons(); };
             inputControls.Add(cmbFakeDiscord);
             fakeCard.Controls.Add(cmbFakeDiscord);
             fakeCard.Controls.Add(RegisterSecondary(new Label { Text = "Game UDP:", Location = new Point(12, 76), AutoSize = true }));
             cmbFakeGame = new ComboBox { Location = new Point(108, 72), Width = 190, DropDownStyle = ComboBoxStyle.DropDownList };
+            cmbFakeGame.SelectedIndexChanged += delegate { if (!suppressSettingEvents) UpdateFilterApplyButtons(); };
             inputControls.Add(cmbFakeGame);
             fakeCard.Controls.Add(cmbFakeGame);
-            btnApplyFakes = RegisterButton(Theme.CreateButton("Применить"));
+            btnApplyFakes = RegisterButton(Theme.CreateButton("Применить", primary: true));
             btnApplyFakes.Location = new Point(310, 52);
             btnApplyFakes.Size = new Size(106, 34);
+            btnApplyFakes.Enabled = false;
             btnApplyFakes.Click += delegate { ApplyFakes(); };
             fakeCard.Controls.Add(btnApplyFakes);
 
@@ -840,39 +859,83 @@ namespace ZapretManager
             Panel gameCard = RegisterCard(Theme.CreateCard(12));
             gameCard.Dock = DockStyle.Fill;
             gameCard.Margin = new Padding(0, 0, 0, 10);
-            gameCard.Controls.Add(RegisterPrimary(new Label { Text = "Игровой фильтр портов", Font = new Font("Segoe UI Semibold", 9.8f), Location = new Point(12, 10), AutoSize = true }));
+            Label lblGameTitle = RegisterPrimary(new Label { Text = "Игровой фильтр портов", Font = new Font("Segoe UI Semibold", 9.8f), Location = new Point(12, 10), AutoSize = true });
+            gameCard.Controls.Add(lblGameTitle);
+            gameCard.Controls.Add(new HelpBadgeControl(
+                "Игровой фильтр портов",
+                "Расширяет обход DPI на дополнительные диапазоны TCP и UDP портов (по умолчанию 1024–65535), используемые в онлайн-играх и лаунчерах.\n\nВключайте фильтр, если не заходит в матч, лобби или голосовой чат игры.")
+            {
+                Location = new Point(lblGameTitle.Left + lblGameTitle.PreferredSize.Width + 8, lblGameTitle.Top - 1)
+            });
             chkGameAll = RegisterCheck(new CheckBox { Text = "TCP + UDP", Location = new Point(12, 38), AutoSize = true });
             chkGameTcp = RegisterCheck(new CheckBox { Text = "TCP", Location = new Point(110, 38), AutoSize = true });
             chkGameUdp = RegisterCheck(new CheckBox { Text = "UDP", Location = new Point(170, 38), AutoSize = true });
-            chkGameAll.CheckedChanged += delegate { if (chkGameAll.Checked) { chkGameTcp.Checked = true; chkGameUdp.Checked = true; } };
+            bool syncingGameChecks = false;
+            chkGameAll.CheckedChanged += delegate
+            {
+                if (syncingGameChecks) return;
+                syncingGameChecks = true;
+                chkGameTcp.Checked = chkGameAll.Checked;
+                chkGameUdp.Checked = chkGameAll.Checked;
+                syncingGameChecks = false;
+                if (!suppressSettingEvents) UpdateFilterApplyButtons();
+            };
+            chkGameTcp.CheckedChanged += delegate
+            {
+                if (syncingGameChecks) return;
+                syncingGameChecks = true;
+                chkGameAll.Checked = chkGameTcp.Checked && chkGameUdp.Checked;
+                syncingGameChecks = false;
+                if (!suppressSettingEvents) UpdateFilterApplyButtons();
+            };
+            chkGameUdp.CheckedChanged += delegate
+            {
+                if (syncingGameChecks) return;
+                syncingGameChecks = true;
+                chkGameAll.Checked = chkGameTcp.Checked && chkGameUdp.Checked;
+                syncingGameChecks = false;
+                if (!suppressSettingEvents) UpdateFilterApplyButtons();
+            };
             gameCard.Controls.Add(chkGameAll);
             gameCard.Controls.Add(chkGameTcp);
             gameCard.Controls.Add(chkGameUdp);
             gameCard.Controls.Add(RegisterSecondary(new Label { Text = "TCP:", Location = new Point(12, 72), AutoSize = true }));
             txtTcp = new TextBox { Location = new Point(48, 69), Width = 104, Text = "1024-65535", BorderStyle = BorderStyle.FixedSingle };
+            txtTcp.TextChanged += delegate { if (!suppressSettingEvents) UpdateFilterApplyButtons(); };
             inputControls.Add(txtTcp);
             gameCard.Controls.Add(txtTcp);
             gameCard.Controls.Add(RegisterSecondary(new Label { Text = "UDP:", Location = new Point(164, 72), AutoSize = true }));
             txtUdp = new TextBox { Location = new Point(202, 69), Width = 104, Text = "1024-65535", BorderStyle = BorderStyle.FixedSingle };
+            txtUdp.TextChanged += delegate { if (!suppressSettingEvents) UpdateFilterApplyButtons(); };
             inputControls.Add(txtUdp);
             gameCard.Controls.Add(txtUdp);
-            btnGameApply = RegisterButton(Theme.CreateButton("Применить"));
-            btnGameApply.Location = new Point(316, 63);
-            btnGameApply.Size = new Size(100, 34);
+            btnGameApply = RegisterButton(Theme.CreateButton("Применить", primary: true));
+            btnGameApply.Location = new Point(314, 63);
+            btnGameApply.Size = new Size(106, 34);
+            btnGameApply.Enabled = false;
             btnGameApply.Click += delegate { ApplyGameFilter(); };
             gameCard.Controls.Add(btnGameApply);
 
             // Карточка IPSet
             Panel ipsetCard = RegisterCard(Theme.CreateCard(12));
             ipsetCard.Dock = DockStyle.Fill;
-            ipsetCard.Controls.Add(RegisterPrimary(new Label { Text = "IPSet-фильтр", Font = new Font("Segoe UI Semibold", 9.8f), Location = new Point(12, 10), AutoSize = true }));
+            Label lblIpsetTitle = RegisterPrimary(new Label { Text = "IPSet-фильтр", Font = new Font("Segoe UI Semibold", 9.8f), Location = new Point(12, 10), AutoSize = true });
+            ipsetCard.Controls.Add(lblIpsetTitle);
+            ipsetCard.Controls.Add(new HelpBadgeControl(
+                "IPSet-фильтр",
+                "Управляет фильтрацией трафика по спискам IP-адресов:\n• loaded — обход применяется только к IP из списка ipset-all.txt;\n• none — фильтрация по IP отключена (работает только по доменам);\n• any — обход применяется ко всем IP-адресам.")
+            {
+                Location = new Point(lblIpsetTitle.Left + lblIpsetTitle.PreferredSize.Width + 8, lblIpsetTitle.Top - 1)
+            });
             cmbIpset = new ComboBox { Location = new Point(12, 40), Width = 230, DropDownStyle = ComboBoxStyle.DropDownList };
             cmbIpset.Items.AddRange(new object[] { "loaded — только из списка", "none — не фильтровать", "any — фильтровать всё" });
+            cmbIpset.SelectedIndexChanged += delegate { if (!suppressSettingEvents) UpdateFilterApplyButtons(); };
             inputControls.Add(cmbIpset);
             ipsetCard.Controls.Add(cmbIpset);
-            btnIpsetApply = RegisterButton(Theme.CreateButton("Применить"));
+            btnIpsetApply = RegisterButton(Theme.CreateButton("Применить", primary: true));
             btnIpsetApply.Location = new Point(252, 36);
-            btnIpsetApply.Size = new Size(104, 32);
+            btnIpsetApply.Size = new Size(106, 32);
+            btnIpsetApply.Enabled = false;
             btnIpsetApply.Click += delegate { ApplyIpset(); };
             ipsetCard.Controls.Add(btnIpsetApply);
             btnIpsetUpdate = RegisterButton(Theme.CreateButton("Обновить IPSet с GitHub"));
@@ -999,7 +1062,7 @@ namespace ZapretManager
             probeWrap.Controls.Add(lvProbe);
 
             // Мини-график пинга (Sparkline)
-            Panel sparkWrap = new Panel { Dock = DockStyle.Top, Height = 86, Padding = new Padding(0, 10, 0, 0), BackColor = Color.Transparent };
+            Panel sparkWrap = new Panel { Dock = DockStyle.Top, Height = 106, Padding = new Padding(0, 10, 0, 0), BackColor = Color.Transparent };
             sparkline = new PingSparklineControl { Dock = DockStyle.Fill };
             sparkWrap.Controls.Add(sparkline);
 
@@ -1152,13 +1215,21 @@ namespace ZapretManager
             topCard.Dock = DockStyle.Top;
             topCard.Height = 148;
 
-            topCard.Controls.Add(RegisterPrimary(new Label
+            Label lblFlowsealTitle = RegisterPrimary(new Label
             {
                 Text = "Оригинальный zapret-discord-youtube от Flowseal",
                 Font = new Font("Segoe UI Semibold", 10.5f),
                 Location = new Point(14, 12),
                 AutoSize = true
-            }));
+            });
+            topCard.Controls.Add(lblFlowsealTitle);
+
+            string flowsealHelpTitle = "Только официальные релизы Flowseal";
+            string flowsealHelpBody = "Устанавливайте ТОЛЬКО оригинальные релизы из официального репозитория Flowseal (github.com/Flowseal/zapret-discord-youtube/releases) или через «Автообновление с GitHub».\n\nНе скачивайте архивы со сторонних сайтов и из поисковиков — высок риск установить поддельную сборку с вредоносным кодом.";
+            topCard.Controls.Add(new HelpBadgeControl(flowsealHelpTitle, flowsealHelpBody)
+            {
+                Location = new Point(lblFlowsealTitle.Left + lblFlowsealTitle.PreferredSize.Width + 8, lblFlowsealTitle.Top - 1)
+            });
 
             lnkFlowseal = new LinkLabel
             {
@@ -1193,9 +1264,15 @@ namespace ZapretManager
             btnVerAddFolder.Margin = new Padding(0, 0, 8, 0);
             btnVerAddFolder.Click += delegate { AddVersionFromFolder(); };
 
+            HelpBadgeControl verAddHelp = new HelpBadgeControl(flowsealHelpTitle, flowsealHelpBody)
+            {
+                Margin = new Padding(4, 7, 0, 0)
+            };
+
             btnRow.Controls.Add(btnVerAutoUpdate);
             btnRow.Controls.Add(btnVerAddArchive);
             btnRow.Controls.Add(btnVerAddFolder);
+            btnRow.Controls.Add(verAddHelp);
             topCard.Controls.Add(btnRow);
 
             pbUpdate = new ProgressBar
@@ -1206,7 +1283,7 @@ namespace ZapretManager
             };
             lblUpdateStatus = RegisterSecondary(new Label
             {
-                Text = "Скачайте архив с GitHub Flowseal и нажмите «Добавить версию», либо используйте «Автообновление».",
+                Text = "",
                 Location = new Point(14, 112),
                 Size = new Size(740, 22),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
@@ -1389,7 +1466,7 @@ namespace ZapretManager
             Panel spacer1 = new Panel { Dock = DockStyle.Top, Height = 12 };
             Panel cardTools = RegisterCard(Theme.CreateCard(14));
             cardTools.Dock = DockStyle.Top;
-            cardTools.Height = 148;
+            cardTools.Height = 102;
             cardTools.Controls.Add(RegisterPrimary(new Label { Text = "Системные инструменты и Discord", Font = new Font("Segoe UI Semibold", 10.2f), Location = new Point(14, 12), AutoSize = true }));
 
             FlowLayoutPanel toolsFlow = new FlowLayoutPanel { Location = new Point(14, 44), Size = new Size(760, 44), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
@@ -1423,35 +1500,21 @@ namespace ZapretManager
             toolsFlow.Controls.Add(btnSvcRestartDiscord);
             toolsFlow.Controls.Add(btnSvcCache);
             cardTools.Controls.Add(toolsFlow);
-            cardTools.Controls.Add(RegisterSecondary(new Label
-            {
-                Text = "После смены стратегии нажмите «Перезапустить Discord», чтобы клиент быстро переподключился с новыми параметрами.",
-                Location = new Point(14, 98),
-                Size = new Size(740, 32),
-                Font = new Font("Segoe UI", 8.5f)
-            }));
 
             // Карточка 3: Профиль настроек (Экспорт / Импорт)
             Panel spacer2 = new Panel { Dock = DockStyle.Top, Height = 12 };
             Panel cardProfile = RegisterCard(Theme.CreateCard(14));
             cardProfile.Dock = DockStyle.Top;
-            cardProfile.Height = 124;
+            cardProfile.Height = 96;
             cardProfile.Controls.Add(RegisterPrimary(new Label { Text = "Экспорт и импорт профиля настроек", Font = new Font("Segoe UI Semibold", 10.2f), Location = new Point(14, 12), AutoSize = true }));
-            cardProfile.Controls.Add(RegisterSecondary(new Label
-            {
-                Text = "Сохраняет выбранную стратегию, игровой фильтр, IPSet, тему и пользовательские списки доменов в один JSON-файл.",
-                Location = new Point(14, 38),
-                Size = new Size(740, 22),
-                Font = new Font("Segoe UI", 8.6f)
-            }));
 
             btnProfileExport = RegisterButton(Theme.CreateButton("Экспорт профиля (.json)"));
-            btnProfileExport.Location = new Point(14, 70);
+            btnProfileExport.Location = new Point(14, 44);
             btnProfileExport.Size = new Size(188, 34);
             btnProfileExport.Click += delegate { ExportProfileUi(); };
 
             btnProfileImport = RegisterButton(Theme.CreateButton("Импорт профиля (.json)"));
-            btnProfileImport.Location = new Point(210, 70);
+            btnProfileImport.Location = new Point(210, 44);
             btnProfileImport.Size = new Size(188, 34);
             btnProfileImport.Click += delegate { ImportProfileUi(); };
 
@@ -1478,13 +1541,12 @@ namespace ZapretManager
             // Карточка выбора темы (4 варианта)
             Panel cardTheme = RegisterCard(Theme.CreateCard(14));
             cardTheme.Dock = DockStyle.Top;
-            cardTheme.Height = 122;
+            cardTheme.Height = 98;
             cardTheme.Controls.Add(RegisterPrimary(new Label { Text = "Тема оформления", Font = new Font("Segoe UI Semibold", 10.2f), Location = new Point(14, 12), AutoSize = true }));
-            cardTheme.Controls.Add(RegisterSecondary(new Label { Text = "Переключается мгновенно и сохраняется между запусками.", Location = new Point(14, 36), AutoSize = true, Font = new Font("Segoe UI", 8.6f) }));
 
             FlowLayoutPanel themeFlow = new FlowLayoutPanel
             {
-                Location = new Point(14, 66),
+                Location = new Point(14, 44),
                 Size = new Size(760, 40),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 WrapContents = false
@@ -1614,7 +1676,7 @@ namespace ZapretManager
 
             chkWatchdog = RegisterCheck(new CheckBox
             {
-                Text = "Умный Watchdog: предлагать рабочую стратегию через уведомление Windows при сбое обхода",
+                Text = "Детектор падений: предлагать рабочую стратегию при сбое обхода",
                 Location = new Point(14, 164),
                 AutoSize = true
             });
@@ -2047,7 +2109,24 @@ namespace ZapretManager
                     string st = Zapret.IpsetStatus();
                     cmbIpset.SelectedIndex = st == "loaded" ? 0 : st == "none" ? 1 : 2;
                     chkAutoUpdate.Checked = Zapret.AutoUpdateEnabled();
+
+                    savedFakeDiscord = cmbFakeDiscord.SelectedItem as string ?? "";
+                    savedFakeGame = cmbFakeGame.SelectedItem as string ?? "";
+                    savedGameMode = g.Mode;
+                    savedGameTcp = g.TcpRange;
+                    savedGameUdp = g.UdpRange;
+                    savedIpsetIndex = cmbIpset.SelectedIndex;
                 }
+                else
+                {
+                    savedFakeDiscord = "";
+                    savedFakeGame = "";
+                    savedGameMode = "disabled";
+                    savedGameTcp = "1024-65535";
+                    savedGameUdp = "1024-65535";
+                    savedIpsetIndex = 1;
+                }
+                UpdateFilterApplyButtons();
 
                 chkProbeAuto.Checked = Settings.GetBool("ProbeEvery5Min", false);
                 if (chkSelfAutoUpdate != null) chkSelfAutoUpdate.Checked = Settings.GetBool("SelfAutoUpdate", true);
@@ -2286,13 +2365,67 @@ namespace ZapretManager
             RunTask(() => Zapret.StartBypass(strat), "Запуск " + strat);
         }
 
+        string CurrentUiGameMode()
+        {
+            if (chkGameAll.Checked || (chkGameTcp.Checked && chkGameUdp.Checked)) return "all";
+            if (chkGameTcp.Checked) return "tcp";
+            if (chkGameUdp.Checked) return "udp";
+            return "disabled";
+        }
+
+        void UpdateFilterApplyButtons()
+        {
+            bool hasVer = Zapret.HasActiveVersion;
+
+            string curD = cmbFakeDiscord != null ? (cmbFakeDiscord.SelectedItem as string ?? "") : "";
+            string curG = cmbFakeGame != null ? (cmbFakeGame.SelectedItem as string ?? "") : "";
+            bool fakeDirty = hasVer && (cmbFakeDiscord.Items.Count > 0 || cmbFakeGame.Items.Count > 0)
+                && (!string.Equals(curD, savedFakeDiscord, StringComparison.Ordinal)
+                 || !string.Equals(curG, savedFakeGame, StringComparison.Ordinal));
+            if (btnApplyFakes != null) btnApplyFakes.Enabled = fakeDirty;
+
+            string curTcp = txtTcp != null ? txtTcp.Text.Replace(" ", "") : "";
+            string curUdp = txtUdp != null ? txtUdp.Text.Replace(" ", "") : "";
+            bool gameDirty = hasVer && (
+                !string.Equals(CurrentUiGameMode(), savedGameMode, StringComparison.Ordinal)
+                || !string.Equals(curTcp, savedGameTcp, StringComparison.Ordinal)
+                || !string.Equals(curUdp, savedGameUdp, StringComparison.Ordinal));
+            if (btnGameApply != null) btnGameApply.Enabled = gameDirty;
+
+            int curIpset = cmbIpset != null ? cmbIpset.SelectedIndex : 1;
+            bool ipsetDirty = hasVer && curIpset >= 0 && curIpset != savedIpsetIndex;
+            if (btnIpsetApply != null) btnIpsetApply.Enabled = ipsetDirty;
+        }
+
+        void FlashApplySuccess(Button btn)
+        {
+            if (btn == null || btn.IsDisposed) return;
+            btn.Text = "✓ Применено";
+            System.Windows.Forms.Timer t = new System.Windows.Forms.Timer { Interval = 1400 };
+            t.Tick += delegate
+            {
+                t.Stop();
+                t.Dispose();
+                if (!btn.IsDisposed) btn.Text = "Применить";
+            };
+            t.Start();
+        }
+
         void ApplyFakes()
         {
             string d = cmbFakeDiscord.SelectedItem as string;
             string g = cmbFakeGame.SelectedItem as string;
             if (d == null || g == null) return;
             bool ok = Zapret.ApplyFake("ACTIVE_DISCORD_UDP.bin", d) & Zapret.ApplyFake("ACTIVE_GAME_UDP.bin", g);
-            if (ok) Log.Write("Fake-файлы применены. Перезапустите обход.", LogKind.Info);
+            if (ok)
+            {
+                savedFakeDiscord = d;
+                savedFakeGame = g;
+                UpdateFilterApplyButtons();
+                FlashApplySuccess(btnApplyFakes);
+                Log.Write("Fake-файлы применены. Перезапустите обход.", LogKind.Info);
+                Notify("Fake-пакеты применены. Перезапустите обход для вступления в силу.", ToastKind.Success);
+            }
         }
 
         void ApplyGameFilter()
@@ -2302,22 +2435,39 @@ namespace ZapretManager
             if (chkGameTcp.Checked && tcp == null) { Warn("Неверный диапазон TCP."); return; }
             if (chkGameUdp.Checked && udp == null) { Warn("Неверный диапазон UDP."); return; }
             GameFilter g = Zapret.LoadGameFilter();
-            g.Mode = chkGameAll.Checked ? "all" : chkGameTcp.Checked && chkGameUdp.Checked ? "all" : chkGameTcp.Checked ? "tcp" : chkGameUdp.Checked ? "udp" : "disabled";
+            g.Mode = CurrentUiGameMode();
             if (tcp != null) g.TcpRange = tcp;
             if (udp != null) g.UdpRange = udp;
             try
             {
                 Zapret.SaveGameFilter(g);
+                suppressSettingEvents = true;
+                txtTcp.Text = g.TcpRange;
+                txtUdp.Text = g.UdpRange;
+                suppressSettingEvents = false;
+                savedGameMode = g.Mode;
+                savedGameTcp = g.TcpRange;
+                savedGameUdp = g.UdpRange;
+                UpdateFilterApplyButtons();
+                FlashApplySuccess(btnGameApply);
                 Log.Write("Игровой фильтр сохранён: " + g.Mode + ", TCP " + g.TcpRange + ", UDP " + g.UdpRange, LogKind.Ok);
+                Notify("Игровой фильтр сохранён (" + g.Mode + ").", ToastKind.Success);
             }
             catch (Exception ex) { Log.Write("Ошибка сохранения: " + ex.Message, LogKind.Err); }
         }
 
         void ApplyIpset()
         {
-            string status = cmbIpset.SelectedIndex == 0 ? "loaded" : cmbIpset.SelectedIndex == 1 ? "none" : "any";
+            int idx = cmbIpset.SelectedIndex;
+            string status = idx == 0 ? "loaded" : idx == 1 ? "none" : "any";
             if (Zapret.SetIpset(status))
+            {
+                savedIpsetIndex = idx;
+                UpdateFilterApplyButtons();
+                FlashApplySuccess(btnIpsetApply);
                 Log.Write("Режим IPSet изменён. Перезапустите обход.", LogKind.Info);
+                Notify("Режим IPSet («" + status + "») применён.", ToastKind.Success);
+            }
         }
 
         // =================================================================
@@ -2572,7 +2722,7 @@ namespace ZapretManager
             if (rep.Verdict == WatchdogVerdict.InternetDown)
             {
                 watchdogFailStreak = 0;
-                Log.Write("Watchdog: " + rep.Reason + " — смена стратегии не предлагается.", LogKind.Info);
+                Log.Write("Детектор падений: " + rep.Reason + " — смена стратегии не предлагается.", LogKind.Info);
                 return;
             }
             if (rep.Verdict == WatchdogVerdict.AllHealthy)
@@ -2588,7 +2738,7 @@ namespace ZapretManager
 
             watchdogRunning = true;
             lastWatchdogNotify = DateTime.Now;
-            Log.Write("Watchdog: " + rep.Reason + " — тихий поиск рабочей стратегии…", LogKind.Warn);
+            Log.Write("Детектор падений: " + rep.Reason + " — тихий поиск рабочей стратегии…", LogKind.Warn);
 
             Task.Run(async delegate
             {
@@ -2658,7 +2808,7 @@ namespace ZapretManager
                     BeginUi(delegate
                     {
                         pendingSuggestedStrategy = bestFound;
-                        Log.Write("Watchdog предлагает переключиться на стратегию: " + bestFound, LogKind.Ok);
+                        Log.Write("Детектор падений предлагает переключиться на стратегию: " + bestFound, LogKind.Ok);
                         tray.ShowBalloonTip(
                             12000,
                             "Zapret Manager — найден рабочий конфиг",

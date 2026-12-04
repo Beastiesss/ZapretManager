@@ -16,15 +16,15 @@ namespace ZapretManager
         readonly List<long> discordHistory = new List<long>();
         readonly List<long> youtubeHistory = new List<long>();
 
-        static readonly Color DiscordColor = Color.FromArgb(56, 189, 248);  // Sky-400
-        static readonly Color YouTubeColor = Color.FromArgb(34, 197, 94);   // Green-500
+        static readonly Color DiscordColor = Color.FromArgb(56, 189, 248);  // Sky-400 (#38BDF8)
+        static readonly Color YouTubeColor = Color.FromArgb(249, 115, 22);  // Orange-500 (#F97316)
         static readonly Color LossColor = Color.FromArgb(239, 68, 68);      // Red-500
 
         public PingSparklineControl()
         {
             DoubleBuffered = true;
             ResizeRedraw = true;
-            Height = 76;
+            Height = 96;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
         }
 
@@ -48,7 +48,7 @@ namespace ZapretManager
             using (Pen border = new Pen(p.Border))
                 g.DrawRectangle(border, 0, 0, Width - 1, Height - 1);
 
-            int padL = 12, padR = 12, padT = 24, padB = 10;
+            int padL = 16, padR = 16, padT = 28, padB = 16;
             int gw = Math.Max(20, Width - padL - padR);
             int gh = Math.Max(16, Height - padT - padB);
 
@@ -58,7 +58,7 @@ namespace ZapretManager
 
             using (Font f = new Font("Segoe UI Semibold", 8.2f))
             {
-                TextRenderer.DrawText(g, "История пинга (последние 30 замеров)", f, new Point(10, 5), p.TextSecondary);
+                TextRenderer.DrawText(g, "История пинга", f, new Point(10, 5), p.TextSecondary);
 
                 Size ytSize = TextRenderer.MeasureText(ytText, f);
                 Size dcSize = TextRenderer.MeasureText(dcText, f);
@@ -67,11 +67,11 @@ namespace ZapretManager
 
                 using (SolidBrush bDc = new SolidBrush(DiscordColor))
                     g.FillEllipse(bDc, dcX - 10, 9, 7, 7);
-                TextRenderer.DrawText(g, dcText, f, new Point(dcX, 5), p.TextPrimary);
+                TextRenderer.DrawText(g, dcText, f, new Point(dcX, 5), DiscordColor);
 
                 using (SolidBrush bYt = new SolidBrush(YouTubeColor))
                     g.FillEllipse(bYt, ytX - 10, 9, 7, 7);
-                TextRenderer.DrawText(g, ytText, f, new Point(ytX, 5), p.TextPrimary);
+                TextRenderer.DrawText(g, ytText, f, new Point(ytX, 5), YouTubeColor);
             }
 
             // Тонкие горизонтальные направляющие
@@ -96,11 +96,11 @@ namespace ZapretManager
             foreach (long v in youtubeHistory) if (v > maxVal) maxVal = v;
             maxVal = (long)(maxVal * 1.15);
 
-            DrawSeries(g, youtubeHistory, YouTubeColor, padL, padT, gw, gh, maxVal);
-            DrawSeries(g, discordHistory, DiscordColor, padL, padT, gw, gh, maxVal);
+            DrawSeries(g, youtubeHistory, YouTubeColor, padL, padT, gw, gh, maxVal, labelAbove: false);
+            DrawSeries(g, discordHistory, DiscordColor, padL, padT, gw, gh, maxVal, labelAbove: true);
         }
 
-        static void DrawSeries(Graphics g, List<long> data, Color color, int x0, int y0, int w, int h, long maxVal)
+        static void DrawSeries(Graphics g, List<long> data, Color color, int x0, int y0, int w, int h, long maxVal, bool labelAbove)
         {
             if (data.Count == 0) return;
             float step = data.Count > 1 ? (float)w / (MaxSamples - 1) : 0f;
@@ -110,6 +110,7 @@ namespace ZapretManager
             using (Pen pen = new Pen(color, 1.8f) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round })
             using (SolidBrush dotBrush = new SolidBrush(color))
             using (SolidBrush lossBrush = new SolidBrush(LossColor))
+            using (Font valFont = new Font("Segoe UI", 7.2f))
             {
                 for (int i = 0; i < data.Count; i++)
                 {
@@ -129,13 +130,24 @@ namespace ZapretManager
                 }
                 FlushSegment(g, segment, pen, color, y0 + h);
 
-                // Последняя точка выделяется кружком
-                long last = data[data.Count - 1];
-                if (last >= 0)
+                // Точки и подписи (мс) для каждого замера
+                for (int i = 0; i < data.Count; i++)
                 {
-                    float px = startX + (data.Count - 1) * step;
-                    float py = y0 + h - Math.Min(1f, (float)last / maxVal) * h;
-                    g.FillEllipse(dotBrush, px - 3f, py - 3f, 6f, 6f);
+                    long val = data[i];
+                    if (val < 0) continue;
+                    float px = startX + i * step;
+                    float py = y0 + h - Math.Min(1f, (float)val / maxVal) * h;
+
+                    float r = (i == data.Count - 1) ? 3.2f : 2.5f;
+                    g.FillEllipse(dotBrush, px - r, py - r, r * 2f, r * 2f);
+
+                    string txt = (step >= 32f || i == data.Count - 1) ? (val + " мс") : val.ToString();
+                    int lx = (int)Math.Round(px - 22f);
+                    int ly = labelAbove
+                        ? (int)Math.Round(Math.Max(y0 - 9f, py - 15f))
+                        : (int)Math.Round(Math.Min(y0 + h - 2f, py + 4f));
+                    TextRenderer.DrawText(g, txt, valFont, new Rectangle(lx, ly, 44, 13), color,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding);
                 }
             }
         }
