@@ -467,16 +467,25 @@ namespace ZapretManager
 
         readonly AppThemeMode initialMode;
         readonly Color? initialAccent;
+        readonly int initialNeuralCount;
+        readonly int initialNeuralOpacity;
+        readonly int initialNeuralRadius;
         AppThemeMode selectedMode;
         Color? selectedAccent;
+        int neuralCount;
+        int neuralOpacity;
+        int neuralRadius;
+        int draggingSlider = -1; // 0=count, 1=opacity, 2=radius
         float animProgress; // 0..1
         bool closing;
         int hoveredIndex = -1;
         int hoveredSwatch = -1;
+        int hoveredSlider = -1;
         bool closeHovered;
         bool applyHovered;
         bool paletteHovered;
         bool resetHovered;
+        bool particlesResetHovered;
 
         readonly Rectangle dialogRect;
         readonly Rectangle closeBtnRect;
@@ -484,6 +493,9 @@ namespace ZapretManager
         readonly Rectangle paletteBarRect;
         readonly Rectangle paletteBtnRect;
         readonly Rectangle resetAccentRect;
+        readonly Rectangle particlesPanelRect;
+        readonly Rectangle particlesResetRect;
+        readonly Rectangle[] sliderTrackRects = new Rectangle[3];
         readonly Rectangle[] cardRects = new Rectangle[4];
         readonly Rectangle[] swatchRects = new Rectangle[8];
         static readonly Color[] AccentPresets = new[]
@@ -514,6 +526,14 @@ namespace ZapretManager
             selectedMode = initialMode;
             selectedAccent = initialAccent;
 
+            int tmp;
+            initialNeuralCount = int.TryParse(Settings.Get("NeuralCount", "46"), out tmp) ? Math.Max(15, Math.Min(80, tmp)) : 46;
+            initialNeuralOpacity = int.TryParse(Settings.Get("NeuralOpacity", "54"), out tmp) ? Math.Max(15, Math.Min(90, tmp)) : 54;
+            initialNeuralRadius = int.TryParse(Settings.Get("NeuralRadius", "115"), out tmp) ? Math.Max(60, Math.Min(200, tmp)) : 115;
+            neuralCount = initialNeuralCount;
+            neuralOpacity = initialNeuralOpacity;
+            neuralRadius = initialNeuralRadius;
+
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
@@ -528,14 +548,17 @@ namespace ZapretManager
 
             blurredBackdrop = CaptureBlurredBackdrop(origin, clientSz);
 
-            int dw = Math.Min(568, Math.Max(430, clientSz.Width - 40));
+            int dw = Math.Min(792, Math.Max(650, clientSz.Width - 36));
             int dh = Math.Min(508, Math.Max(412, clientSz.Height - 32));
             dialogRect = new Rectangle((clientSz.Width - dw) / 2, (clientSz.Height - dh) / 2, dw, dh);
             closeBtnRect = new Rectangle(dialogRect.Right - 36, dialogRect.Top + 12, 24, 24);
             applyBtnRect = new Rectangle(dialogRect.Left + (dw - 164) / 2, dialogRect.Bottom - 48, 164, 34);
 
             int padX = 20, padTop = 54, padBottom = 132, gapX = 14, gapY = 12;
-            int cw = (dw - padX * 2 - gapX) / 2;
+            int rightColW = 224;
+            int colGap = 14;
+            int leftW = dw - padX * 2 - rightColW - colGap;
+            int cw = (leftW - gapX) / 2;
             int ch = (dh - padTop - padBottom - gapY) / 2;
             for (int i = 0; i < 4; i++)
             {
@@ -547,17 +570,28 @@ namespace ZapretManager
                     cw, ch);
             }
 
-            // Панель палитры акцентного цвета под карточками тем
+            // Панель палитры акцентного цвета под 4 карточками тем (левая часть)
             int barY = dialogRect.Bottom - 120;
-            paletteBarRect = new Rectangle(dialogRect.Left + padX, barY, dw - padX * 2, 60);
-            int swSize = 22, swGap = 8;
+            paletteBarRect = new Rectangle(dialogRect.Left + padX, barY, leftW, 60);
+            int swSize = 20, swGap = 6;
             int swStartX = paletteBarRect.Left + 12;
-            int swY = paletteBarRect.Top + 29;
+            int swY = paletteBarRect.Top + 30;
             for (int i = 0; i < AccentPresets.Length; i++)
                 swatchRects[i] = new Rectangle(swStartX + i * (swSize + swGap), swY, swSize, swSize);
 
-            resetAccentRect = new Rectangle(paletteBarRect.Right - 72, paletteBarRect.Top + 25, 60, 28);
-            paletteBtnRect = new Rectangle(resetAccentRect.Left - 104, paletteBarRect.Top + 25, 96, 28);
+            resetAccentRect = new Rectangle(paletteBarRect.Right - 66, paletteBarRect.Top + 26, 56, 28);
+            paletteBtnRect = new Rectangle(resetAccentRect.Left - 98, paletteBarRect.Top + 26, 92, 28);
+
+            // Правая панель настройки частиц («Сеть»)
+            int pLeft = dialogRect.Left + padX + leftW + colGap;
+            particlesPanelRect = new Rectangle(pLeft, dialogRect.Top + padTop, rightColW, paletteBarRect.Bottom - (dialogRect.Top + padTop));
+            int slX = particlesPanelRect.Left + 14;
+            int slW = particlesPanelRect.Width - 28;
+            int slBaseY = particlesPanelRect.Top + 82;
+            int slStep = 68;
+            for (int i = 0; i < 3; i++)
+                sliderTrackRects[i] = new Rectangle(slX, slBaseY + i * slStep, slW, 6);
+            particlesResetRect = new Rectangle(particlesPanelRect.Left + 14, particlesPanelRect.Bottom - 44, particlesPanelRect.Width - 28, 30);
 
             animTimer = new System.Windows.Forms.Timer { Interval = 8 }; // ~120 FPS
             animTimer.Tick += delegate { StepAnim(); };
@@ -567,6 +601,8 @@ namespace ZapretManager
                 if (e.KeyCode == Keys.Escape) BeginClose();
                 else if (e.KeyCode == Keys.Enter) ApplyAndClose();
             };
+            MouseDown += OnOverlayMouseDown;
+            MouseUp += OnOverlayMouseUp;
             MouseMove += OnOverlayMouseMove;
             MouseClick += OnOverlayMouseClick;
 
@@ -632,9 +668,57 @@ namespace ZapretManager
             return a.Value.ToArgb() == b.Value.ToArgb();
         }
 
+        bool SelectedHasParticles()
+        {
+            return selectedMode == AppThemeMode.NeuralDark || selectedMode == AppThemeMode.NeuralLight;
+        }
+
         bool HasChanges()
         {
-            return selectedMode != initialMode || !ColorsEqual(selectedAccent, initialAccent);
+            return selectedMode != initialMode
+                || !ColorsEqual(selectedAccent, initialAccent)
+                || neuralCount != initialNeuralCount
+                || neuralOpacity != initialNeuralOpacity
+                || neuralRadius != initialNeuralRadius;
+        }
+
+        void UpdateSliderFromX(int idx, int mouseX)
+        {
+            if (idx < 0 || idx >= 3) return;
+            Rectangle tr = sliderTrackRects[idx];
+            float t = tr.Width > 0 ? (float)(mouseX - tr.Left) / tr.Width : 0f;
+            t = Math.Max(0f, Math.Min(1f, t));
+            if (idx == 0) neuralCount = (int)Math.Round(15 + t * (80 - 15));
+            else if (idx == 1) neuralOpacity = (int)Math.Round(15 + t * (90 - 15));
+            else neuralRadius = (int)Math.Round(60 + t * (200 - 60));
+            Invalidate();
+        }
+
+        void OnOverlayMouseDown(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left || closing) return;
+            if (!SelectedHasParticles()) return;
+            for (int i = 0; i < 3; i++)
+            {
+                Rectangle hit = Rectangle.Inflate(sliderTrackRects[i], 8, 12);
+                if (hit.Contains(e.Location))
+                {
+                    draggingSlider = i;
+                    Capture = true;
+                    UpdateSliderFromX(i, e.X);
+                    return;
+                }
+            }
+        }
+
+        void OnOverlayMouseUp(object sender, MouseEventArgs e)
+        {
+            if (draggingSlider >= 0)
+            {
+                draggingSlider = -1;
+                Capture = false;
+                Invalidate();
+            }
         }
 
         void OpenCustomColorDialog()
@@ -662,6 +746,9 @@ namespace ZapretManager
             if (closing) return;
             if (HasChanges())
             {
+                Settings.Set("NeuralCount", neuralCount.ToString());
+                Settings.Set("NeuralOpacity", neuralOpacity.ToString());
+                Settings.Set("NeuralRadius", neuralRadius.ToString());
                 Theme.SetTheme(selectedMode, selectedAccent);
                 if (onSelect != null) onSelect(selectedMode);
             }
@@ -712,6 +799,11 @@ namespace ZapretManager
         void OnOverlayMouseMove(object sender, MouseEventArgs e)
         {
             if (closing) return;
+            if (draggingSlider >= 0)
+            {
+                UpdateSliderFromX(draggingSlider, e.X);
+                return;
+            }
             int nextHover = -1;
             for (int i = 0; i < 4; i++)
             {
@@ -723,20 +815,38 @@ namespace ZapretManager
                 Rectangle hit = Rectangle.Inflate(swatchRects[i], 2, 2);
                 if (hit.Contains(e.Location)) { nextSwatch = i; break; }
             }
+            int nextSlider = -1;
+            bool particlesActive = SelectedHasParticles();
+            if (particlesActive)
+            {
+                for (int i = 0; i < 3; i++)
+                {
+                    if (Rectangle.Inflate(sliderTrackRects[i], 8, 12).Contains(e.Location))
+                    {
+                        nextSlider = i;
+                        break;
+                    }
+                }
+            }
             bool nextClose = closeBtnRect.Contains(e.Location);
             bool nextApply = HasChanges() && applyBtnRect.Contains(e.Location);
             bool nextPal = paletteBtnRect.Contains(e.Location);
             bool nextReset = selectedAccent.HasValue && resetAccentRect.Contains(e.Location);
-            if (nextHover != hoveredIndex || nextSwatch != hoveredSwatch || nextClose != closeHovered
-                || nextApply != applyHovered || nextPal != paletteHovered || nextReset != resetHovered)
+            bool nextPReset = particlesActive && (neuralCount != 46 || neuralOpacity != 54 || neuralRadius != 115) && particlesResetRect.Contains(e.Location);
+            if (nextHover != hoveredIndex || nextSwatch != hoveredSwatch || nextSlider != hoveredSlider
+                || nextClose != closeHovered || nextApply != applyHovered || nextPal != paletteHovered
+                || nextReset != resetHovered || nextPReset != particlesResetHovered)
             {
                 hoveredIndex = nextHover;
                 hoveredSwatch = nextSwatch;
+                hoveredSlider = nextSlider;
                 closeHovered = nextClose;
                 applyHovered = nextApply;
                 paletteHovered = nextPal;
                 resetHovered = nextReset;
-                Cursor = (hoveredIndex >= 0 || hoveredSwatch >= 0 || closeHovered || applyHovered || paletteHovered || resetHovered)
+                particlesResetHovered = nextPReset;
+                Cursor = (hoveredIndex >= 0 || hoveredSwatch >= 0 || hoveredSlider >= 0
+                    || closeHovered || applyHovered || paletteHovered || resetHovered || particlesResetHovered)
                     ? Cursors.Hand : Cursors.Default;
                 Invalidate();
             }
@@ -765,6 +875,17 @@ namespace ZapretManager
                 if (selectedAccent.HasValue)
                 {
                     selectedAccent = null;
+                    Invalidate();
+                }
+                return;
+            }
+            if (particlesResetRect.Contains(e.Location))
+            {
+                if (SelectedHasParticles() && (neuralCount != 46 || neuralOpacity != 54 || neuralRadius != 115))
+                {
+                    neuralCount = 46;
+                    neuralOpacity = 54;
+                    neuralRadius = 115;
                     Invalidate();
                 }
                 return;
@@ -911,6 +1032,9 @@ namespace ZapretManager
                 TextRenderer.DrawText(g, "Сброс", rf, resetAccentRect, canReset ? p.TextPrimary : p.TextMuted,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
 
+            // Правая панель настройки частиц («Сеть»)
+            DrawParticlesPanel(g, p, activeAccent);
+
             // Кнопка «Применить» снизу по центру
             bool canApply = HasChanges();
             Color btnFill = canApply
@@ -930,6 +1054,80 @@ namespace ZapretManager
             using (Font bf = new Font("Segoe UI Semibold", 9.3f))
                 TextRenderer.DrawText(g, "Применить", bf, applyBtnRect, btnFore,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+        }
+
+        void DrawParticlesPanel(Graphics g, ThemePalette p, Color activeAccent)
+        {
+            bool active = SelectedHasParticles();
+            using (GraphicsPath pp = RoundedRect(particlesPanelRect, 9f))
+            {
+                using (SolidBrush bg = new SolidBrush(p.BgCard))
+                    g.FillPath(bg, pp);
+                using (Pen bp = new Pen(p.Border, 1f))
+                    g.DrawPath(bp, pp);
+            }
+
+            using (Font fHead = new Font("Segoe UI Semibold", 9.6f))
+                TextRenderer.DrawText(g, "Настройка частиц", fHead,
+                    new Point(particlesPanelRect.Left + 14, particlesPanelRect.Top + 12),
+                    active ? p.TextPrimary : p.TextSecondary);
+
+            using (Font fSub = new Font("Segoe UI", 8f))
+                TextRenderer.DrawText(g, active ? "Параметры фона «Сеть»" : "Доступно для тем «Сеть»", fSub,
+                    new Point(particlesPanelRect.Left + 14, particlesPanelRect.Top + 32), p.TextMuted);
+
+            DrawCustomSlider(g, p, active, activeAccent, 0, "Количество точек", neuralCount.ToString(), neuralCount, 15, 80);
+            DrawCustomSlider(g, p, active, activeAccent, 1, "Прозрачность", neuralOpacity + "%", neuralOpacity, 15, 90);
+            DrawCustomSlider(g, p, active, activeAccent, 2, "Радиус курсора", neuralRadius + " px", neuralRadius, 60, 200);
+
+            bool canPReset = active && (neuralCount != 46 || neuralOpacity != 54 || neuralRadius != 115);
+            using (GraphicsPath rp = RoundedRect(particlesResetRect, 6f))
+            {
+                using (SolidBrush rb = new SolidBrush(canPReset && particlesResetHovered ? p.BgHover : p.BgInput))
+                    g.FillPath(rb, rp);
+                using (Pen rpen = new Pen(p.Border, 1f))
+                    g.DrawPath(rpen, rp);
+            }
+            using (Font rf = new Font("Segoe UI Semibold", 8.5f))
+                TextRenderer.DrawText(g, "Сбросить частицы", rf, particlesResetRect,
+                    canPReset ? p.TextPrimary : p.TextMuted,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+        }
+
+        void DrawCustomSlider(Graphics g, ThemePalette p, bool active, Color activeAccent, int idx, string label, string valText, int val, int min, int max)
+        {
+            Rectangle tr = sliderTrackRects[idx];
+            using (Font fl = new Font("Segoe UI", 8.5f))
+            using (Font fv = new Font("Segoe UI Semibold", 8.5f))
+            {
+                TextRenderer.DrawText(g, label, fl, new Point(tr.Left, tr.Top - 22), active ? p.TextSecondary : p.TextMuted);
+                TextRenderer.DrawText(g, valText, fv,
+                    new Rectangle(tr.Left, tr.Top - 22, tr.Width, 18),
+                    active ? p.TextPrimary : p.TextMuted,
+                    TextFormatFlags.Right | TextFormatFlags.NoPadding);
+            }
+
+            // Подложка трека
+            using (GraphicsPath tp = RoundedRect(tr, 3f))
+            using (SolidBrush tb = new SolidBrush(p.IsDark ? Color.FromArgb(42, 48, 60) : Color.FromArgb(222, 228, 238)))
+                g.FillPath(tb, tp);
+
+            float t = (float)(val - min) / (max - min);
+            t = Math.Max(0f, Math.Min(1f, t));
+            int fillW = Math.Max(6, (int)Math.Round(tr.Width * t));
+            Color fillCol = active ? activeAccent : p.TextMuted;
+            using (GraphicsPath fp = RoundedRect(new RectangleF(tr.Left, tr.Top, fillW, tr.Height), 3f))
+            using (SolidBrush fb = new SolidBrush(fillCol))
+                g.FillPath(fb, fp);
+
+            // Круглая ручка ползунка
+            float kx = tr.Left + tr.Width * t;
+            float ky = tr.Top + tr.Height / 2f;
+            float r = (draggingSlider == idx || hoveredSlider == idx) ? 7.5f : 6.5f;
+            using (SolidBrush kb = new SolidBrush(active ? Color.White : p.BgInput))
+                g.FillEllipse(kb, kx - r, ky - r, r * 2f, r * 2f);
+            using (Pen kp = new Pen(fillCol, 2f))
+                g.DrawEllipse(kp, kx - r, ky - r, r * 2f, r * 2f);
         }
 
         static void DrawThemePreviewCard(Graphics g, Rectangle rect, AppThemeMode mode, Color? accentOverride, string title, string sub, bool selected, bool hovered)

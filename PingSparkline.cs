@@ -19,7 +19,7 @@ namespace ZapretManager
         readonly List<long> youtubeHistory = new List<long>();
 
         static readonly Color DiscordColor = Color.FromArgb(56, 189, 248);  // Sky-400 (#38BDF8)
-        static readonly Color YouTubeColor = Color.FromArgb(249, 115, 22);  // Orange-500 (#F97316)
+        static readonly Color YouTubeColor = Color.FromArgb(255, 0, 51);    // YouTube Red (#FF0033)
         static readonly Color LossColor = Color.FromArgb(239, 68, 68);      // Red-500
 
         Point mousePos = new Point(-1000, -1000);

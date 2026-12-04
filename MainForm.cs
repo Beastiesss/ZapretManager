@@ -159,8 +159,6 @@ namespace ZapretManager
         Panel pageSettings;
         Button btnOpenThemePicker;
         Label lblCurrentThemeName;
-        TrackBar trkNeuralCount, trkNeuralOpacity, trkNeuralRadius;
-        Label lblNeuralCountVal, lblNeuralOpacityVal, lblNeuralRadiusVal;
         CheckBox chkAutostart, chkSelfAutoUpdate, chkAutoUpdate, chkProbeAuto, chkWatchdog;
         Button btnSelfUpdate, btnOpenAppDir, btnOpenDataDir, btnOpenLogsDir, btnAbout;
         GitHubReleaseInfo pendingSelfUpdate;
@@ -1345,13 +1343,13 @@ namespace ZapretManager
                     if (added > 0)
                     {
                         ProfileManager.SaveUserList(ProfileManager.GeneralUserList, txtGeneralUser.Text);
-                        string msg = string.Format("Добавлено {0} дом. ({1}) — перезапустите обход", added, preset.Title);
-                        SetStatusText(msg);
-                        Notify(msg, ToastKind.Success);
+                        SetStatusText("Успешно — перезапустите обход");
+                        Notify("Успешно — перезапустите обход", ToastKind.Success);
                     }
                     else
                     {
-                        Notify("Все домены " + preset.Title + " уже есть в списке.", ToastKind.Info);
+                        SetStatusText("Успешно — домены уже в списке");
+                        Notify("Успешно — домены уже в списке", ToastKind.Success);
                     }
                 });
                 popup.Show(btnAddPreset, new Point(0, btnAddPreset.Height + 2));
@@ -1771,47 +1769,6 @@ namespace ZapretManager
             cardTheme.Controls.Add(btnOpenThemePicker);
             cardTheme.Controls.Add(lblCurrentThemeName);
 
-            // Карточка настроек темы «Сеть»
-            Panel spacerNeural = new Panel { Dock = DockStyle.Top, Height = 12 };
-            Panel cardNeural = RegisterCard(Theme.CreateCard(14));
-            cardNeural.Dock = DockStyle.Top;
-            cardNeural.Height = 178;
-            cardNeural.Controls.Add(RegisterPrimary(new Label { Text = "Настройки темы «Сеть»", Font = new Font("Segoe UI Semibold", 10.2f), Location = new Point(14, 12), AutoSize = true }));
-
-            cardNeural.Controls.Add(RegisterSecondary(new Label { Text = "Количество точек:", Location = new Point(14, 48), Size = new Size(155, 22) }));
-            trkNeuralCount = new TrackBar { Location = new Point(172, 42), Size = new Size(250, 32), Minimum = 15, Maximum = 80, TickStyle = TickStyle.None, Value = 46 };
-            lblNeuralCountVal = RegisterPrimary(new Label { Text = "46", Location = new Point(430, 48), Size = new Size(56, 22) });
-            trkNeuralCount.Scroll += delegate { ApplyNeuralSliders(save: true); };
-
-            cardNeural.Controls.Add(RegisterSecondary(new Label { Text = "Прозрачность оверлея:", Location = new Point(14, 86), Size = new Size(155, 22) }));
-            trkNeuralOpacity = new TrackBar { Location = new Point(172, 80), Size = new Size(250, 32), Minimum = 15, Maximum = 90, TickStyle = TickStyle.None, Value = 54 };
-            lblNeuralOpacityVal = RegisterPrimary(new Label { Text = "54%", Location = new Point(430, 86), Size = new Size(56, 22) });
-            trkNeuralOpacity.Scroll += delegate { ApplyNeuralSliders(save: true); };
-
-            cardNeural.Controls.Add(RegisterSecondary(new Label { Text = "Радиус курсора:", Location = new Point(14, 124), Size = new Size(155, 22) }));
-            trkNeuralRadius = new TrackBar { Location = new Point(172, 118), Size = new Size(250, 32), Minimum = 60, Maximum = 200, TickStyle = TickStyle.None, Value = 115 };
-            lblNeuralRadiusVal = RegisterPrimary(new Label { Text = "115 px", Location = new Point(430, 124), Size = new Size(64, 22) });
-            trkNeuralRadius.Scroll += delegate { ApplyNeuralSliders(save: true); };
-
-            Button btnNeuralReset = RegisterButton(Theme.CreateButton("Сбросить"));
-            btnNeuralReset.Location = new Point(512, 80);
-            btnNeuralReset.Size = new Size(104, 32);
-            btnNeuralReset.Click += delegate
-            {
-                trkNeuralCount.Value = 46;
-                trkNeuralOpacity.Value = 54;
-                trkNeuralRadius.Value = 115;
-                ApplyNeuralSliders(save: true);
-            };
-
-            cardNeural.Controls.Add(trkNeuralCount);
-            cardNeural.Controls.Add(lblNeuralCountVal);
-            cardNeural.Controls.Add(trkNeuralOpacity);
-            cardNeural.Controls.Add(lblNeuralOpacityVal);
-            cardNeural.Controls.Add(trkNeuralRadius);
-            cardNeural.Controls.Add(lblNeuralRadiusVal);
-            cardNeural.Controls.Add(btnNeuralReset);
-
             // Карточка поведения
             Panel spacer1 = new Panel { Dock = DockStyle.Top, Height = 12 };
             Panel cardBehavior = RegisterCard(Theme.CreateCard(14));
@@ -1930,8 +1887,6 @@ namespace ZapretManager
             page.Controls.Add(spacer2);
             page.Controls.Add(cardBehavior);
             page.Controls.Add(spacer1);
-            page.Controls.Add(cardNeural);
-            page.Controls.Add(spacerNeural);
             page.Controls.Add(cardTheme);
             return page;
         }
@@ -2209,7 +2164,7 @@ namespace ZapretManager
                 particles.Start();
                 if (particleOverlay != null)
                 {
-                    ApplyNeuralSliders(save: false);
+                    ApplyNeuralSettingsFromStore();
                     particleOverlay.SyncVisibility();
                 }
             }
@@ -2218,10 +2173,6 @@ namespace ZapretManager
                 particles.Pause();
                 if (particleOverlay != null) particleOverlay.SyncVisibility();
             }
-
-            if (trkNeuralCount != null) trkNeuralCount.BackColor = p.BgCard;
-            if (trkNeuralOpacity != null) trkNeuralOpacity.BackColor = p.BgCard;
-            if (trkNeuralRadius != null) trkNeuralRadius.BackColor = p.BgCard;
 
             foreach (Button b in allButtons) Theme.StyleButton(b, p);
             if (lvProbe != null) lvProbe.Invalidate();
@@ -2235,29 +2186,19 @@ namespace ZapretManager
             UpdatePingPills();
         }
 
-        void ApplyNeuralSliders(bool save)
+        void ApplyNeuralSettingsFromStore()
         {
-            if (trkNeuralCount == null || trkNeuralOpacity == null || trkNeuralRadius == null) return;
-            int cnt = trkNeuralCount.Value;
-            int pct = trkNeuralOpacity.Value;
-            int rad = trkNeuralRadius.Value;
-
-            lblNeuralCountVal.Text = cnt.ToString();
-            lblNeuralOpacityVal.Text = pct + "%";
-            lblNeuralRadiusVal.Text = rad + " px";
+            int cnt = 46, pct = 54, rad = 115;
+            int tmp;
+            if (int.TryParse(Settings.Get("NeuralCount", "46"), out tmp)) cnt = Math.Max(15, Math.Min(80, tmp));
+            if (int.TryParse(Settings.Get("NeuralOpacity", "54"), out tmp)) pct = Math.Max(15, Math.Min(90, tmp));
+            if (int.TryParse(Settings.Get("NeuralRadius", "115"), out tmp)) rad = Math.Max(60, Math.Min(200, tmp));
 
             particles.MaxParticles = cnt;
             particles.MaxCursorDistance = rad;
             particles.Resize(ClientSize.Width, ClientSize.Height);
             if (particleOverlay != null)
                 particleOverlay.OverlayOpacity = pct / 100f;
-
-            if (save)
-            {
-                Settings.Set("NeuralCount", cnt.ToString());
-                Settings.Set("NeuralOpacity", pct.ToString());
-                Settings.Set("NeuralRadius", rad.ToString());
-            }
         }
 
         // =================================================================
@@ -2327,13 +2268,7 @@ namespace ZapretManager
                 chkProbeAuto.Checked = Settings.GetBool("ProbeEvery5Min", false);
                 if (chkSelfAutoUpdate != null) chkSelfAutoUpdate.Checked = Settings.GetBool("SelfAutoUpdate", true);
                 if (chkWatchdog != null) chkWatchdog.Checked = Settings.GetBool("SmartWatchdog", true);
-                if (trkNeuralCount != null)
-                {
-                    int c; if (int.TryParse(Settings.Get("NeuralCount", "46"), out c)) trkNeuralCount.Value = Math.Max(trkNeuralCount.Minimum, Math.Min(trkNeuralCount.Maximum, c));
-                    int o; if (int.TryParse(Settings.Get("NeuralOpacity", "54"), out o)) trkNeuralOpacity.Value = Math.Max(trkNeuralOpacity.Minimum, Math.Min(trkNeuralOpacity.Maximum, o));
-                    int r; if (int.TryParse(Settings.Get("NeuralRadius", "115"), out r)) trkNeuralRadius.Value = Math.Max(trkNeuralRadius.Minimum, Math.Min(trkNeuralRadius.Maximum, r));
-                    ApplyNeuralSliders(save: false);
-                }
+                ApplyNeuralSettingsFromStore();
                 BuildProbeList();
             }
             finally
