@@ -108,6 +108,12 @@ namespace ZapretManager
         Label lblProbeSummary;
         ListView lvStrategies;
         Button btnCompareRun, btnCompareCancel, btnCompareApply;
+        ComboBox cmbCompareVersion;
+        List<ZapretVersionInfo> compareVersionItems = new List<ZapretVersionInfo>();
+        bool suppressCompareVersionEvent;
+        readonly Dictionary<string, List<ProbeResult>> compareRowDetails = new Dictionary<string, List<ProbeResult>>(StringComparer.OrdinalIgnoreCase);
+        HelpTooltipPopup compareDetailPopup;
+        string compareDetailLastKey;
         CancellationTokenSource probeCts;
         CancellationTokenSource compareCts;
         readonly Dictionary<string, DateTime> trayAlerted = new Dictionary<string, DateTime>();
@@ -1048,6 +1054,16 @@ namespace ZapretManager
             btnCompareApply.Enabled = false;
             btnCompareApply.Click += delegate { ApplySelectedBenchmarkedStrategy(); };
 
+            cmbCompareVersion = new ComboBox
+            {
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Size = new Size(188, 28),
+                Font = new Font("Segoe UI", 9.2f),
+                Anchor = AnchorStyles.Top | AnchorStyles.Right
+            };
+            cmbCompareVersion.SelectedIndexChanged += OnCompareVersionChanged;
+            inputControls.Add(cmbCompareVersion);
+
             lvStrategies = new ListView
             {
                 Location = new Point(12, 52),
@@ -1059,20 +1075,28 @@ namespace ZapretManager
                 BorderStyle = BorderStyle.FixedSingle,
                 HeaderStyle = ColumnHeaderStyle.Nonclickable
             };
-            lvStrategies.Columns.Add("#", 42);
-            lvStrategies.Columns.Add("Стратегия", 230);
-            lvStrategies.Columns.Add("Discord", 84);
-            lvStrategies.Columns.Add("YouTube", 84);
-            lvStrategies.Columns.Add("Средняя задержка", 126);
-            lvStrategies.Columns.Add("Состояние", 160);
+            lvStrategies.Columns.Add("#", 36);
+            lvStrategies.Columns.Add("Стратегия", 210);
+            lvStrategies.Columns.Add("Discord", 72);
+            lvStrategies.Columns.Add("YouTube", 76);
+            lvStrategies.Columns.Add("Средняя задержка", 116);
+            lvStrategies.Columns.Add("Состояние", 156);
             lvStrategies.SelectedIndexChanged += delegate { btnCompareApply.Enabled = lvStrategies.SelectedItems.Count > 0 && !busy; };
             lvStrategies.DoubleClick += delegate { ApplySelectedBenchmarkedStrategy(); };
+            lvStrategies.MouseMove += OnCompareListMouseMove;
+            lvStrategies.MouseLeave += delegate { CloseCompareDetailPopup(); };
             Theme.ConfigureThemedListView(lvStrategies);
             inputControls.Add(lvStrategies);
+
+            compareCard.Resize += delegate
+            {
+                cmbCompareVersion.Location = new Point(Math.Max(496, compareCard.ClientSize.Width - cmbCompareVersion.Width - 12), 12);
+            };
 
             compareCard.Controls.Add(btnCompareRun);
             compareCard.Controls.Add(btnCompareCancel);
             compareCard.Controls.Add(btnCompareApply);
+            compareCard.Controls.Add(cmbCompareVersion);
             compareCard.Controls.Add(lvStrategies);
 
             // Основная таблица сервисов
@@ -2090,6 +2114,7 @@ namespace ZapretManager
 
                 RefreshStrategies();
                 RefreshVersionsList();
+                PopulateCompareStrategiesList();
                 RefreshServiceDetails();
                 LoadUserListsIntoUi();
 
@@ -2622,6 +2647,7 @@ namespace ZapretManager
             if (hit.Item == null || hit.SubItem == null || hit.Item.SubItems.Count < 5)
             {
                 CloseProbeDetailPopup();
+            CloseCompareDetailPopup();
                 return;
             }
 
@@ -2630,6 +2656,7 @@ namespace ZapretManager
             if (!isPingCol && !isDetailCol)
             {
                 CloseProbeDetailPopup();
+            CloseCompareDetailPopup();
                 return;
             }
 
@@ -2637,6 +2664,7 @@ namespace ZapretManager
             if (cellText.Length == 0 || cellText == "…" || cellText == "—")
             {
                 CloseProbeDetailPopup();
+            CloseCompareDetailPopup();
                 return;
             }
 
@@ -2645,6 +2673,7 @@ namespace ZapretManager
                 return;
 
             CloseProbeDetailPopup();
+            CloseCompareDetailPopup();
             probeDetailLastKey = key;
 
             string title, body;
@@ -3013,7 +3042,29 @@ namespace ZapretManager
             btnSmartSelect.Enabled = false;
             btnCompareCancel.Enabled = true;
             btnCompareApply.Enabled = false;
+            if (cmbCompareVersion != null) cmbCompareVersion.Enabled = false;
+            lock (compareRowDetails) compareRowDetails.Clear();
+            CloseCompareDetailPopup();
+
+            int totalKeyTargets = KeyTargets().Count;
+            lvStrategies.BeginUpdate();
             lvStrategies.Items.Clear();
+            for (int k = 0; k < all.Count; k++)
+            {
+                ListViewItem initItem = new ListViewItem(new string[]
+                {
+                    (k + 1) + ".",
+                    all[k],
+                    "—",
+                    "—",
+                    "—",
+                    string.Format("0/{0} серверов", totalKeyTargets)
+                });
+                initItem.Tag = all[k];
+                initItem.ForeColor = Theme.Current.TextSecondary;
+                lvStrategies.Items.Add(initItem);
+            }
+            lvStrategies.EndUpdate();
             SetStatusText("Подбор стратегии…");
 
             const int PortStart = 58200;
@@ -3030,35 +3081,46 @@ namespace ZapretManager
                     {
                         if (token.IsCancellationRequested) break;
                         string name = all[i];
+                        int rowIdx = i;
                         BeginUi(delegate
                         {
-                            SetStatusText(string.Format("Тестирование ({0}/{1}): {2}", i + 1, all.Count, name));
-                            ListViewItem live = new ListViewItem(new string[] { "", name, "…", "…", "…", "проверка…" });
-                            live.Tag = name;
-                            live.ForeColor = Theme.Current.TextMuted;
-                            lvStrategies.Items.Add(live);
-                            live.EnsureVisible();
+                            SetStatusText(string.Format("Тестирование ({0}/{1}): {2}", rowIdx + 1, all.Count, name));
+                            if (rowIdx < lvStrategies.Items.Count)
+                            {
+                                ListViewItem live = lvStrategies.Items[rowIdx];
+                                live.SubItems[2].Text = "…";
+                                live.SubItems[3].Text = "…";
+                                live.SubItems[4].Text = "…";
+                                live.SubItems[5].Text = "проверка…";
+                                live.ForeColor = Theme.Current.TextMuted;
+                                live.EnsureVisible();
+                            }
                         });
 
                         Process testProc = null;
+                        CompareRow finishedRow = null;
                         try
                         {
-                            // Запускаем изолированный winws.exe ТОЛЬКО для портов 58200..58299!
-                            // Активный winws.exe / служба пользователя НЕ останавливаются.
+                            // Запускаем изолированный winws/winws2 ТОЛЬКО для портов 58200..58299!
+                            // Активный процесс / служба пользователя НЕ останавливаются.
                             testProc = Zapret.StartIsolatedTestProcess(name, PortStart, PortEnd);
                             if (testProc == null)
                             {
-                                rows.Add(new CompareRow { Name = name, State = "не запустился" });
+                                finishedRow = new CompareRow { Name = name, State = "не запустился" };
+                                rows.Add(finishedRow);
                                 continue;
                             }
                             await Task.Delay(700, token).ConfigureAwait(false);
                             if (testProc.HasExited)
                             {
-                                rows.Add(new CompareRow { Name = name, State = "завершился с ошибкой" });
+                                finishedRow = new CompareRow { Name = name, State = "завершился с ошибкой" };
+                                rows.Add(finishedRow);
                                 continue;
                             }
 
                             List<ProbeResult> res = await NetworkProbe.QuickIsolatedAsync(keyTargets, PortStart, PortEnd, token).ConfigureAwait(false);
+                            lock (compareRowDetails) compareRowDetails[name] = res;
+
                             int okCount = 0, dcCnt = 0, dcTot = 0, ytCnt = 0, ytTot = 0;
                             long sumMs = 0;
                             int msCount = 0;
@@ -3072,7 +3134,7 @@ namespace ZapretManager
                                 if (good)
                                 {
                                     okCount++;
-                                    long m = r.PingOk && r.PingMs >= 0 ? r.PingMs : r.HttpMs;
+                                    long m = EffectivePingMs(r);
                                     if (m >= 0) { sumMs += m; msCount++; }
                                 }
                             }
@@ -3080,7 +3142,7 @@ namespace ZapretManager
                             StrategyStats.Record(name, ytCnt, ytTot, dcCnt, dcTot, avgMs);
                             bool dcOk = dcCnt > 0;
                             bool ytOk = ytCnt > 0;
-                            CompareRow cr = new CompareRow
+                            finishedRow = new CompareRow
                             {
                                 Name = name,
                                 Ok = dcOk && ytOk,
@@ -3088,14 +3150,15 @@ namespace ZapretManager
                                 YouTubeOk = ytOk,
                                 OkCount = okCount,
                                 AvgMs = avgMs,
-                                State = string.Format("Y:{0}/{1}  D:{2}/{3}", ytCnt, ytTot, dcCnt, dcTot)
+                                State = string.Format("{0}/{1} серверов", okCount, keyTargets.Count)
                             };
-                            rows.Add(cr);
+                            rows.Add(finishedRow);
                         }
                         catch (OperationCanceledException) { break; }
                         catch (Exception ex)
                         {
-                            rows.Add(new CompareRow { Name = name, State = "ошибка: " + ex.Message });
+                            finishedRow = new CompareRow { Name = name, State = "ошибка: " + ex.Message };
+                            rows.Add(finishedRow);
                         }
                         finally
                         {
@@ -3104,6 +3167,22 @@ namespace ZapretManager
                             {
                                 try { if (!testProc.HasExited) testProc.Kill(); } catch { }
                                 finally { testProc.Dispose(); }
+                            }
+                            if (finishedRow != null)
+                            {
+                                CompareRow rSnap = finishedRow;
+                                BeginUi(delegate
+                                {
+                                    if (rowIdx < lvStrategies.Items.Count)
+                                    {
+                                        ListViewItem it = lvStrategies.Items[rowIdx];
+                                        it.SubItems[2].Text = rSnap.DiscordOk ? "OK" : "нет";
+                                        it.SubItems[3].Text = rSnap.YouTubeOk ? "OK" : "нет";
+                                        it.SubItems[4].Text = rSnap.AvgMs >= 0 ? rSnap.AvgMs + " мс" : "—";
+                                        it.SubItems[5].Text = rSnap.State;
+                                        it.ForeColor = rSnap.Ok ? Theme.Current.Success : (rSnap.OkCount > 0 ? Theme.Current.Warning : Theme.Current.Danger);
+                                    }
+                                });
                             }
                         }
                     }
@@ -3128,12 +3207,15 @@ namespace ZapretManager
                         btnCompareRun.Enabled = true;
                         btnSmartSelect.Enabled = Zapret.HasActiveVersion;
                         btnCompareCancel.Enabled = false;
+                        if (cmbCompareVersion != null) cmbCompareVersion.Enabled = compareVersionItems.Count > 0;
 
+                        HashSet<string> tested = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                         lvStrategies.BeginUpdate();
                         lvStrategies.Items.Clear();
                         int rank = 1;
                         foreach (CompareRow r in rows)
                         {
+                            tested.Add(r.Name);
                             ListViewItem it = new ListViewItem(new string[]
                             {
                                 rank++ + ".",
@@ -3145,6 +3227,22 @@ namespace ZapretManager
                             });
                             it.Tag = r.Name;
                             it.ForeColor = r.Ok ? Theme.Current.Success : (r.OkCount > 0 ? Theme.Current.Warning : Theme.Current.Danger);
+                            lvStrategies.Items.Add(it);
+                        }
+                        foreach (string rem in all)
+                        {
+                            if (tested.Contains(rem)) continue;
+                            ListViewItem it = new ListViewItem(new string[]
+                            {
+                                rank++ + ".",
+                                rem,
+                                "—",
+                                "—",
+                                "—",
+                                string.Format("0/{0} серверов", keyTargets.Count)
+                            });
+                            it.Tag = rem;
+                            it.ForeColor = Theme.Current.TextSecondary;
                             lvStrategies.Items.Add(it);
                         }
                         lvStrategies.EndUpdate();
@@ -3235,6 +3333,218 @@ namespace ZapretManager
                 lvVersions.Items.Add(it);
             }
             lvVersions.EndUpdate();
+            RefreshCompareVersionCombo(list);
+        }
+
+        void RefreshCompareVersionCombo(List<ZapretVersionInfo> list = null)
+        {
+            if (cmbCompareVersion == null || cmbCompareVersion.IsDisposed) return;
+            if (list == null) list = VersionManager.ListVersions();
+            suppressCompareVersionEvent = true;
+            try
+            {
+                compareVersionItems = list;
+                cmbCompareVersion.Items.Clear();
+                int activeIdx = -1;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    ZapretVersionInfo v = list[i];
+                    cmbCompareVersion.Items.Add("Zapret: " + v.DisplayName);
+                    if (v.IsActive) activeIdx = i;
+                }
+                if (cmbCompareVersion.Items.Count == 0)
+                {
+                    cmbCompareVersion.Items.Add("Версия не выбрана");
+                    cmbCompareVersion.SelectedIndex = 0;
+                    cmbCompareVersion.Enabled = false;
+                }
+                else
+                {
+                    cmbCompareVersion.Enabled = !busy && compareCts == null;
+                    cmbCompareVersion.SelectedIndex = activeIdx >= 0 ? activeIdx : 0;
+                }
+            }
+            finally
+            {
+                suppressCompareVersionEvent = false;
+            }
+        }
+
+        void OnCompareVersionChanged(object sender, EventArgs e)
+        {
+            if (suppressCompareVersionEvent || busy || compareCts != null) return;
+            int idx = cmbCompareVersion.SelectedIndex;
+            if (idx < 0 || idx >= compareVersionItems.Count) return;
+            ZapretVersionInfo v = compareVersionItems[idx];
+            if (v == null || v.IsActive) return;
+            try
+            {
+                VersionManager.SelectVersion(v);
+                lock (compareRowDetails) compareRowDetails.Clear();
+                CloseCompareDetailPopup();
+                LoadAllUiState();
+                RefreshStatus();
+                SetStatusText("Активная версия: " + v.DisplayName);
+                Notify("Активная версия переключена на " + v.DisplayName, ToastKind.Success);
+            }
+            catch (Exception ex)
+            {
+                Warn(ex.Message);
+                RefreshCompareVersionCombo();
+            }
+        }
+
+        void PopulateCompareStrategiesList()
+        {
+            if (lvStrategies == null || lvStrategies.IsDisposed || compareCts != null) return;
+            List<string> strats = Zapret.HasActiveVersion
+                ? StrategyStats.SortStrategies(Zapret.Strategies())
+                : new List<string>();
+            int totalServers = KeyTargets().Count;
+            string currentSelected = lvStrategies.SelectedItems.Count > 0 ? lvStrategies.SelectedItems[0].Tag as string : null;
+
+            lvStrategies.BeginUpdate();
+            lvStrategies.Items.Clear();
+            ThemePalette p = Theme.Current;
+            for (int i = 0; i < strats.Count; i++)
+            {
+                string name = strats[i];
+                StrategyStatEntry st = StrategyStats.Get(name);
+                ListViewItem it;
+                if (st != null && st.HasData)
+                {
+                    int tot = st.YouTubeTotal + st.DiscordTotal;
+                    if (tot <= 0) tot = totalServers;
+                    it = new ListViewItem(new string[]
+                    {
+                        (i + 1) + ".",
+                        name,
+                        st.DiscordOk > 0 ? "OK" : "нет",
+                        st.YouTubeOk > 0 ? "OK" : "нет",
+                        st.AvgPingMs >= 0 ? st.AvgPingMs + " мс" : "—",
+                        string.Format("{0}/{1} серверов", st.TotalOk, tot)
+                    });
+                    it.ForeColor = st.BothWorking ? p.Success : (st.TotalOk > 0 ? p.Warning : p.Danger);
+                }
+                else
+                {
+                    it = new ListViewItem(new string[]
+                    {
+                        (i + 1) + ".",
+                        name,
+                        "—",
+                        "—",
+                        "—",
+                        string.Format("0/{0} серверов", totalServers)
+                    });
+                    it.ForeColor = p.TextSecondary;
+                }
+                it.Tag = name;
+                if (!string.IsNullOrEmpty(currentSelected) && string.Equals(name, currentSelected, StringComparison.OrdinalIgnoreCase))
+                    it.Selected = true;
+                lvStrategies.Items.Add(it);
+            }
+            lvStrategies.EndUpdate();
+            btnCompareApply.Enabled = lvStrategies.SelectedItems.Count > 0 && !busy;
+        }
+
+        void CloseCompareDetailPopup()
+        {
+            if (compareDetailPopup != null)
+            {
+                try { compareDetailPopup.Close(); compareDetailPopup.Dispose(); } catch { }
+                compareDetailPopup = null;
+            }
+            compareDetailLastKey = null;
+        }
+
+        void OnCompareListMouseMove(object sender, MouseEventArgs e)
+        {
+            if (lvStrategies == null || lvStrategies.IsDisposed) return;
+            ListViewHitTestInfo hit = lvStrategies.HitTest(e.Location);
+            if (hit.Item == null || hit.SubItem == null || hit.Item.SubItems.Count < 6)
+            {
+                CloseCompareDetailPopup();
+                return;
+            }
+
+            // Подсказка появляется при наведении на столбец «Состояние» (индекс 5)
+            if (hit.SubItem != hit.Item.SubItems[5])
+            {
+                CloseCompareDetailPopup();
+                return;
+            }
+
+            string stratName = hit.Item.Tag as string;
+            string cellText = (hit.SubItem.Text ?? "").Trim();
+            if (string.IsNullOrEmpty(stratName) || cellText.Length == 0)
+            {
+                CloseCompareDetailPopup();
+                return;
+            }
+
+            string key = stratName + "|" + cellText;
+            if (compareDetailLastKey == key && compareDetailPopup != null && !compareDetailPopup.IsDisposed)
+                return;
+
+            CloseCompareDetailPopup();
+            compareDetailLastKey = key;
+
+            List<ProbeResult> details = null;
+            lock (compareRowDetails)
+            {
+                compareRowDetails.TryGetValue(stratName, out details);
+            }
+
+            string title = stratName + " — " + cellText;
+            StringBuilder sb = new StringBuilder();
+            if (details != null && details.Count > 0)
+            {
+                foreach (ProbeResult r in details)
+                {
+                    if (r == null || r.Target == null) continue;
+                    bool good = ProbeReachable(r);
+                    long ms = EffectivePingMs(r);
+                    sb.Append("• ").Append(r.Target.Name).Append(" — ");
+                    if (good)
+                        sb.Append(ms >= 0 ? (ms + " мс") : "OK");
+                    else
+                        sb.Append(string.IsNullOrWhiteSpace(r.Detail) ? "нет ответа" : r.Detail);
+                    sb.Append('\n');
+                }
+            }
+            else
+            {
+                StrategyStatEntry st = StrategyStats.Get(stratName);
+                if (st != null && st.HasData)
+                {
+                    sb.Append("Сохранённый результат (").Append(st.TestedAt.ToString("dd.MM HH:mm")).Append("):\n");
+                    sb.Append("• Discord: ").Append(st.DiscordOk).Append('/').Append(st.DiscordTotal).Append('\n');
+                    sb.Append("• YouTube: ").Append(st.YouTubeOk).Append('/').Append(st.YouTubeTotal).Append('\n');
+                    sb.Append("• Средний пинг: ").Append(st.AvgPingMs >= 0 ? st.AvgPingMs + " мс" : "—").Append("\n\n");
+                    sb.Append("Нажмите «Сравнить стратегии», чтобы увидеть пинг по каждому серверу.");
+                }
+                else
+                {
+                    sb.Append("Стратегия ещё не проверялась.\nПроверяемые серверы:\n");
+                    foreach (ProbeTarget t in KeyTargets())
+                        sb.Append("• ").Append(t.Name).Append(" — не проверен\n");
+                }
+            }
+
+            string body = sb.ToString().TrimEnd('\r', '\n');
+            compareDetailPopup = new HelpTooltipPopup(title, body);
+
+            Rectangle cell = hit.SubItem.Bounds;
+            Point pt = lvStrategies.PointToScreen(new Point(cell.Left, cell.Bottom + 4));
+            Rectangle wa = Screen.FromControl(lvStrategies).WorkingArea;
+            int x = Math.Max(wa.Left + 8, Math.Min(pt.X, wa.Right - compareDetailPopup.Width - 8));
+            int y = pt.Y;
+            if (y + compareDetailPopup.Height > wa.Bottom - 8)
+                y = lvStrategies.PointToScreen(new Point(cell.Left, cell.Top)).Y - compareDetailPopup.Height - 4;
+            if (y < wa.Top + 8) y = wa.Top + 8;
+
+            compareDetailPopup.ShowNoActivateAt(new Point(x, y));
         }
 
         ZapretVersionInfo SelectedVersionInfo()
@@ -3773,6 +4083,7 @@ namespace ZapretManager
             if (particleOverlay != null) particleOverlay.Dispose();
             if (catOverlay != null) catOverlay.Dispose();
             CloseProbeDetailPopup();
+            CloseCompareDetailPopup();
             if (navAnimTimer != null) navAnimTimer.Dispose();
             if (updateBadgeTimer != null) { updateBadgeTimer.Stop(); updateBadgeTimer.Dispose(); }
             if (toasts != null) toasts.Dispose();

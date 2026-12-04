@@ -465,13 +465,17 @@ namespace ZapretManager
         readonly Stopwatch clock = new Stopwatch();
         long lastTicks;
 
+        readonly AppThemeMode initialMode;
+        AppThemeMode selectedMode;
         float animProgress; // 0..1
         bool closing;
         int hoveredIndex = -1;
         bool closeHovered;
+        bool applyHovered;
 
         readonly Rectangle dialogRect;
         readonly Rectangle closeBtnRect;
+        readonly Rectangle applyBtnRect;
         readonly Rectangle[] cardRects = new Rectangle[4];
         static readonly (AppThemeMode Mode, string Title, string Sub)[] Themes = new[]
         {
@@ -485,6 +489,8 @@ namespace ZapretManager
         {
             ownerForm = owner;
             onSelect = selectCallback;
+            initialMode = Theme.Current.Mode;
+            selectedMode = initialMode;
 
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
@@ -501,13 +507,14 @@ namespace ZapretManager
             blurredBackdrop = CaptureBlurredBackdrop(origin, clientSz);
 
             int dw = Math.Min(548, Math.Max(380, clientSz.Width - 48));
-            int dh = Math.Min(396, Math.Max(310, clientSz.Height - 48));
+            int dh = Math.Min(438, Math.Max(340, clientSz.Height - 40));
             dialogRect = new Rectangle((clientSz.Width - dw) / 2, (clientSz.Height - dh) / 2, dw, dh);
             closeBtnRect = new Rectangle(dialogRect.Right - 36, dialogRect.Top + 12, 24, 24);
+            applyBtnRect = new Rectangle(dialogRect.Left + (dw - 156) / 2, dialogRect.Bottom - 50, 156, 34);
 
-            int padX = 20, padTop = 58, gapX = 14, gapY = 14;
+            int padX = 20, padTop = 58, padBottom = 64, gapX = 14, gapY = 14;
             int cw = (dw - padX * 2 - gapX) / 2;
-            int ch = (dh - padTop - 20 - gapY) / 2;
+            int ch = (dh - padTop - padBottom - gapY) / 2;
             for (int i = 0; i < 4; i++)
             {
                 int col = i % 2;
@@ -524,13 +531,21 @@ namespace ZapretManager
             KeyDown += delegate(object s, KeyEventArgs e)
             {
                 if (e.KeyCode == Keys.Escape) BeginClose();
+                else if (e.KeyCode == Keys.Enter) ApplyAndClose();
             };
             MouseMove += OnOverlayMouseMove;
             MouseClick += OnOverlayMouseClick;
 
-            clock.Restart();
-            lastTicks = 0;
-            animTimer.Start();
+            // Запускаем Fade-In строго после показа формы, чтобы всё окно и превью тем
+            // появлялись синхронно единым кадром без опережения внутреннего контента.
+            Shown += delegate
+            {
+                animProgress = 0f;
+                Opacity = 0.0;
+                clock.Restart();
+                lastTicks = 0;
+                animTimer.Start();
+            };
         }
 
         static Bitmap CaptureBlurredBackdrop(Point screenOrigin, Size size)
@@ -543,32 +558,26 @@ namespace ZapretManager
                     using (Graphics g = Graphics.FromImage(raw))
                         g.CopyFromScreen(screenOrigin, Point.Empty, size);
 
-                    // Быстрый двухэтапный Blur (~40% размытия): уменьшаем и мягко растягиваем обратно с HighQualityBicubic
-                    int smallW = Math.Max(16, size.Width / 6);
-                    int smallH = Math.Max(16, size.Height / 6);
-                    using (Bitmap small1 = new Bitmap(smallW, smallH, PixelFormat.Format24bppRgb))
-                    using (Bitmap small2 = new Bitmap(Math.Max(12, smallW / 2), Math.Max(12, smallH / 2), PixelFormat.Format24bppRgb))
+                    // Деликатный Blur ~15%: лёгкое уменьшение и возврат с HighQualityBicubic
+                    int smallW = Math.Max(32, (int)(size.Width / 2.3));
+                    int smallH = Math.Max(32, (int)(size.Height / 2.3));
+                    using (Bitmap small = new Bitmap(smallW, smallH, PixelFormat.Format24bppRgb))
                     {
-                        using (Graphics g1 = Graphics.FromImage(small1))
+                        using (Graphics g1 = Graphics.FromImage(small))
                         {
                             g1.InterpolationMode = InterpolationMode.HighQualityBilinear;
                             g1.DrawImage(raw, 0, 0, smallW, smallH);
-                        }
-                        using (Graphics g2 = Graphics.FromImage(small2))
-                        {
-                            g2.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                            g2.DrawImage(small1, 0, 0, small2.Width, small2.Height);
                         }
 
                         Bitmap blurred = new Bitmap(size.Width, size.Height, PixelFormat.Format24bppRgb);
                         using (Graphics gb = Graphics.FromImage(blurred))
                         {
                             gb.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                            gb.DrawImage(small2, 0, 0, size.Width, size.Height);
-                            // Мягкое затемнение матового стекла (40%)
+                            gb.DrawImage(small, 0, 0, size.Width, size.Height);
+                            // Лёгкое затемнение матового стекла (~15%)
                             Color dim = Theme.Current.IsDark
-                                ? Color.FromArgb(105, 8, 11, 18)
-                                : Color.FromArgb(88, 15, 23, 42);
+                                ? Color.FromArgb(62, 8, 11, 18)
+                                : Color.FromArgb(48, 15, 23, 42);
                             using (SolidBrush br = new SolidBrush(dim))
                                 gb.FillRectangle(br, 0, 0, size.Width, size.Height);
                         }
@@ -580,6 +589,14 @@ namespace ZapretManager
             {
                 return null;
             }
+        }
+
+        void ApplyAndClose()
+        {
+            if (closing) return;
+            if (selectedMode != initialMode && onSelect != null)
+                onSelect(selectedMode);
+            BeginClose();
         }
 
         void BeginClose()
@@ -599,22 +616,23 @@ namespace ZapretManager
 
             if (!closing)
             {
-                animProgress = Math.Min(1f, animProgress + (float)(dt / 0.22)); // 220 мс плавный fade-in
+                animProgress = Math.Min(1f, animProgress + (float)(dt / 0.24)); // 240 мс плавный синхронный fade-in
                 float ease = 1f - (1f - animProgress) * (1f - animProgress) * (1f - animProgress);
                 Opacity = ease;
-                Invalidate();
                 if (animProgress >= 1f)
                 {
+                    Opacity = 1.0;
                     animTimer.Stop();
                     clock.Stop();
                 }
             }
             else
             {
-                animProgress = Math.Max(0f, animProgress - (float)(dt / 0.15)); // 150 мс плавный fade-out
+                animProgress = Math.Max(0f, animProgress - (float)(dt / 0.18)); // 180 мс плавный синхронный fade-out
                 Opacity = animProgress * animProgress;
                 if (animProgress <= 0.01f)
                 {
+                    Opacity = 0.0;
                     animTimer.Stop();
                     clock.Stop();
                     Close();
@@ -624,36 +642,43 @@ namespace ZapretManager
 
         void OnOverlayMouseMove(object sender, MouseEventArgs e)
         {
+            if (closing) return;
             int nextHover = -1;
             for (int i = 0; i < 4; i++)
             {
                 if (cardRects[i].Contains(e.Location)) { nextHover = i; break; }
             }
             bool nextClose = closeBtnRect.Contains(e.Location);
-            if (nextHover != hoveredIndex || nextClose != closeHovered)
+            bool nextApply = selectedMode != initialMode && applyBtnRect.Contains(e.Location);
+            if (nextHover != hoveredIndex || nextClose != closeHovered || nextApply != applyHovered)
             {
                 hoveredIndex = nextHover;
                 closeHovered = nextClose;
-                Cursor = (hoveredIndex >= 0 || closeHovered) ? Cursors.Hand : Cursors.Default;
+                applyHovered = nextApply;
+                Cursor = (hoveredIndex >= 0 || closeHovered || applyHovered) ? Cursors.Hand : Cursors.Default;
                 Invalidate();
             }
         }
 
         void OnOverlayMouseClick(object sender, MouseEventArgs e)
         {
-            if (e.Button != MouseButtons.Left) return;
+            if (e.Button != MouseButtons.Left || closing) return;
             if (closeBtnRect.Contains(e.Location) || !dialogRect.Contains(e.Location))
             {
                 BeginClose();
+                return;
+            }
+            if (applyBtnRect.Contains(e.Location))
+            {
+                if (selectedMode != initialMode) ApplyAndClose();
                 return;
             }
             for (int i = 0; i < 4; i++)
             {
                 if (cardRects[i].Contains(e.Location))
                 {
-                    AppThemeMode chosen = Themes[i].Mode;
-                    if (onSelect != null) onSelect(chosen);
-                    BeginClose();
+                    selectedMode = Themes[i].Mode;
+                    Invalidate();
                     return;
                 }
             }
@@ -671,20 +696,9 @@ namespace ZapretManager
             else
                 g.Clear(Color.FromArgb(16, 20, 28));
 
-            // Лёгкий масштаб при появлении (0.95 -> 1.0)
-            float ease = 1f - (1f - animProgress) * (1f - animProgress) * (1f - animProgress);
-            float sc = 0.95f + 0.05f * ease;
-            float cx = dialogRect.X + dialogRect.Width / 2f;
-            float cy = dialogRect.Y + dialogRect.Height / 2f;
-
-            GraphicsState st = g.Save();
-            g.TranslateTransform(cx, cy);
-            g.ScaleTransform(sc, sc);
-            g.TranslateTransform(-cx, -cy);
-
             // Тень центральной карточки
             using (GraphicsPath shadowPath = RoundedRect(new RectangleF(dialogRect.X - 4, dialogRect.Y + 4, dialogRect.Width + 8, dialogRect.Height + 8), 14f))
-            using (SolidBrush sh = new SolidBrush(Color.FromArgb(75, 0, 0, 0)))
+            using (SolidBrush sh = new SolidBrush(Color.FromArgb(70, 0, 0, 0)))
                 g.FillPath(sh, shadowPath);
 
             // Центральная карточка
@@ -714,11 +728,30 @@ namespace ZapretManager
                 g.DrawLine(xp, xMid + 4, yMid - 4, xMid - 4, yMid + 4);
             }
 
-            // 4 карточки с мини-предпросмотром тем
+            // 4 карточки с мини-предпросмотром тем (выделена выбранная, окно остаётся открытым до нажатия «Применить»)
             for (int i = 0; i < 4; i++)
-                DrawThemePreviewCard(g, cardRects[i], Themes[i].Mode, Themes[i].Title, Themes[i].Sub, p.Mode == Themes[i].Mode, i == hoveredIndex);
+                DrawThemePreviewCard(g, cardRects[i], Themes[i].Mode, Themes[i].Title, Themes[i].Sub, selectedMode == Themes[i].Mode, i == hoveredIndex);
 
-            g.Restore(st);
+            // Кнопка «Применить» снизу по центру
+            bool canApply = selectedMode != initialMode;
+            Color applyAccent = Theme.GetPalette(selectedMode).Accent;
+            Color btnFill = canApply
+                ? (applyHovered ? ControlPaint.Light(applyAccent, 0.12f) : applyAccent)
+                : (p.IsDark ? Color.FromArgb(30, 34, 43) : Color.FromArgb(236, 239, 245));
+            Color btnFore = canApply ? Color.White : p.TextMuted;
+            using (GraphicsPath bp = RoundedRect(applyBtnRect, 7f))
+            {
+                using (SolidBrush bb = new SolidBrush(btnFill))
+                    g.FillPath(bb, bp);
+                if (!canApply)
+                {
+                    using (Pen bpen = new Pen(p.Border, 1f))
+                        g.DrawPath(bpen, bp);
+                }
+            }
+            using (Font bf = new Font("Segoe UI Semibold", 9.3f))
+                TextRenderer.DrawText(g, "Применить", bf, applyBtnRect, btnFore,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         }
 
         static void DrawThemePreviewCard(Graphics g, Rectangle rect, AppThemeMode mode, string title, string sub, bool selected, bool hovered)
