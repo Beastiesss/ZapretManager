@@ -32,15 +32,15 @@ namespace ZapretManager
         }
 
         /// <summary>
-        /// Краткая сводка доступности в формате: Y:4/4 D:4/4 P:83ms
+        /// Краткая сводка доступности в формате: 8/8 • 218 мс (или 0/8 • —)
         /// </summary>
-        public string FormatSummary()
+        public string FormatSummary(int fallbackTotal = 8)
         {
-            if (!HasData) return "не проверена";
-            string y = YouTubeTotal > 0 ? "Y:" + YouTubeOk + "/" + YouTubeTotal : "Y:-";
-            string d = DiscordTotal > 0 ? "D:" + DiscordOk + "/" + DiscordTotal : "D:-";
-            string p = AvgPingMs >= 0 ? "P:" + AvgPingMs + "ms" : "P:-";
-            return y + "  " + d + "  " + p;
+            int total = YouTubeTotal + DiscordTotal;
+            if (total <= 0) total = fallbackTotal;
+            if (!HasData) return "0/" + total + "  •  —";
+            string p = AvgPingMs >= 0 ? AvgPingMs + " мс" : "—";
+            return TotalOk + "/" + total + "  •  " + p;
         }
     }
 

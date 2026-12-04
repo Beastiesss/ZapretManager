@@ -42,6 +42,11 @@ namespace ZapretManager
         CatOverlayWindow catOverlay;
 
         // ---------- каркас интерфейса ----------
+        const int SidebarExpandedWidth = 228;
+        const int SidebarCollapsedWidth = 64;
+        bool sidebarCollapsed;
+        Button btnSidebarToggle;
+        ToolTip sidebarTip;
         ParticleHostPanel sidebarPanel;
         ParticleHostPanel sidebarHeader;
         PictureBox pbBrand;
@@ -281,6 +286,8 @@ namespace ZapretManager
             Resize += delegate { if (particleOverlay != null) particleOverlay.SyncVisibility(); };
 
             ApplyTheme();
+            if (Settings.GetBool("SidebarCollapsed", false))
+                SetSidebarCollapsed(true, save: false);
             SwitchPage(Zapret.HasActiveVersion ? 0 : 3);
         }
 
@@ -356,7 +363,8 @@ namespace ZapretManager
             statusBar.Items.Add(statusRight);
 
             // Боковая панель
-            sidebarPanel = new ParticleHostPanel { Dock = DockStyle.Left, Width = 228, Padding = new Padding(0) };
+            sidebarTip = new ToolTip { InitialDelay = 250, ReshowDelay = 120, AutoPopDelay = 4000 };
+            sidebarPanel = new ParticleHostPanel { Dock = DockStyle.Left, Width = SidebarExpandedWidth, Padding = new Padding(0) };
 
             sidebarHeader = new ParticleHostPanel { Dock = DockStyle.Top, Height = 112, Padding = new Padding(14, 14, 10, 8) };
             pbBrand = new PictureBox
@@ -370,19 +378,34 @@ namespace ZapretManager
             lblBrandTitle = RegisterPrimary(new Label
             {
                 Text = "Zapret Manager",
-                Font = new Font("Segoe UI Semibold", 11f),
-                Location = new Point(62, 16),
-                Size = new Size(154, 22),
+                Font = new Font("Segoe UI Semibold", 10.6f),
+                Location = new Point(60, 16),
+                Size = new Size(130, 22),
                 BackColor = Color.Transparent
             });
             lblBrandVer = RegisterSecondary(new Label
             {
                 Text = "v" + Zapret.LocalVersion,
                 Font = new Font("Segoe UI", 8.5f),
-                Location = new Point(62, 38),
-                Size = new Size(154, 18),
+                Location = new Point(60, 38),
+                Size = new Size(130, 18),
                 BackColor = Color.Transparent
             });
+            btnSidebarToggle = new Button
+            {
+                Text = "«",
+                Font = new Font("Segoe UI Semibold", 11f),
+                Location = new Point(SidebarExpandedWidth - 34, 16),
+                Size = new Size(26, 26),
+                FlatStyle = FlatStyle.Flat,
+                TextAlign = ContentAlignment.MiddleCenter,
+                Cursor = Cursors.Hand,
+                TabStop = false
+            };
+            btnSidebarToggle.FlatAppearance.BorderSize = 0;
+            btnSidebarToggle.Click += delegate { SetSidebarCollapsed(!sidebarCollapsed, save: true); };
+            sidebarTip.SetToolTip(btnSidebarToggle, "Свернуть меню");
+
             lblSideProbeSummary = RegisterSecondary(new Label
             {
                 Text = "Доступно: …\nDiscord: …  •  YT/Google: …",
@@ -394,6 +417,7 @@ namespace ZapretManager
             sidebarHeader.Controls.Add(pbBrand);
             sidebarHeader.Controls.Add(lblBrandTitle);
             sidebarHeader.Controls.Add(lblBrandVer);
+            sidebarHeader.Controls.Add(btnSidebarToggle);
             sidebarHeader.Controls.Add(lblSideProbeSummary);
 
             sidebarFooter = new ParticleHostPanel { Dock = DockStyle.Bottom, Height = 92, Padding = new Padding(12), Cursor = Cursors.Hand };
@@ -567,11 +591,12 @@ namespace ZapretManager
             {
                 if (lastConflicts.Count > 0 && !conflictsIgnoredThisSession)
                 {
-                    using (Bitmap warnIcon = AppIcons.RenderGlyph(GlyphKind.Warning, 16, Theme.Current.Warning))
+                    int sz = sidebarCollapsed ? 12 : 16;
+                    using (Bitmap warnIcon = AppIcons.RenderGlyph(GlyphKind.Warning, sz, Theme.Current.Warning))
                     {
-                        int x = svcNavBtn.Width - 26;
-                        int y = (svcNavBtn.Height - 16) / 2;
-                        e.Graphics.DrawImage(warnIcon, x, y, 16, 16);
+                        int x = sidebarCollapsed ? svcNavBtn.Width - sz - 3 : svcNavBtn.Width - 26;
+                        int y = sidebarCollapsed ? 4 : (svcNavBtn.Height - sz) / 2;
+                        e.Graphics.DrawImage(warnIcon, x, y, sz, sz);
                     }
                 }
             };
@@ -583,14 +608,14 @@ namespace ZapretManager
                 if (pendingSelfUpdate != null)
                 {
                     e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                    int bounce = (int)Math.Round(Math.Abs(Math.Sin(updateBadgePhase)) * 5.0);
-                    int size = 16;
-                    int x = settingsNavBtn.Width - 26;
-                    int y = (settingsNavBtn.Height - size) / 2 - bounce + 2;
+                    int bounce = (int)Math.Round(Math.Abs(Math.Sin(updateBadgePhase)) * (sidebarCollapsed ? 3.0 : 5.0));
+                    int size = sidebarCollapsed ? 12 : 16;
+                    int x = sidebarCollapsed ? settingsNavBtn.Width - size - 3 : settingsNavBtn.Width - 26;
+                    int y = sidebarCollapsed ? (5 - bounce) : ((settingsNavBtn.Height - size) / 2 - bounce + 2);
                     using (SolidBrush br = new SolidBrush(Theme.Current.Accent))
                         e.Graphics.FillEllipse(br, x, y, size, size);
                     // Белая стрелка вверх внутри значка уведомления
-                    using (Pen pen = new Pen(Color.White, 1.7f)
+                    using (Pen pen = new Pen(Color.White, sidebarCollapsed ? 1.4f : 1.7f)
                     {
                         StartCap = System.Drawing.Drawing2D.LineCap.Round,
                         EndCap = System.Drawing.Drawing2D.LineCap.Round,
@@ -598,12 +623,15 @@ namespace ZapretManager
                     })
                     {
                         float cx = x + size / 2f;
-                        e.Graphics.DrawLine(pen, cx, y + 11.5f, cx, y + 4.5f);
+                        float topY = y + size * 0.27f;
+                        float botY = y + size * 0.72f;
+                        float wing = size * 0.2f;
+                        e.Graphics.DrawLine(pen, cx, botY, cx, topY);
                         e.Graphics.DrawLines(pen, new[]
                         {
-                            new PointF(cx - 3.2f, y + 7.4f),
-                            new PointF(cx, y + 4.3f),
-                            new PointF(cx + 3.2f, y + 7.4f)
+                            new PointF(cx - wing, topY + wing),
+                            new PointF(cx, topY),
+                            new PointF(cx + wing, topY + wing)
                         });
                     }
                 }
@@ -708,6 +736,86 @@ namespace ZapretManager
                 if (!navAnimTimer.Enabled) navAnimTimer.Start();
                 sidebarNavPanel.Invalidate(new Rectangle(0, 0, 10, sidebarNavPanel.Height));
             }
+        }
+
+        void SetSidebarCollapsed(bool collapsed, bool save = true)
+        {
+            sidebarCollapsed = collapsed;
+            if (save) Settings.SetBool("SidebarCollapsed", collapsed);
+
+            SuspendLayout();
+            try
+            {
+                sidebarPanel.Width = collapsed ? SidebarCollapsedWidth : SidebarExpandedWidth;
+
+                sidebarHeader.Height = collapsed ? 86 : 112;
+                pbBrand.Size = collapsed ? new Size(32, 32) : new Size(38, 38);
+                pbBrand.Location = collapsed ? new Point(16, 12) : new Point(16, 16);
+                lblBrandTitle.Visible = !collapsed;
+                lblBrandVer.Visible = !collapsed;
+                lblSideProbeSummary.Visible = !collapsed;
+
+                if (btnSidebarToggle != null)
+                {
+                    btnSidebarToggle.Text = collapsed ? "»" : "«";
+                    btnSidebarToggle.Size = collapsed ? new Size(32, 26) : new Size(26, 26);
+                    btnSidebarToggle.Location = collapsed ? new Point(16, 52) : new Point(SidebarExpandedWidth - 34, 16);
+                    if (sidebarTip != null)
+                        sidebarTip.SetToolTip(btnSidebarToggle, collapsed ? "Развернуть меню" : "Свернуть меню");
+                }
+
+                sidebarNavPanel.Padding = collapsed ? new Padding(8, 6, 8, 6) : new Padding(10, 6, 10, 6);
+                foreach (NavEntry e in navEntries)
+                {
+                    if (collapsed)
+                    {
+                        e.Button.Text = "";
+                        e.Button.ImageAlign = ContentAlignment.MiddleCenter;
+                        e.Button.TextImageRelation = TextImageRelation.Overlay;
+                        e.Button.Padding = new Padding(0);
+                        if (sidebarTip != null) sidebarTip.SetToolTip(e.Button, e.Title);
+                    }
+                    else
+                    {
+                        e.Button.Text = "   " + e.Title;
+                        e.Button.ImageAlign = ContentAlignment.MiddleLeft;
+                        e.Button.TextImageRelation = TextImageRelation.ImageBeforeText;
+                        e.Button.Padding = new Padding(12, 0, 8, 0);
+                        if (sidebarTip != null) sidebarTip.SetToolTip(e.Button, "");
+                    }
+                    e.Button.Invalidate();
+                }
+
+                if (catBox != null) catBox.Visible = !collapsed;
+
+                sidebarFooter.Height = collapsed ? 64 : 92;
+                btnSidePower.Location = collapsed ? new Point(13, 13) : new Point(12, 16);
+                lblSideStatus.Visible = !collapsed;
+                lblSideDetail.Visible = !collapsed;
+                UpdateSidebarPowerTooltip();
+            }
+            finally
+            {
+                ResumeLayout(true);
+                PerformLayout();
+            }
+
+            UpdateNavStyles();
+            if (particleOverlay != null) particleOverlay.SyncVisibility();
+        }
+
+        void UpdateSidebarPowerTooltip()
+        {
+            if (sidebarTip == null || btnSidePower == null) return;
+            if (!sidebarCollapsed)
+            {
+                sidebarTip.SetToolTip(btnSidePower, "");
+                return;
+            }
+            string detail = (lblSideDetail != null && lblSideDetail.Text.Length > 0)
+                ? " — " + lblSideDetail.Text.Replace("\n", " ")
+                : "";
+            sidebarTip.SetToolTip(btnSidePower, (lblSideStatus != null ? lblSideStatus.Text : "Обход") + detail);
         }
 
         // =================================================================
@@ -896,6 +1004,14 @@ namespace ZapretManager
             btnApplyFakes.Enabled = false;
             btnApplyFakes.Click += delegate { ApplyFakes(); };
             fakeCard.Controls.Add(btnApplyFakes);
+            fakeCard.Resize += delegate
+            {
+                int btnX = Math.Max(290, fakeCard.ClientSize.Width - btnApplyFakes.Width - 14);
+                btnApplyFakes.Location = new Point(btnX, 52);
+                int cbW = Math.Max(140, btnX - 108 - 12);
+                cmbFakeDiscord.Width = cbW;
+                cmbFakeGame.Width = cbW;
+            };
 
             // Карточка игрового фильтра
             Panel gameCard = RegisterCard(Theme.CreateCard(12));
@@ -957,6 +1073,11 @@ namespace ZapretManager
             btnGameApply.Enabled = false;
             btnGameApply.Click += delegate { ApplyGameFilter(); };
             gameCard.Controls.Add(btnGameApply);
+            gameCard.Resize += delegate
+            {
+                int btnX = Math.Max(314, gameCard.ClientSize.Width - btnGameApply.Width - 14);
+                btnGameApply.Location = new Point(btnX, 63);
+            };
 
             // Карточка IPSet
             Panel ipsetCard = RegisterCard(Theme.CreateCard(12));
@@ -985,6 +1106,12 @@ namespace ZapretManager
             btnIpsetUpdate.Size = new Size(200, 32);
             btnIpsetUpdate.Click += delegate { RunTask(Zapret.UpdateIpset, "Обновление IPSet"); };
             ipsetCard.Controls.Add(btnIpsetUpdate);
+            ipsetCard.Resize += delegate
+            {
+                int btnX = Math.Max(252, ipsetCard.ClientSize.Width - btnIpsetApply.Width - 14);
+                btnIpsetApply.Location = new Point(btnX, 36);
+                cmbIpset.Width = Math.Max(180, btnX - 12 - 10);
+            };
 
             rightCol.Controls.Add(fakeCard, 0, 0);
             rightCol.Controls.Add(gameCard, 0, 1);
@@ -1522,7 +1649,7 @@ namespace ZapretManager
             Panel cardTools = RegisterCard(Theme.CreateCard(14));
             cardTools.Dock = DockStyle.Top;
             cardTools.Height = 102;
-            cardTools.Controls.Add(RegisterPrimary(new Label { Text = "Системные инструменты и Discord", Font = new Font("Segoe UI Semibold", 10.2f), Location = new Point(14, 12), AutoSize = true }));
+            cardTools.Controls.Add(RegisterPrimary(new Label { Text = "Инструменты", Font = new Font("Segoe UI Semibold", 10.2f), Location = new Point(14, 12), AutoSize = true }));
 
             FlowLayoutPanel toolsFlow = new FlowLayoutPanel { Location = new Point(14, 44), Size = new Size(760, 44), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
             btnSvcDiag = RegisterButton(Theme.CreateButton("Диагностика"));
@@ -1989,6 +2116,13 @@ namespace ZapretManager
             sidebarHeader.BackColor = p.BgSidebar;
             sidebarNavPanel.BackColor = p.BgSidebar;
             sidebarFooter.BackColor = p.BgSidebar;
+            if (btnSidebarToggle != null)
+            {
+                btnSidebarToggle.BackColor = p.BgSidebar;
+                btnSidebarToggle.ForeColor = p.TextSecondary;
+                btnSidebarToggle.FlatAppearance.MouseOverBackColor = p.BgHover;
+                btnSidebarToggle.FlatAppearance.MouseDownBackColor = p.BgSelected;
+            }
 
             headerPanel.BackColor = p.BgMain;
             contentHost.BackColor = p.BgMain;
@@ -2263,6 +2397,7 @@ namespace ZapretManager
 
             lblBrandVer.Text = "Zapret: " + Zapret.LocalVersion;
             statusRight.Text = "Zapret: " + Zapret.LocalVersion;
+            UpdateSidebarPowerTooltip();
 
             if (tray != null)
             {
@@ -2347,10 +2482,12 @@ namespace ZapretManager
                 lblStrategyPath.Text = "Стратегии не найдены";
                 return;
             }
+            int totalKey = KeyTargets().Count;
             StrategyStatEntry st = StrategyStats.Get(s);
-            lblStrategyPath.Text = st != null && st.HasData
-                ? s + ".bat   •   " + st.FormatSummary()
-                : "Файл: " + s + ".bat";
+            string summary = st != null && st.HasData
+                ? st.FormatSummary(totalKey)
+                : ("0/" + totalKey + "  •  —");
+            lblStrategyPath.Text = s + ".bat   •   " + summary;
         }
 
         void RebuildTrayStrategiesMenu()
@@ -2372,14 +2509,16 @@ namespace ZapretManager
                 return;
             }
 
+            int totalKey = KeyTargets().Count;
             string active = Settings.Get("LastStrategy", "");
             foreach (string s in sorted)
             {
                 string stratName = s;
                 StrategyStatEntry stat = StrategyStats.Get(stratName);
-                string label = stat != null && stat.HasData
-                    ? stratName + "   [" + stat.FormatSummary() + "]"
-                    : stratName;
+                string summary = stat != null && stat.HasData
+                    ? stat.FormatSummary(totalKey)
+                    : ("0/" + totalKey + "  •  —");
+                string label = stratName + "   [" + summary + "]";
                 ToolStripMenuItem item = new ToolStripMenuItem(label)
                 {
                     Checked = string.Equals(stratName, active, StringComparison.OrdinalIgnoreCase)
@@ -2825,7 +2964,7 @@ namespace ZapretManager
                 if (good)
                 {
                     ok++;
-                    long m = r.PingOk && r.PingMs >= 0 ? r.PingMs : r.HttpMs;
+                    long m = EffectivePingMs(r);
                     if (m >= 0) { pingSum += m; pingCnt++; }
                 }
                 string g = r.Target.Group ?? "";
@@ -2963,7 +3102,7 @@ namespace ZapretManager
                                 else if (grp.StartsWith("YouTube", StringComparison.OrdinalIgnoreCase)) { ytTot++; if (g) ytOk++; }
                                 if (g)
                                 {
-                                    long m = r.PingOk && r.PingMs >= 0 ? r.PingMs : r.HttpMs;
+                                    long m = EffectivePingMs(r);
                                     if (m >= 0) { sumMs += m; msCnt++; }
                                 }
                             }
@@ -4084,6 +4223,7 @@ namespace ZapretManager
             if (catOverlay != null) catOverlay.Dispose();
             CloseProbeDetailPopup();
             CloseCompareDetailPopup();
+            if (sidebarTip != null) { sidebarTip.Dispose(); sidebarTip = null; }
             if (navAnimTimer != null) navAnimTimer.Dispose();
             if (updateBadgeTimer != null) { updateBadgeTimer.Stop(); updateBadgeTimer.Dispose(); }
             if (toasts != null) toasts.Dispose();
