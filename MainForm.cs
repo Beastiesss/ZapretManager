@@ -49,7 +49,6 @@ namespace ZapretManager
         Label lblBrandVer;
         Label lblSideProbeSummary;
         ParticleHostPanel sidebarNavPanel;
-        Panel navIndicator;
         System.Windows.Forms.Timer navAnimTimer;
         float navIndicatorY = 14f;
         float navIndicatorTargetY = 14f;
@@ -75,7 +74,10 @@ namespace ZapretManager
         readonly List<NavEntry> navEntries = new List<NavEntry>();
         int currentPageIndex = 0;
 
-        // ---------- страница 0: Обход ----------
+        readonly Stopwatch navAnimClock = new Stopwatch();
+        long navAnimLastTicks;
+        HelpTooltipPopup probeDetailPopup;
+        string probeDetailLastKey;
         Panel pageBypass;
         AnimatedPowerButton btnHeroPower;
         Label lblHeroStatus;
@@ -268,7 +270,7 @@ namespace ZapretManager
             HandleCreated += delegate { Theme.ApplyTitleBar(this, Theme.Current); };
             Load += OnFormLoad;
             FormClosing += OnFormClosing;
-            Resize += delegate { if (WindowState == FormWindowState.Minimized) HideToTray(); };
+            Resize += delegate { if (particleOverlay != null) particleOverlay.SyncVisibility(); };
 
             ApplyTheme();
             SwitchPage(Zapret.HasActiveVersion ? 0 : 3);
@@ -420,23 +422,46 @@ namespace ZapretManager
             sidebarFooter.Controls.Add(lblSideDetail);
 
             sidebarNavPanel = new ParticleHostPanel { Dock = DockStyle.Fill, Padding = new Padding(10, 6, 10, 6), AutoScroll = true };
-            navIndicator = new Panel { Size = new Size(3, 24), Location = new Point(4, 15), BackColor = Theme.Current.Accent };
-            sidebarNavPanel.Controls.Add(navIndicator);
-            navAnimTimer = new System.Windows.Forms.Timer { Interval = 16 };
+            sidebarNavPanel.Paint += delegate(object s, PaintEventArgs e)
+            {
+                if (currentPageIndex < 0 || currentPageIndex >= navEntries.Count) return;
+                e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                using (SolidBrush br = new SolidBrush(Theme.Current.Accent))
+                {
+                    float y = navIndicatorY;
+                    using (System.Drawing.Drawing2D.GraphicsPath gp = new System.Drawing.Drawing2D.GraphicsPath())
+                    {
+                        float x = 3f, w = 3.2f, h = 24f, r = 1.5f;
+                        gp.AddArc(x, y, r * 2f, r * 2f, 180, 90);
+                        gp.AddArc(x + w - r * 2f, y, r * 2f, r * 2f, 270, 90);
+                        gp.AddArc(x + w - r * 2f, y + h - r * 2f, r * 2f, r * 2f, 0, 90);
+                        gp.AddArc(x, y + h - r * 2f, r * 2f, r * 2f, 90, 90);
+                        gp.CloseFigure();
+                        e.Graphics.FillPath(br, gp);
+                    }
+                }
+            };
+            navAnimTimer = new System.Windows.Forms.Timer { Interval = 8 }; // ~120 FPS без MoveWindow
             navAnimTimer.Tick += delegate
             {
+                long now = navAnimClock.ElapsedTicks;
+                double dt = (double)(now - navAnimLastTicks) / Stopwatch.Frequency;
+                navAnimLastTicks = now;
+                if (dt <= 0.0 || dt > 0.08) dt = 1.0 / 120.0;
+
                 float diff = navIndicatorTargetY - navIndicatorY;
-                if (Math.Abs(diff) < 0.6f)
+                if (Math.Abs(diff) < 0.35f)
                 {
                     navIndicatorY = navIndicatorTargetY;
-                    navIndicator.Top = (int)Math.Round(navIndicatorY);
                     navAnimTimer.Stop();
+                    navAnimClock.Stop();
                 }
                 else
                 {
-                    navIndicatorY += diff * 0.28f;
-                    navIndicator.Top = (int)Math.Round(navIndicatorY);
+                    float k = (float)(1.0 - Math.Exp(-24.0 * dt));
+                    navIndicatorY += diff * k;
                 }
+                sidebarNavPanel.Invalidate(new Rectangle(0, 0, 10, sidebarNavPanel.Height));
             };
 
             catBox = new CatBoxControl { Dock = DockStyle.Bottom, Height = 104 };
@@ -654,17 +679,26 @@ namespace ZapretManager
                 e.Button.BackColor = active ? p.BgSelected : p.BgSidebar;
                 e.Button.ForeColor = active ? p.Accent : p.TextSecondary;
                 e.Button.FlatAppearance.MouseOverBackColor = active ? p.BgSelected : p.BgHover;
+                e.Button.FlatAppearance.BorderSize = active ? 1 : 0;
+                e.Button.FlatAppearance.BorderColor = p.Accent;
                 Image old = e.Button.Image;
                 e.Button.Image = AppIcons.RenderGlyph(e.Icon, 18, active ? p.Accent : p.TextSecondary);
                 if (old != null) old.Dispose();
             }
-            if (navIndicator != null && currentPageIndex >= 0 && currentPageIndex < navEntries.Count)
+            if (sidebarNavPanel != null && currentPageIndex >= 0 && currentPageIndex < navEntries.Count)
             {
                 Button activeBtn = navEntries[currentPageIndex].Button;
-                navIndicator.BackColor = p.Accent;
-                navIndicator.BringToFront();
-                navIndicatorTargetY = activeBtn.Top + (activeBtn.Height - navIndicator.Height) / 2f;
+                float newTarget = activeBtn.Top + (activeBtn.Height - 24f) / 2f;
+                if (navIndicatorY <= 0.01f && navIndicatorTargetY <= 0.01f)
+                    navIndicatorY = newTarget;
+                navIndicatorTargetY = newTarget;
+                if (!navAnimClock.IsRunning)
+                {
+                    navAnimClock.Restart();
+                    navAnimLastTicks = 0;
+                }
                 if (!navAnimTimer.Enabled) navAnimTimer.Start();
+                sidebarNavPanel.Invalidate(new Rectangle(0, 0, 10, sidebarNavPanel.Height));
             }
         }
 
@@ -1058,6 +1092,8 @@ namespace ZapretManager
             lvProbe.Columns.Add("HTTPS", 98);
             lvProbe.Columns.Add("Детали", 180);
             Theme.ConfigureThemedListView(lvProbe);
+            lvProbe.MouseMove += OnProbeListMouseMove;
+            lvProbe.MouseLeave += delegate { CloseProbeDetailPopup(); };
             inputControls.Add(lvProbe);
             probeWrap.Controls.Add(lvProbe);
 
@@ -1264,15 +1300,9 @@ namespace ZapretManager
             btnVerAddFolder.Margin = new Padding(0, 0, 8, 0);
             btnVerAddFolder.Click += delegate { AddVersionFromFolder(); };
 
-            HelpBadgeControl verAddHelp = new HelpBadgeControl(flowsealHelpTitle, flowsealHelpBody)
-            {
-                Margin = new Padding(4, 7, 0, 0)
-            };
-
             btnRow.Controls.Add(btnVerAutoUpdate);
             btnRow.Controls.Add(btnVerAddArchive);
             btnRow.Controls.Add(btnVerAddFolder);
-            btnRow.Controls.Add(verAddHelp);
             topCard.Controls.Add(btnRow);
 
             pbUpdate = new ProgressBar
@@ -2534,6 +2564,104 @@ namespace ZapretManager
             });
         }
 
+        static long EffectivePingMs(ProbeResult r)
+        {
+            if (r == null) return -1;
+            // Если ICMP вернул 0–2 мс (локальный TUN/VPN/Xray) — берём реальную HTTPS-задержку
+            if (r.HttpOk && r.HttpMs > 0 && (!r.PingOk || r.PingMs <= 2))
+                return r.HttpMs;
+            if (r.PingOk && r.PingMs > 0)
+                return r.PingMs;
+            if (r.HttpOk && r.HttpMs >= 0)
+                return r.HttpMs;
+            return r.PingOk ? r.PingMs : -1;
+        }
+
+        void CloseProbeDetailPopup()
+        {
+            probeDetailLastKey = null;
+            if (probeDetailPopup != null)
+            {
+                try { probeDetailPopup.Close(); probeDetailPopup.Dispose(); } catch { }
+                probeDetailPopup = null;
+            }
+        }
+
+        static void ExplainProbeDetail(string detail, out string title, out string body)
+        {
+            string d = (detail ?? "").Trim();
+            string low = d.ToLowerInvariant();
+            title = d;
+
+            if (low.Contains("200"))
+                body = "Сервер ответил успешно (200 OK). Соединение проходит свободно, блокировок нет.";
+            else if (low.Contains("204"))
+                body = "Сервер ответил успешно (204 No Content). Для служебных адресов проверки подключения это нормальный рабочий ответ.";
+            else if (low.Contains("301") || low.Contains("302") || low.Contains("307") || low.Contains("308"))
+                body = "Сервер перенаправил запрос (HTTP-редирект). Это значит, что соединение успешно дошло до сервера и обход работает.";
+            else if (low.Contains("403"))
+                body = "Сервер доступен и ответил (403 Forbidden — прямой доступ к корневой странице закрыт самим сервисом).\n\nДля CDN и API-доменов Discord/YouTube это абсолютно нормально и означает, что обход работает.";
+            else if (low.Contains("404"))
+                body = "Сервер доступен и ответил (404 Not Found — на корневом адресе нет веб-страницы).\n\nДля Gateway и API-серверов Discord это нормальный рабочий ответ — соединение не блокируется.";
+            else if (low.Contains("400") || low.Contains("405"))
+                body = "Сервер доступен и ответил на HTTPS-запрос (400/405). Соединение установлено, обход работает.";
+            else if (low.Contains("429"))
+                body = "Сервер доступен, но временно ограничил частоту проверок (429 Too Many Requests). Блокировки нет.";
+            else if (low.Contains("500") || low.Contains("502") || low.Contains("503") || low.Contains("504"))
+                body = "Соединение дошло до сервера, но на стороне самого сервиса временная ошибка (5xx).";
+            else if (low.Contains("таймаут") || low.Contains("timeout") || low.Contains("timed out"))
+                body = "Сервер не ответил за отведённое время. Вероятна блокировка DPI или провайдера — попробуйте другую стратегию на вкладке «Обход».";
+            else if (low.Contains("tls") || low.Contains("ssl") || low.Contains("reset") || low.Contains("сброш") || low.Contains("eof") || low.Contains("closed"))
+                body = "Соединение разорвано на этапе HTTPS/TLS-рукопожатия — типичный признак DPI-блокировки.\n\nЗапустите «Сравнить стратегии» или выберите другой конфиг.";
+            else if (low.Contains("dns") || low.Contains("host") || low.Contains("неизвест"))
+                body = "Не удалось разрешить доменное имя через DNS. Проверьте интернет-соединение или настройки DNS.";
+            else if (low.Contains("ping") || low.Contains("пинг"))
+                body = "Проверка доступности узла по протоколу ICMP (Ping).";
+            else
+                body = "Результат проверки подключения к узлу: " + d + ". Если строка подсвечена красным — узел недоступен, попробуйте другую стратегию.";
+        }
+
+        void OnProbeListMouseMove(object sender, MouseEventArgs e)
+        {
+            if (lvProbe == null || lvProbe.IsDisposed) return;
+            ListViewHitTestInfo hit = lvProbe.HitTest(e.Location);
+            if (hit.Item == null || hit.SubItem == null || hit.Item.SubItems.Count < 6 || hit.SubItem != hit.Item.SubItems[5])
+            {
+                CloseProbeDetailPopup();
+                return;
+            }
+
+            string detail = (hit.SubItem.Text ?? "").Trim();
+            if (detail.Length == 0 || detail == "…" || detail == "—")
+            {
+                CloseProbeDetailPopup();
+                return;
+            }
+
+            string key = hit.Item.Text + "|" + detail;
+            if (probeDetailLastKey == key && probeDetailPopup != null && !probeDetailPopup.IsDisposed)
+                return;
+
+            CloseProbeDetailPopup();
+            probeDetailLastKey = key;
+
+            string title, body;
+            ExplainProbeDetail(detail, out title, out body);
+            probeDetailPopup = new HelpTooltipPopup(hit.Item.Text + " — " + title, body);
+
+            Rectangle cell = hit.SubItem.Bounds;
+            Point pt = lvProbe.PointToScreen(new Point(cell.Left, cell.Bottom + 4));
+            Rectangle wa = Screen.FromControl(lvProbe).WorkingArea;
+            int x = Math.Max(wa.Left + 8, Math.Min(pt.X, wa.Right - probeDetailPopup.Width - 8));
+            int y = pt.Y;
+            if (y + probeDetailPopup.Height > wa.Bottom - 8)
+                y = lvProbe.PointToScreen(new Point(cell.Left, cell.Top)).Y - probeDetailPopup.Height - 4;
+            if (y < wa.Top + 8) y = wa.Top + 8;
+
+            probeDetailPopup.Location = new Point(x, y);
+            probeDetailPopup.Show();
+        }
+
         void TickLivePing()
         {
             if (IsDisposed || !Visible || WindowState == FormWindowState.Minimized) return;
@@ -2559,7 +2687,7 @@ namespace ZapretManager
                     foreach (ProbeResult r in res)
                     {
                         bool good = ProbeReachable(r);
-                        long ms = r.PingOk && r.PingMs >= 0 ? r.PingMs : r.HttpMs;
+                        long ms = EffectivePingMs(r);
                         if (r.Target.Name == "DiscordMain") { dcOk = good; dcMs = ms; }
                         else if (r.Target.Name == "YouTubeWeb") { ytOk = good; ytMs = ms; }
                     }
@@ -2649,7 +2777,7 @@ namespace ZapretManager
                     if (r.Target.Name == "DiscordMain")
                     {
                         dcOk = good;
-                        dcMs = r.PingOk ? r.PingMs : r.HttpMs;
+                        dcMs = EffectivePingMs(r);
                     }
                     if (r.Target.Name == "DiscordMain" || r.Target.Name == "DiscordCDN") { if (!good) discordBad = true; }
                 }
@@ -2661,7 +2789,7 @@ namespace ZapretManager
                     if (r.Target.Name == "YouTubeWeb")
                     {
                         ytOk = good;
-                        ytMs = r.PingOk ? r.PingMs : r.HttpMs;
+                        ytMs = EffectivePingMs(r);
                     }
                     if (r.Target.Name == "YouTubeWeb") { if (!good) googleBad = true; }
                 }
@@ -3614,6 +3742,7 @@ namespace ZapretManager
             if (updateCts != null) updateCts.Cancel();
             if (particleOverlay != null) particleOverlay.Dispose();
             if (catOverlay != null) catOverlay.Dispose();
+            CloseProbeDetailPopup();
             if (navAnimTimer != null) navAnimTimer.Dispose();
             if (updateBadgeTimer != null) { updateBadgeTimer.Stop(); updateBadgeTimer.Dispose(); }
             if (toasts != null) toasts.Dispose();
