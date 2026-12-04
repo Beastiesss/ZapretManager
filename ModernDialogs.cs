@@ -724,18 +724,11 @@ namespace ZapretManager
         void OpenCustomColorDialog()
         {
             Color cur = selectedAccent ?? Theme.DefaultAccentFor(selectedMode);
-            using (ColorDialog dlg = new ColorDialog
-            {
-                AllowFullOpen = true,
-                FullOpen = true,
-                AnyColor = true,
-                SolidColorOnly = true,
-                Color = cur
-            })
+            using (ModernColorPickerDialog dlg = new ModernColorPickerDialog(this, cur))
             {
                 if (dlg.ShowDialog(this) == DialogResult.OK)
                 {
-                    selectedAccent = dlg.Color;
+                    selectedAccent = dlg.SelectedColor;
                     Invalidate();
                 }
             }
@@ -1276,6 +1269,401 @@ namespace ZapretManager
                 animTimer.Dispose();
                 clock.Stop();
                 if (blurredBackdrop != null) blurredBackdrop.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+    }
+
+    /// <summary>
+    /// Современная темизируемая палитра выбора цвета (HSV-квадрат + полоса оттенка + HEX/RGB)
+    /// в едином стиле Zapret Manager, заменяющая системный Win32 ColorDialog.
+    /// </summary>
+    public sealed class ModernColorPickerDialog : Form
+    {
+        float hue; // 0..360
+        float sat; // 0..1
+        float val; // 0..1
+        int dragMode; // 0=none, 1=SV box, 2=Hue bar
+        bool closeHovered;
+        bool cancelHovered;
+        bool okHovered;
+        bool suppressHex;
+
+        Bitmap svBitmap;
+        Bitmap hueBitmap;
+        float svCachedHue = -1f;
+
+        readonly Rectangle closeRect;
+        readonly Rectangle svRect;
+        readonly Rectangle hueRect;
+        readonly Rectangle previewRect;
+        readonly Rectangle cancelRect;
+        readonly Rectangle okRect;
+        readonly TextBox txtHex;
+
+        public Color SelectedColor { get { return HsvToColor(hue, sat, val); } }
+
+        public ModernColorPickerDialog(Form owner, Color initialColor)
+        {
+            ColorToHsv(initialColor, out hue, out sat, out val);
+
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.CenterParent;
+            ClientSize = new Size(304, 344);
+            DoubleBuffered = true;
+            KeyPreview = true;
+            Owner = owner;
+
+            closeRect = new Rectangle(ClientSize.Width - 36, 12, 24, 24);
+            svRect = new Rectangle(18, 48, 268, 162);
+            hueRect = new Rectangle(18, 222, 268, 16);
+            previewRect = new Rectangle(18, 250, 44, 32);
+            cancelRect = new Rectangle(18, 296, 126, 32);
+            okRect = new Rectangle(160, 296, 126, 32);
+
+            ThemePalette p = Theme.Current;
+            BackColor = p.BgMain;
+
+            txtHex = new TextBox
+            {
+                Location = new Point(74, 255),
+                Size = new Size(92, 24),
+                Font = new Font("Consolas", 9.6f, FontStyle.Bold),
+                BorderStyle = BorderStyle.FixedSingle,
+                BackColor = p.BgInput,
+                ForeColor = p.TextPrimary,
+                MaxLength = 7,
+                Text = Theme.ToHex(initialColor)
+            };
+            txtHex.TextChanged += OnHexChanged;
+            Controls.Add(txtHex);
+
+            BuildHueBitmap();
+            RebuildSvBitmap();
+
+            KeyDown += delegate(object s, KeyEventArgs e)
+            {
+                if (e.KeyCode == Keys.Escape) { DialogResult = DialogResult.Cancel; Close(); }
+                else if (e.KeyCode == Keys.Enter) { DialogResult = DialogResult.OK; Close(); }
+            };
+            MouseDown += OnPickerMouseDown;
+            MouseMove += OnPickerMouseMove;
+            MouseUp += OnPickerMouseUp;
+        }
+
+        void OnHexChanged(object sender, EventArgs e)
+        {
+            if (suppressHex) return;
+            string s = (txtHex.Text ?? "").Trim();
+            if (s.StartsWith("#")) s = s.Substring(1);
+            if (s.Length != 6) return;
+            int rgb;
+            if (!int.TryParse(s, System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out rgb))
+                return;
+            Color c = Color.FromArgb((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
+            ColorToHsv(c, out hue, out sat, out val);
+            RebuildSvBitmap();
+            Invalidate();
+        }
+
+        void SyncHexBox()
+        {
+            suppressHex = true;
+            try { txtHex.Text = Theme.ToHex(SelectedColor); }
+            finally { suppressHex = false; }
+        }
+
+        void OnPickerMouseDown(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left) return;
+            if (closeRect.Contains(e.Location) || cancelRect.Contains(e.Location))
+            {
+                DialogResult = DialogResult.Cancel;
+                Close();
+                return;
+            }
+            if (okRect.Contains(e.Location))
+            {
+                DialogResult = DialogResult.OK;
+                Close();
+                return;
+            }
+            if (svRect.Contains(e.Location))
+            {
+                dragMode = 1;
+                Capture = true;
+                UpdateSvFromPoint(e.Location);
+                return;
+            }
+            if (Rectangle.Inflate(hueRect, 4, 6).Contains(e.Location))
+            {
+                dragMode = 2;
+                Capture = true;
+                UpdateHueFromX(e.X);
+                return;
+            }
+        }
+
+        void OnPickerMouseMove(object sender, MouseEventArgs e)
+        {
+            if (dragMode == 1) { UpdateSvFromPoint(e.Location); return; }
+            if (dragMode == 2) { UpdateHueFromX(e.X); return; }
+
+            bool nClose = closeRect.Contains(e.Location);
+            bool nCancel = cancelRect.Contains(e.Location);
+            bool nOk = okRect.Contains(e.Location);
+            bool overTrack = svRect.Contains(e.Location) || Rectangle.Inflate(hueRect, 4, 6).Contains(e.Location);
+
+            if (nClose != closeHovered || nCancel != cancelHovered || nOk != okHovered)
+            {
+                closeHovered = nClose;
+                cancelHovered = nCancel;
+                okHovered = nOk;
+                Invalidate();
+            }
+            Cursor = (nClose || nCancel || nOk || overTrack) ? Cursors.Hand : Cursors.Default;
+        }
+
+        void OnPickerMouseUp(object sender, MouseEventArgs e)
+        {
+            if (dragMode != 0)
+            {
+                dragMode = 0;
+                Capture = false;
+            }
+        }
+
+        void UpdateSvFromPoint(Point pt)
+        {
+            sat = Math.Max(0f, Math.Min(1f, (float)(pt.X - svRect.Left) / svRect.Width));
+            val = Math.Max(0f, Math.Min(1f, 1f - (float)(pt.Y - svRect.Top) / svRect.Height));
+            SyncHexBox();
+            Invalidate();
+        }
+
+        void UpdateHueFromX(int x)
+        {
+            float t = Math.Max(0f, Math.Min(1f, (float)(x - hueRect.Left) / hueRect.Width));
+            hue = t * 359.9f;
+            RebuildSvBitmap();
+            SyncHexBox();
+            Invalidate();
+        }
+
+        void BuildHueBitmap()
+        {
+            if (hueBitmap != null) hueBitmap.Dispose();
+            hueBitmap = new Bitmap(hueRect.Width, hueRect.Height, PixelFormat.Format24bppRgb);
+            for (int x = 0; x < hueRect.Width; x++)
+            {
+                float h = (float)x / Math.Max(1, hueRect.Width - 1) * 359.9f;
+                Color c = HsvToColor(h, 1f, 1f);
+                for (int y = 0; y < hueRect.Height; y++)
+                    hueBitmap.SetPixel(x, y, c);
+            }
+        }
+
+        void RebuildSvBitmap()
+        {
+            if (svBitmap != null && Math.Abs(svCachedHue - hue) < 0.25f) return;
+            svCachedHue = hue;
+            if (svBitmap != null) svBitmap.Dispose();
+
+            int w = svRect.Width, h = svRect.Height;
+            svBitmap = new Bitmap(w, h, PixelFormat.Format24bppRgb);
+            Color pure = HsvToColor(hue, 1f, 1f);
+
+            BitmapData bd = svBitmap.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format24bppRgb);
+            try
+            {
+                int stride = bd.Stride;
+                byte[] buf = new byte[stride * h];
+                for (int y = 0; y < h; y++)
+                {
+                    float v = 1f - (float)y / Math.Max(1, h - 1);
+                    int rowOff = y * stride;
+                    for (int x = 0; x < w; x++)
+                    {
+                        float s = (float)x / Math.Max(1, w - 1);
+                        float r = (1f - s + s * (pure.R / 255f)) * v;
+                        float g = (1f - s + s * (pure.G / 255f)) * v;
+                        float b = (1f - s + s * (pure.B / 255f)) * v;
+                        int off = rowOff + x * 3;
+                        buf[off] = (byte)Math.Max(0, Math.Min(255, (int)(b * 255f + 0.5f)));
+                        buf[off + 1] = (byte)Math.Max(0, Math.Min(255, (int)(g * 255f + 0.5f)));
+                        buf[off + 2] = (byte)Math.Max(0, Math.Min(255, (int)(r * 255f + 0.5f)));
+                    }
+                }
+                Marshal.Copy(buf, 0, bd.Scan0, buf.Length);
+            }
+            finally
+            {
+                svBitmap.UnlockBits(bd);
+            }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            ThemePalette p = Theme.Current;
+            Color cur = SelectedColor;
+
+            g.Clear(p.BgMain);
+            using (Pen border = new Pen(p.Border, 1.5f))
+                g.DrawRectangle(border, 0.5f, 0.5f, ClientSize.Width - 1.5f, ClientSize.Height - 1.5f);
+
+            // Заголовок и крестик
+            using (Font tf = new Font("Segoe UI Semibold", 10.5f))
+                TextRenderer.DrawText(g, "Палитра цвета", tf, new Point(18, 14), p.TextPrimary);
+
+            if (closeHovered)
+            {
+                using (SolidBrush hb = new SolidBrush(p.BgHover))
+                    g.FillEllipse(hb, closeRect);
+            }
+            using (Pen xp = new Pen(closeHovered ? p.TextPrimary : p.TextSecondary, 1.6f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            {
+                int xm = closeRect.X + closeRect.Width / 2;
+                int ym = closeRect.Y + closeRect.Height / 2;
+                g.DrawLine(xp, xm - 4, ym - 4, xm + 4, ym + 4);
+                g.DrawLine(xp, xm + 4, ym - 4, xm - 4, ym + 4);
+            }
+
+            // 2D HSV-квадрат
+            using (GraphicsPath svPath = RoundedRect(svRect, 7f))
+            {
+                Region prevClip = g.Clip;
+                g.SetClip(svPath, CombineMode.Intersect);
+                if (svBitmap != null) g.DrawImageUnscaled(svBitmap, svRect.Location);
+                g.Clip = prevClip;
+                using (Pen bp = new Pen(p.Border, 1f))
+                    g.DrawPath(bp, svPath);
+            }
+
+            // Прицел на SV-квадрате
+            float cx = svRect.Left + sat * svRect.Width;
+            float cy = svRect.Top + (1f - val) * svRect.Height;
+            using (Pen outer = new Pen(Color.FromArgb(180, 0, 0, 0), 2.2f))
+            using (Pen inner = new Pen(Color.White, 1.8f))
+            {
+                g.DrawEllipse(outer, cx - 6.5f, cy - 6.5f, 13f, 13f);
+                g.DrawEllipse(inner, cx - 5.5f, cy - 5.5f, 11f, 11f);
+            }
+
+            // Полоса Hue
+            using (GraphicsPath hPath = RoundedRect(hueRect, 7f))
+            {
+                Region prevClip = g.Clip;
+                g.SetClip(hPath, CombineMode.Intersect);
+                if (hueBitmap != null) g.DrawImageUnscaled(hueBitmap, hueRect.Location);
+                g.Clip = prevClip;
+                using (Pen bp = new Pen(p.Border, 1f))
+                    g.DrawPath(bp, hPath);
+            }
+            float hx = hueRect.Left + (hue / 359.9f) * hueRect.Width;
+            float hy = hueRect.Top + hueRect.Height / 2f;
+            using (SolidBrush hb = new SolidBrush(HsvToColor(hue, 1f, 1f)))
+            using (Pen hring = new Pen(Color.White, 2.2f))
+            using (Pen hsh = new Pen(Color.FromArgb(130, 0, 0, 0), 1f))
+            {
+                g.FillEllipse(hb, hx - 7f, hy - 7f, 14f, 14f);
+                g.DrawEllipse(hring, hx - 7f, hy - 7f, 14f, 14f);
+                g.DrawEllipse(hsh, hx - 8f, hy - 8f, 16f, 16f);
+            }
+
+            // Предпросмотр выбранного цвета + RGB-подпись справа от HEX
+            using (GraphicsPath prPath = RoundedRect(previewRect, 7f))
+            {
+                using (SolidBrush prBr = new SolidBrush(cur))
+                    g.FillPath(prBr, prPath);
+                using (Pen prPen = new Pen(p.Border, 1f))
+                    g.DrawPath(prPen, prPath);
+            }
+            string rgbText = string.Format("RGB: {0}, {1}, {2}", cur.R, cur.G, cur.B);
+            using (Font rf = new Font("Segoe UI", 8.2f))
+                TextRenderer.DrawText(g, rgbText, rf,
+                    new Rectangle(174, 250, 114, 32), p.TextSecondary,
+                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+
+            // Кнопка «Отмена»
+            using (GraphicsPath cp = RoundedRect(cancelRect, 7f))
+            {
+                using (SolidBrush cb = new SolidBrush(cancelHovered ? p.BgHover : p.BgCard))
+                    g.FillPath(cb, cp);
+                using (Pen cpen = new Pen(p.Border, 1f))
+                    g.DrawPath(cpen, cp);
+            }
+            using (Font bf = new Font("Segoe UI Semibold", 9f))
+                TextRenderer.DrawText(g, "Отмена", bf, cancelRect, p.TextPrimary,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+
+            // Кнопка «Выбрать» в текущем выбранном цвете
+            float lum = (0.299f * cur.R + 0.587f * cur.G + 0.114f * cur.B) / 255f;
+            Color okText = lum > 0.65f ? Color.FromArgb(15, 23, 42) : Color.White;
+            Color okFill = okHovered ? ControlPaint.Light(cur, 0.1f) : cur;
+            using (GraphicsPath op = RoundedRect(okRect, 7f))
+            using (SolidBrush ob = new SolidBrush(okFill))
+                g.FillPath(ob, op);
+            using (Font bf = new Font("Segoe UI Semibold", 9f))
+                TextRenderer.DrawText(g, "Выбрать", bf, okRect, okText,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+        }
+
+        static GraphicsPath RoundedRect(RectangleF r, float radius)
+        {
+            GraphicsPath p = new GraphicsPath();
+            float d = radius * 2f;
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
+        }
+
+        static Color HsvToColor(float h, float s, float v)
+        {
+            h = ((h % 360f) + 360f) % 360f;
+            float c = v * s;
+            float x = c * (1f - Math.Abs((h / 60f) % 2f - 1f));
+            float m = v - c;
+            float r = 0, g = 0, b = 0;
+            if (h < 60f) { r = c; g = x; }
+            else if (h < 120f) { r = x; g = c; }
+            else if (h < 180f) { g = c; b = x; }
+            else if (h < 240f) { g = x; b = c; }
+            else if (h < 300f) { r = x; b = c; }
+            else { r = c; b = x; }
+            return Color.FromArgb(
+                Math.Max(0, Math.Min(255, (int)Math.Round((r + m) * 255f))),
+                Math.Max(0, Math.Min(255, (int)Math.Round((g + m) * 255f))),
+                Math.Max(0, Math.Min(255, (int)Math.Round((b + m) * 255f))));
+        }
+
+        static void ColorToHsv(Color c, out float h, out float s, out float v)
+        {
+            float r = c.R / 255f, g = c.G / 255f, b = c.B / 255f;
+            float max = Math.Max(r, Math.Max(g, b));
+            float min = Math.Min(r, Math.Min(g, b));
+            float d = max - min;
+            v = max;
+            s = max <= 0.0001f ? 0f : d / max;
+            if (d <= 0.0001f) h = 0f;
+            else if (max == r) h = 60f * (((g - b) / d) % 6f);
+            else if (max == g) h = 60f * (((b - r) / d) + 2f);
+            else h = 60f * (((r - g) / d) + 4f);
+            if (h < 0f) h += 360f;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                if (svBitmap != null) svBitmap.Dispose();
+                if (hueBitmap != null) hueBitmap.Dispose();
             }
             base.Dispose(disposing);
         }
