@@ -45,6 +45,12 @@ namespace ZapretManager
         const int SidebarExpandedWidth = 228;
         const int SidebarCollapsedWidth = 64;
         bool sidebarCollapsed;
+        bool sidebarTextShown = true;
+        float sidebarCurWidth = SidebarExpandedWidth;
+        float sidebarTargetWidth = SidebarExpandedWidth;
+        System.Windows.Forms.Timer sidebarAnimTimer;
+        readonly Stopwatch sidebarAnimClock = new Stopwatch();
+        long sidebarAnimLastTicks;
         Button btnSidebarToggle;
         ToolTip sidebarTip;
         ParticleHostPanel sidebarPanel;
@@ -149,6 +155,7 @@ namespace ZapretManager
         Label lblServiceDetails;
         Button btnSvcInstall, btnSvcRestart, btnSvcStop, btnSvcRemove, btnSvcRefresh;
         Label lblConflictsStatus;
+        FlowLayoutPanel conflictsChipsPanel;
         Button btnConflictsScan, btnConflictsUnload, btnConflictsIgnore;
         List<ConflictItem> lastConflicts = new List<ConflictItem>();
         bool conflictsIgnoredThisSession;
@@ -285,7 +292,7 @@ namespace ZapretManager
 
             ApplyTheme();
             if (Settings.GetBool("SidebarCollapsed", false))
-                SetSidebarCollapsed(true, save: false);
+                SetSidebarCollapsed(true, save: false, animate: false);
             SwitchPage(Zapret.HasActiveVersion ? 0 : 3);
         }
 
@@ -443,7 +450,7 @@ namespace ZapretManager
             sidebarHeader.Controls.Add(btnSidebarToggle);
             sidebarHeader.Controls.Add(lblSideProbeSummary);
 
-            sidebarFooter = new ParticleHostPanel { Dock = DockStyle.Bottom, Height = 92, Padding = new Padding(12), Cursor = Cursors.Hand };
+            sidebarFooter = new ParticleHostPanel { Dock = DockStyle.Bottom, Height = 92, Padding = new Padding(12) };
             btnSidePower = new AnimatedPowerButton
             {
                 Location = new Point(12, 16),
@@ -455,8 +462,7 @@ namespace ZapretManager
                 Font = new Font("Segoe UI Semibold", 9.5f),
                 Location = new Point(56, 15),
                 Size = new Size(160, 20),
-                BackColor = Color.Transparent,
-                Cursor = Cursors.Hand
+                BackColor = Color.Transparent
             });
             lblSideDetail = RegisterSecondary(new Label
             {
@@ -464,14 +470,10 @@ namespace ZapretManager
                 Font = new Font("Segoe UI", 8.2f),
                 Location = new Point(56, 36),
                 Size = new Size(160, 44),
-                BackColor = Color.Transparent,
-                Cursor = Cursors.Hand
+                BackColor = Color.Transparent
             });
-            EventHandler toggleClick = delegate { ToggleBypassQuick(); };
-            sidebarFooter.Click += toggleClick;
-            btnSidePower.Click += toggleClick;
-            lblSideStatus.Click += toggleClick;
-            lblSideDetail.Click += toggleClick;
+            // Обход переключается строго по нажатию на кнопку питания, чтобы клик по фону сайдбара не запускал обход случайно
+            btnSidePower.Click += delegate { ToggleBypassQuick(); };
             sidebarFooter.Controls.Add(btnSidePower);
             sidebarFooter.Controls.Add(lblSideStatus);
             sidebarFooter.Controls.Add(lblSideDetail);
@@ -761,22 +763,114 @@ namespace ZapretManager
             }
         }
 
-        void SetSidebarCollapsed(bool collapsed, bool save = true)
+        void SetSidebarCollapsed(bool collapsed, bool save = true, bool animate = true)
         {
             sidebarCollapsed = collapsed;
             if (save) Settings.SetBool("SidebarCollapsed", collapsed);
 
+            sidebarTargetWidth = collapsed ? SidebarCollapsedWidth : SidebarExpandedWidth;
+            if (!animate || !IsHandleCreated)
+            {
+                if (sidebarAnimTimer != null) sidebarAnimTimer.Stop();
+                sidebarCurWidth = sidebarTargetWidth;
+                ApplySidebarVisualState(collapsed, (int)sidebarTargetWidth);
+                return;
+            }
+
+            // При сворачивании сразу прячем тексты, чтобы они не сминались в кадре
+            if (collapsed)
+                ApplySidebarTextVisibility(false);
+
+            if (sidebarAnimTimer == null)
+            {
+                sidebarAnimTimer = new System.Windows.Forms.Timer { Interval = 8 }; // ~120 FPS
+                sidebarAnimTimer.Tick += delegate { StepSidebarAnim(); };
+            }
+            sidebarAnimClock.Restart();
+            sidebarAnimLastTicks = 0;
+            if (!sidebarAnimTimer.Enabled) sidebarAnimTimer.Start();
+        }
+
+        void StepSidebarAnim()
+        {
+            long now = sidebarAnimClock.ElapsedTicks;
+            double dt = (double)(now - sidebarAnimLastTicks) / Stopwatch.Frequency;
+            sidebarAnimLastTicks = now;
+            if (dt <= 0.0 || dt > 0.08) dt = 1.0 / 120.0;
+
+            float diff = sidebarTargetWidth - sidebarCurWidth;
+            if (Math.Abs(diff) < 0.8f)
+            {
+                sidebarCurWidth = sidebarTargetWidth;
+                sidebarAnimTimer.Stop();
+                sidebarAnimClock.Stop();
+                ApplySidebarVisualState(sidebarCollapsed, (int)sidebarTargetWidth);
+                return;
+            }
+
+            float k = (float)(1.0 - Math.Exp(-18.0 * dt));
+            sidebarCurWidth += diff * k;
+            int w = (int)Math.Round(sidebarCurWidth);
+
+            // При разворачивании показываем тексты, как только панель достаточно расширилась
+            if (!sidebarCollapsed && !sidebarTextShown && w >= 174)
+                ApplySidebarTextVisibility(true);
+
+            if (sidebarPanel.Width != w)
+            {
+                sidebarPanel.Width = w;
+                if (btnSidebarToggle != null)
+                {
+                    if (!sidebarCollapsed && w >= 120)
+                        btnSidebarToggle.Location = new Point(Math.Max(16, w - 34), 16);
+                }
+            }
+        }
+
+        void ApplySidebarTextVisibility(bool showText)
+        {
+            sidebarTextShown = showText;
+            bool collapsed = !showText;
+            lblBrandTitle.Visible = showText;
+            lblBrandVer.Visible = showText;
+            lblSideProbeSummary.Visible = showText;
+            lblSideStatus.Visible = showText;
+            lblSideDetail.Visible = showText;
+            if (catBox != null) catBox.Visible = showText;
+
+            sidebarNavPanel.Padding = collapsed ? new Padding(8, 6, 8, 6) : new Padding(10, 6, 10, 6);
+            foreach (NavEntry e in navEntries)
+            {
+                if (collapsed)
+                {
+                    e.Button.Text = "";
+                    e.Button.ImageAlign = ContentAlignment.MiddleCenter;
+                    e.Button.TextImageRelation = TextImageRelation.Overlay;
+                    e.Button.Padding = new Padding(0);
+                    if (sidebarTip != null) sidebarTip.SetToolTip(e.Button, e.Title);
+                }
+                else
+                {
+                    e.Button.Text = "   " + e.Title;
+                    e.Button.ImageAlign = ContentAlignment.MiddleLeft;
+                    e.Button.TextImageRelation = TextImageRelation.ImageBeforeText;
+                    e.Button.Padding = new Padding(12, 0, 8, 0);
+                    if (sidebarTip != null) sidebarTip.SetToolTip(e.Button, "");
+                }
+                e.Button.Invalidate();
+            }
+        }
+
+        void ApplySidebarVisualState(bool collapsed, int width)
+        {
             SuspendLayout();
             try
             {
-                sidebarPanel.Width = collapsed ? SidebarCollapsedWidth : SidebarExpandedWidth;
+                sidebarPanel.Width = width;
 
                 sidebarHeader.Height = collapsed ? 86 : 112;
                 pbBrand.Size = collapsed ? new Size(32, 32) : new Size(38, 38);
                 pbBrand.Location = collapsed ? new Point(16, 12) : new Point(16, 16);
-                lblBrandTitle.Visible = !collapsed;
-                lblBrandVer.Visible = !collapsed;
-                lblSideProbeSummary.Visible = !collapsed;
 
                 if (btnSidebarToggle != null)
                 {
@@ -787,34 +881,10 @@ namespace ZapretManager
                         sidebarTip.SetToolTip(btnSidebarToggle, collapsed ? "Развернуть меню" : "Свернуть меню");
                 }
 
-                sidebarNavPanel.Padding = collapsed ? new Padding(8, 6, 8, 6) : new Padding(10, 6, 10, 6);
-                foreach (NavEntry e in navEntries)
-                {
-                    if (collapsed)
-                    {
-                        e.Button.Text = "";
-                        e.Button.ImageAlign = ContentAlignment.MiddleCenter;
-                        e.Button.TextImageRelation = TextImageRelation.Overlay;
-                        e.Button.Padding = new Padding(0);
-                        if (sidebarTip != null) sidebarTip.SetToolTip(e.Button, e.Title);
-                    }
-                    else
-                    {
-                        e.Button.Text = "   " + e.Title;
-                        e.Button.ImageAlign = ContentAlignment.MiddleLeft;
-                        e.Button.TextImageRelation = TextImageRelation.ImageBeforeText;
-                        e.Button.Padding = new Padding(12, 0, 8, 0);
-                        if (sidebarTip != null) sidebarTip.SetToolTip(e.Button, "");
-                    }
-                    e.Button.Invalidate();
-                }
-
-                if (catBox != null) catBox.Visible = !collapsed;
+                ApplySidebarTextVisibility(!collapsed);
 
                 sidebarFooter.Height = collapsed ? 64 : 92;
                 btnSidePower.Location = collapsed ? new Point(13, 13) : new Point(12, 16);
-                lblSideStatus.Visible = !collapsed;
-                lblSideDetail.Visible = !collapsed;
                 UpdateSidebarPowerTooltip();
             }
             finally
@@ -887,7 +957,7 @@ namespace ZapretManager
                 WrapContents = false,
                 FlowDirection = FlowDirection.LeftToRight
             };
-            btnStart = RegisterButton(Theme.CreateButton("Запустить", customAccent: Color.FromArgb(22, 163, 74)));
+            btnStart = RegisterButton(Theme.CreateButton("Запустить", primary: true));
             btnStart.Width = 118;
             btnStart.Click += delegate { StartSelectedStrategy(); };
 
@@ -1198,7 +1268,7 @@ namespace ZapretManager
             btnCompareCancel.Enabled = false;
             btnCompareCancel.Click += delegate { if (compareCts != null) compareCts.Cancel(); };
 
-            btnCompareApply = RegisterButton(Theme.CreateButton("Применить выбранную", customAccent: Color.FromArgb(22, 163, 74)));
+            btnCompareApply = RegisterButton(Theme.CreateButton("Применить выбранную", primary: true));
             btnCompareApply.Location = new Point(310, 10);
             btnCompareApply.Size = new Size(176, 32);
             btnCompareApply.Enabled = false;
@@ -1524,7 +1594,7 @@ namespace ZapretManager
                 Height = 44,
                 Padding = new Padding(0, 4, 0, 0)
             };
-            btnVerActivate = RegisterButton(Theme.CreateButton("Сделать активной", customAccent: Color.FromArgb(22, 163, 74)));
+            btnVerActivate = RegisterButton(Theme.CreateButton("Сделать активной", primary: true));
             btnVerActivate.Width = 160;
             btnVerActivate.Margin = new Padding(0, 0, 8, 0);
             btnVerActivate.Click += delegate { ActivateSelectedVersion(); };
@@ -1629,31 +1699,46 @@ namespace ZapretManager
             Panel spacerConf = new Panel { Dock = DockStyle.Top, Height = 12 };
             Panel cardConf = RegisterCard(Theme.CreateCard(14));
             cardConf.Dock = DockStyle.Top;
-            cardConf.Height = 140;
+            cardConf.Height = 156;
             cardConf.Controls.Add(RegisterPrimary(new Label { Text = "Конфликты и сторонние сервисы (VPN / GoodbyeDPI / Прокси)", Font = new Font("Segoe UI Semibold", 10.2f), Location = new Point(14, 12), AutoSize = true }));
             lblConflictsStatus = RegisterSecondary(new Label
             {
                 Text = "Проверка не выполнялась…",
                 Location = new Point(14, 38),
-                Size = new Size(740, 44),
+                Size = new Size(740, 22),
                 Font = new Font("Segoe UI", 9f)
             });
+            conflictsChipsPanel = new FlowLayoutPanel
+            {
+                Location = new Point(14, 62),
+                Size = new Size(740, 36),
+                BackColor = Color.Transparent,
+                WrapContents = true,
+                AutoScroll = false,
+                Visible = false
+            };
             cardConf.Controls.Add(lblConflictsStatus);
-            cardConf.Resize += delegate { lblConflictsStatus.Width = Math.Max(200, cardConf.ClientSize.Width - 28); };
+            cardConf.Controls.Add(conflictsChipsPanel);
+            cardConf.Resize += delegate
+            {
+                int w = Math.Max(200, cardConf.ClientSize.Width - 28);
+                lblConflictsStatus.Width = w;
+                conflictsChipsPanel.Width = w;
+            };
 
             btnConflictsScan = RegisterButton(Theme.CreateButton("Проверить конфликты"));
-            btnConflictsScan.Location = new Point(14, 92);
+            btnConflictsScan.Location = new Point(14, 108);
             btnConflictsScan.Size = new Size(176, 32);
             btnConflictsScan.Click += delegate { ScanConflictsAsync(showToast: true); };
 
-            btnConflictsUnload = RegisterButton(Theme.CreateButton("Выгрузить сторонние сервисы", customAccent: Color.FromArgb(217, 119, 6)));
-            btnConflictsUnload.Location = new Point(198, 92);
+            btnConflictsUnload = RegisterButton(Theme.CreateButton("Выгрузить сторонние сервисы", primary: true));
+            btnConflictsUnload.Location = new Point(198, 108);
             btnConflictsUnload.Size = new Size(226, 32);
             btnConflictsUnload.Enabled = false;
             btnConflictsUnload.Click += delegate { UnloadConflictsAsync(); };
 
             btnConflictsIgnore = RegisterButton(Theme.CreateButton("Игнорировать"));
-            btnConflictsIgnore.Location = new Point(432, 92);
+            btnConflictsIgnore.Location = new Point(432, 108);
             btnConflictsIgnore.Size = new Size(126, 32);
             btnConflictsIgnore.Enabled = false;
             btnConflictsIgnore.Click += delegate
@@ -2057,6 +2142,104 @@ namespace ZapretManager
                 lblFeedbackNote.Width = Math.Max(200, cardFeedback.ClientSize.Width - 32);
             };
 
+            // Карточка 3: FAQ — Частые вопросы
+            Panel spacerFaq = new Panel { Dock = DockStyle.Top, Height = 12 };
+            Panel cardFaq = RegisterCard(Theme.CreateCard(16));
+            cardFaq.Dock = DockStyle.Top;
+            cardFaq.AutoSize = true;
+            cardFaq.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            cardFaq.Padding = new Padding(16, 14, 16, 14);
+
+            Label lblFaqHead = RegisterPrimary(new Label
+            {
+                Text = "FAQ — Частые вопросы",
+                Font = new Font("Segoe UI Semibold", 10.8f),
+                Location = new Point(16, 14),
+                AutoSize = true
+            });
+            cardFaq.Controls.Add(lblFaqHead);
+
+            (string Q, string A)[] faqItems = new[]
+            {
+                (
+                    "Не открывается YouTube или Discord — какую стратегию выбрать?",
+                    "Нажмите «Автоподбор лучшей стратегии» на вкладке «Обход» или «Сравнить стратегии» во вкладке «Пинг и тест». Программа изолированно проверит все general*.bat без разрыва текущей сети и покажет рабочие варианты с пингом по каждому серверу."
+                ),
+                (
+                    "Чем отличается «Установить службу» от обычного «Запустить»?",
+                    "«Запустить» включает обход до закрытия/перезагрузки ПК. «Установить службу» регистрирует системную службу Windows (zapret), которая работает в фоне и стартует автоматически вместе с системой."
+                ),
+                (
+                    "Зачем отключать VPN, GoodbyeDPI, Xray или системный прокси?",
+                    "Два DPI-обхода или VPN с TUN-драйвером перехватывают один и тот же сетевой трафик и мешают работе WinDivert. В разделе «Служба и система» конфликтующие процессы можно выгрузить в один клик."
+                ),
+                (
+                    "Сохранятся ли мои списки доменов при обновлении версии Zapret?",
+                    "Да. При скачивании или импорте новой версии zapret-discord-youtube менеджер автоматически переносит ваши пользовательские списки list-general-user.txt и list-exclude-user.txt."
+                ),
+                (
+                    "Почему антивирус или Windows SmartScreen может предупреждать о файле?",
+                    "Исходный код полностью открыт под лицензией MIT и собирается без цифровой подписи Microsoft, а для обхода DPI используется драйвер WinDivert из официальных релизов Flowseal."
+                ),
+                (
+                    "Как настроить цвет интерфейса и частицы фона?",
+                    "Откройте «Настройки» → кнопка «Тема». В окне можно выбрать одну из 4 тем, задать любой акцентный цвет через палитру и настроить количество, прозрачность и радиус частиц для тем «Сеть»."
+                )
+            };
+
+            List<Label> faqAnswerLabels = new List<Label>();
+            List<Label> faqQuestionLabels = new List<Label>();
+            int fy = 46;
+            foreach (var item in faqItems)
+            {
+                Label lq = RegisterPrimary(new Label
+                {
+                    Text = "•  " + item.Q,
+                    Font = new Font("Segoe UI Semibold", 9.3f),
+                    Location = new Point(16, fy),
+                    Size = new Size(680, 20),
+                    AutoSize = false
+                });
+                Label la = RegisterSecondary(new Label
+                {
+                    Text = item.A,
+                    Font = new Font("Segoe UI", 8.8f),
+                    Location = new Point(28, fy + 22),
+                    Size = new Size(668, 38),
+                    AutoSize = false
+                });
+                cardFaq.Controls.Add(lq);
+                cardFaq.Controls.Add(la);
+                faqQuestionLabels.Add(lq);
+                faqAnswerLabels.Add(la);
+                fy += 68;
+            }
+            cardFaq.MinimumSize = new Size(0, fy + 8);
+            cardFaq.Resize += delegate
+            {
+                int availW = Math.Max(260, cardFaq.ClientSize.Width - 36);
+                int cy = 46;
+                for (int i = 0; i < faqQuestionLabels.Count; i++)
+                {
+                    Label lq = faqQuestionLabels[i];
+                    Label la = faqAnswerLabels[i];
+                    lq.Location = new Point(16, cy);
+                    lq.Width = availW;
+                    Size qSz = TextRenderer.MeasureText(lq.Text, lq.Font, new Size(availW, 0), TextFormatFlags.WordBreak);
+                    lq.Height = Math.Max(20, qSz.Height + 2);
+                    cy += lq.Height + 2;
+
+                    la.Location = new Point(28, cy);
+                    la.Width = Math.Max(220, availW - 12);
+                    Size aSz = TextRenderer.MeasureText(la.Text, la.Font, new Size(la.Width, 0), TextFormatFlags.WordBreak);
+                    la.Height = Math.Max(20, aSz.Height + 4);
+                    cy += la.Height + 10;
+                }
+                cardFaq.Height = cy + 8;
+            };
+
+            page.Controls.Add(cardFaq);
+            page.Controls.Add(spacerFaq);
             page.Controls.Add(cardFeedback);
             page.Controls.Add(spacer);
             page.Controls.Add(cardDesc);
@@ -2184,6 +2367,7 @@ namespace ZapretManager
             if (catOverlay != null) catOverlay.SyncTheme();
             UpdateNavStyles();
             UpdatePingPills();
+            UpdateConflictsUi();
         }
 
         void ApplyNeuralSettingsFromStore()
@@ -3828,28 +4012,132 @@ namespace ZapretManager
         // =================================================================
         // Служба, профиль, диагностика, лог
         // =================================================================
+        static Bitmap ExtractConflictIcon(ConflictItem item)
+        {
+            if (item != null && !string.IsNullOrWhiteSpace(item.ExecutablePath) && File.Exists(item.ExecutablePath))
+            {
+                try
+                {
+                    using (Icon ico = Icon.ExtractAssociatedIcon(item.ExecutablePath))
+                    {
+                        if (ico != null)
+                        {
+                            Bitmap bmp = new Bitmap(16, 16);
+                            using (Graphics g = Graphics.FromImage(bmp))
+                            {
+                                g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                                g.DrawIcon(ico, new Rectangle(0, 0, 16, 16));
+                            }
+                            return bmp;
+                        }
+                    }
+                }
+                catch { }
+            }
+            GlyphKind kind = (item != null && item.Type == ConflictType.Service) ? GlyphKind.Service : GlyphKind.Warning;
+            return AppIcons.RenderGlyph(kind, 16, Theme.Current.Warning);
+        }
+
         void UpdateConflictsUi()
         {
             int count = lastConflicts.Count;
             if (btnConflictsUnload != null) btnConflictsUnload.Enabled = count > 0;
             if (btnConflictsIgnore != null) btnConflictsIgnore.Enabled = count > 0 && !conflictsIgnoredThisSession;
 
+            ThemePalette p = Theme.Current;
             if (lblConflictsStatus != null)
             {
                 if (count == 0)
                 {
                     lblConflictsStatus.Text = "Сторонних конфликтующих сервисов (GoodbyeDPI, VPN, системный прокси) не обнаружено.";
-                    lblConflictsStatus.ForeColor = Theme.Current.Success;
+                    lblConflictsStatus.ForeColor = p.Success;
                 }
                 else
                 {
-                    List<string> names = new List<string>(count);
-                    foreach (ConflictItem it in lastConflicts) names.Add(it.ToString());
-                    string joined = string.Join(", ", names);
                     lblConflictsStatus.Text = conflictsIgnoredThisSession
-                        ? "Обнаружены конфликты (" + count + "): " + joined + "  (проигнорировано до перезапуска)"
-                        : "Обнаружены конфликты (" + count + "): " + joined;
-                    lblConflictsStatus.ForeColor = conflictsIgnoredThisSession ? Theme.Current.TextSecondary : Theme.Current.Warning;
+                        ? "Обнаружены конфликты (" + count + ")  •  проигнорировано до перезапуска:"
+                        : "Обнаружены конфликты (" + count + "):";
+                    lblConflictsStatus.ForeColor = conflictsIgnoredThisSession ? p.TextSecondary : p.Warning;
+                }
+            }
+
+            if (conflictsChipsPanel != null && !conflictsChipsPanel.IsDisposed)
+            {
+                conflictsChipsPanel.SuspendLayout();
+                try
+                {
+                    foreach (Control old in conflictsChipsPanel.Controls)
+                    {
+                        foreach (Control ch in old.Controls)
+                        {
+                            if (ch is PictureBox pb && pb.Image != null) { pb.Image.Dispose(); pb.Image = null; }
+                        }
+                        old.Dispose();
+                    }
+                    conflictsChipsPanel.Controls.Clear();
+
+                    if (count > 0)
+                    {
+                        foreach (ConflictItem item in lastConflicts)
+                        {
+                            string text = item.DisplayLabel();
+                            Font fChip = new Font("Segoe UI Semibold", 8.6f);
+                            Size tSz = TextRenderer.MeasureText(text, fChip);
+                            int chipW = Math.Min(360, 10 + 16 + 7 + tSz.Width + 10);
+
+                            Panel chip = new Panel
+                            {
+                                Size = new Size(chipW, 28),
+                                Margin = new Padding(0, 2, 8, 2),
+                                BackColor = p.BgInput
+                            };
+                            Color borderCol = conflictsIgnoredThisSession ? p.Border : p.Warning;
+                            chip.Paint += delegate(object s, PaintEventArgs e)
+                            {
+                                using (Pen pen = new Pen(borderCol, 1f))
+                                    e.Graphics.DrawRectangle(pen, 0, 0, chip.Width - 1, chip.Height - 1);
+                            };
+
+                            PictureBox pic = new PictureBox
+                            {
+                                Location = new Point(8, 6),
+                                Size = new Size(16, 16),
+                                SizeMode = PictureBoxSizeMode.Zoom,
+                                BackColor = Color.Transparent,
+                                Image = ExtractConflictIcon(item)
+                            };
+                            Label lbl = new Label
+                            {
+                                Text = text,
+                                Font = fChip,
+                                ForeColor = conflictsIgnoredThisSession ? p.TextSecondary : p.TextPrimary,
+                                BackColor = Color.Transparent,
+                                Location = new Point(30, 5),
+                                Size = new Size(chipW - 36, 18),
+                                AutoEllipsis = true
+                            };
+                            chip.Controls.Add(pic);
+                            chip.Controls.Add(lbl);
+
+                            if (sidebarTip != null && !string.IsNullOrWhiteSpace(item.ExecutablePath))
+                            {
+                                sidebarTip.SetToolTip(chip, item.ExecutablePath);
+                                sidebarTip.SetToolTip(lbl, item.ExecutablePath);
+                                sidebarTip.SetToolTip(pic, item.ExecutablePath);
+                            }
+
+                            conflictsChipsPanel.Controls.Add(chip);
+                        }
+                        conflictsChipsPanel.Visible = true;
+                    }
+                    else
+                    {
+                        conflictsChipsPanel.Visible = false;
+                    }
+                }
+                finally
+                {
+                    conflictsChipsPanel.ResumeLayout(true);
                 }
             }
 
@@ -4185,6 +4473,7 @@ namespace ZapretManager
             CloseProbeDetailPopup();
             CloseCompareDetailPopup();
             if (sidebarTip != null) { sidebarTip.Dispose(); sidebarTip = null; }
+            if (sidebarAnimTimer != null) { sidebarAnimTimer.Stop(); sidebarAnimTimer.Dispose(); }
             if (navAnimTimer != null) navAnimTimer.Dispose();
             if (updateBadgeTimer != null) { updateBadgeTimer.Stop(); updateBadgeTimer.Dispose(); }
             if (toasts != null) toasts.Dispose();

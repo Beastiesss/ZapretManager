@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
 using Microsoft.Win32;
 
 namespace ZapretManager
@@ -18,6 +21,22 @@ namespace ZapretManager
         public string Name;
         public string TargetId;
         public string Detail;
+        public string ProcessName;
+        public string ExecutablePath;
+        public string AppDisplayName;
+
+        public string DisplayLabel()
+        {
+            string app = !string.IsNullOrWhiteSpace(AppDisplayName) ? AppDisplayName : Name;
+            if (!string.IsNullOrWhiteSpace(ProcessName))
+            {
+                if (string.Equals(app, Path.GetFileNameWithoutExtension(ProcessName), StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(app, ProcessName, StringComparison.OrdinalIgnoreCase))
+                    return app + " (" + ProcessName + ")";
+                return app + " • " + ProcessName;
+            }
+            return ToString();
+        }
 
         public override string ToString()
         {
@@ -31,6 +50,66 @@ namespace ZapretManager
     /// </summary>
     public static class ConflictDetector
     {
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, int dwProcessId);
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        static extern bool QueryFullProcessImageName(IntPtr hProcess, int dwFlags, StringBuilder lpExeName, ref int lpdwSize);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool CloseHandle(IntPtr hObject);
+
+        const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+
+        static string TryGetProcessPath(Process p)
+        {
+            if (p == null) return null;
+            try
+            {
+                string path = p.MainModule != null ? p.MainModule.FileName : null;
+                if (!string.IsNullOrWhiteSpace(path) && File.Exists(path)) return path;
+            }
+            catch { }
+
+            IntPtr h = IntPtr.Zero;
+            try
+            {
+                h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, p.Id);
+                if (h != IntPtr.Zero)
+                {
+                    StringBuilder sb = new StringBuilder(1024);
+                    int len = sb.Capacity;
+                    if (QueryFullProcessImageName(h, 0, sb, ref len) && len > 0)
+                    {
+                        string path = sb.ToString(0, len);
+                        if (File.Exists(path)) return path;
+                    }
+                }
+            }
+            catch { }
+            finally
+            {
+                if (h != IntPtr.Zero) CloseHandle(h);
+            }
+            return null;
+        }
+
+        static string TryGetAppDisplayName(string exePath, string fallback)
+        {
+            if (string.IsNullOrWhiteSpace(exePath) || !File.Exists(exePath)) return fallback;
+            try
+            {
+                FileVersionInfo fvi = FileVersionInfo.GetVersionInfo(exePath);
+                string prod = (fvi.ProductName ?? "").Trim();
+                string desc = (fvi.FileDescription ?? "").Trim();
+                if (prod.Length > 0 && !prod.Equals("Microsoft® Windows® Operating System", StringComparison.OrdinalIgnoreCase))
+                    return prod;
+                if (desc.Length > 0) return desc;
+            }
+            catch { }
+            return fallback;
+        }
+
         static readonly (string ServiceName, string DisplayName)[] KnownServices = new[]
         {
             ("GoodbyeDPI", "Служба GoodbyeDPI"),
@@ -53,6 +132,7 @@ namespace ZapretManager
             ("nekobox", "NekoBox"),
             ("Hiddify", "Hiddify"),
             ("AmneziaVPN", "AmneziaVPN"),
+            ("Happ", "Happ"),
             ("xray", "Xray-core"),
             ("sing-box", "sing-box"),
             ("clash-verge", "Clash Verge")
@@ -93,7 +173,18 @@ namespace ZapretManager
                 {
                     Process[] ps = Process.GetProcessesByName(pr.ProcName);
                     int count = ps.Length;
-                    foreach (Process p in ps) p.Dispose();
+                    string exePath = null;
+                    string procFileName = pr.ProcName + ".exe";
+                    foreach (Process p in ps)
+                    {
+                        if (exePath == null)
+                        {
+                            exePath = TryGetProcessPath(p);
+                            if (!string.IsNullOrWhiteSpace(exePath))
+                                procFileName = Path.GetFileName(exePath);
+                        }
+                        p.Dispose();
+                    }
                     if (count > 0)
                     {
                         found.Add(new ConflictItem
@@ -101,7 +192,10 @@ namespace ZapretManager
                             Type = ConflictType.Process,
                             Name = pr.DisplayName,
                             TargetId = pr.ProcName,
-                            Detail = count > 1 ? count + " проц." : "процесс"
+                            Detail = count > 1 ? count + " проц." : "процесс",
+                            ProcessName = procFileName,
+                            ExecutablePath = exePath,
+                            AppDisplayName = TryGetAppDisplayName(exePath, pr.DisplayName)
                         });
                     }
                 }
