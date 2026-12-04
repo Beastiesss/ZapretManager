@@ -449,6 +449,26 @@ namespace ZapretManager
             lv.DrawSubItem += delegate(object s, DrawListViewSubItemEventArgs e)
             {
                 ThemePalette p = Current;
+                bool isGroupHeader = string.Equals(e.Item.Tag as string, "__group__", StringComparison.Ordinal);
+                if (isGroupHeader)
+                {
+                    Color grpBg = p.BgCard;
+                    using (SolidBrush bg = new SolidBrush(grpBg))
+                        e.Graphics.FillRectangle(bg, e.Bounds);
+                    using (Pen sep = new Pen(p.Border))
+                        e.Graphics.DrawLine(sep, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
+
+                    if (e.ColumnIndex == 0)
+                    {
+                        Color grpFg = p.IsDark ? Blend(p.Accent, Color.White, 0.35f) : p.Accent;
+                        Rectangle grpRect = new Rectangle(e.Bounds.X + 8, e.Bounds.Y, Math.Max(0, lv.ClientSize.Width - 16), e.Bounds.Height);
+                        using (Font gf = new Font("Segoe UI Semibold", 8.8f))
+                            TextRenderer.DrawText(e.Graphics, e.Item.Text, gf, grpRect, grpFg,
+                                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+                    }
+                    return;
+                }
+
                 bool selected = e.Item.Selected;
                 Color bgColor = selected ? p.BgSelected : p.BgInput;
                 using (SolidBrush bg = new SolidBrush(bgColor))

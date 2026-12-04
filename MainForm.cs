@@ -1259,7 +1259,7 @@ namespace ZapretManager
                 View = View.Details,
                 FullRowSelect = true,
                 MultiSelect = false,
-                ShowGroups = true,
+                ShowGroups = false,
                 BorderStyle = BorderStyle.FixedSingle,
                 HeaderStyle = ColumnHeaderStyle.Nonclickable
             };
@@ -2681,16 +2681,17 @@ namespace ZapretManager
             lvProbe.Items.Clear();
             lvProbe.Groups.Clear();
             probeRowResults.Clear();
-            Dictionary<string, ListViewGroup> groups = new Dictionary<string, ListViewGroup>();
+            string lastGroup = null;
             foreach (ProbeTarget t in targets)
             {
-                if (!groups.ContainsKey(t.Group))
+                if (!string.Equals(lastGroup, t.Group, StringComparison.Ordinal))
                 {
-                    ListViewGroup g = new ListViewGroup(t.Group);
-                    lvProbe.Groups.Add(g);
-                    groups[t.Group] = g;
+                    lastGroup = t.Group;
+                    ListViewItem hdr = new ListViewItem(new string[] { t.Group, "", "", "", "" });
+                    hdr.Tag = "__group__";
+                    lvProbe.Items.Add(hdr);
                 }
-                ListViewItem it = new ListViewItem(new string[] { t.Name, t.Address, "", "…", "" }, groups[t.Group]);
+                ListViewItem it = new ListViewItem(new string[] { t.Name, t.Address, "", "…", "" });
                 it.Tag = t;
                 lvProbe.Items.Add(it);
             }
