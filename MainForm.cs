@@ -391,18 +391,43 @@ namespace ZapretManager
                 Size = new Size(130, 18),
                 BackColor = Color.Transparent
             });
+            bool sidebarToggleHovered = false;
             btnSidebarToggle = new Button
             {
-                Text = "«",
-                Font = new Font("Segoe UI Semibold", 11f),
+                Text = "",
                 Location = new Point(SidebarExpandedWidth - 34, 16),
                 Size = new Size(26, 26),
                 FlatStyle = FlatStyle.Flat,
-                TextAlign = ContentAlignment.MiddleCenter,
                 Cursor = Cursors.Hand,
                 TabStop = false
             };
             btnSidebarToggle.FlatAppearance.BorderSize = 0;
+            btnSidebarToggle.MouseEnter += delegate { sidebarToggleHovered = true; btnSidebarToggle.Invalidate(); };
+            btnSidebarToggle.MouseLeave += delegate { sidebarToggleHovered = false; btnSidebarToggle.Invalidate(); };
+            btnSidebarToggle.Paint += delegate(object s, PaintEventArgs e)
+            {
+                e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                ThemePalette p = Theme.Current;
+                float cx = btnSidebarToggle.Width / 2f;
+                float cy = btnSidebarToggle.Height / 2f;
+                float halfW = 3.8f;
+                float halfH = 5.4f;
+                PointF[] tri = sidebarCollapsed
+                    ? new[]
+                    {
+                        new PointF(cx - halfW + 0.5f, cy - halfH),
+                        new PointF(cx + halfW + 0.5f, cy),
+                        new PointF(cx - halfW + 0.5f, cy + halfH)
+                    }
+                    : new[]
+                    {
+                        new PointF(cx + halfW - 0.5f, cy - halfH),
+                        new PointF(cx - halfW - 0.5f, cy),
+                        new PointF(cx + halfW - 0.5f, cy + halfH)
+                    };
+                using (SolidBrush br = new SolidBrush(sidebarToggleHovered ? p.Accent : p.TextSecondary))
+                    e.Graphics.FillPolygon(br, tri);
+            };
             btnSidebarToggle.Click += delegate { SetSidebarCollapsed(!sidebarCollapsed, save: true); };
             sidebarTip.SetToolTip(btnSidebarToggle, "Свернуть меню");
 
@@ -757,9 +782,9 @@ namespace ZapretManager
 
                 if (btnSidebarToggle != null)
                 {
-                    btnSidebarToggle.Text = collapsed ? "»" : "«";
                     btnSidebarToggle.Size = collapsed ? new Size(32, 26) : new Size(26, 26);
                     btnSidebarToggle.Location = collapsed ? new Point(16, 52) : new Point(SidebarExpandedWidth - 34, 16);
+                    btnSidebarToggle.Invalidate();
                     if (sidebarTip != null)
                         sidebarTip.SetToolTip(btnSidebarToggle, collapsed ? "Развернуть меню" : "Свернуть меню");
                 }

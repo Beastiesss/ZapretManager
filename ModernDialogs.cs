@@ -466,17 +466,37 @@ namespace ZapretManager
         long lastTicks;
 
         readonly AppThemeMode initialMode;
+        readonly Color? initialAccent;
         AppThemeMode selectedMode;
+        Color? selectedAccent;
         float animProgress; // 0..1
         bool closing;
         int hoveredIndex = -1;
+        int hoveredSwatch = -1;
         bool closeHovered;
         bool applyHovered;
+        bool paletteHovered;
+        bool resetHovered;
 
         readonly Rectangle dialogRect;
         readonly Rectangle closeBtnRect;
         readonly Rectangle applyBtnRect;
+        readonly Rectangle paletteBarRect;
+        readonly Rectangle paletteBtnRect;
+        readonly Rectangle resetAccentRect;
         readonly Rectangle[] cardRects = new Rectangle[4];
+        readonly Rectangle[] swatchRects = new Rectangle[8];
+        static readonly Color[] AccentPresets = new[]
+        {
+            Color.FromArgb(14, 165, 233),  // Голубой
+            Color.FromArgb(99, 102, 241),  // Индиго
+            Color.FromArgb(139, 92, 246),  // Фиолетовый
+            Color.FromArgb(236, 72, 153),  // Розовый
+            Color.FromArgb(244, 63, 94),   // Коралловый
+            Color.FromArgb(249, 115, 22),  // Оранжевый
+            Color.FromArgb(16, 185, 129),  // Изумрудный
+            Color.FromArgb(20, 184, 166)   // Бирюзовый
+        };
         static readonly (AppThemeMode Mode, string Title, string Sub)[] Themes = new[]
         {
             (AppThemeMode.Dark,        "Тёмная",         "Классическая тёмная"),
@@ -490,7 +510,9 @@ namespace ZapretManager
             ownerForm = owner;
             onSelect = selectCallback;
             initialMode = Theme.Current.Mode;
+            initialAccent = Theme.CustomAccent;
             selectedMode = initialMode;
+            selectedAccent = initialAccent;
 
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
@@ -506,13 +528,13 @@ namespace ZapretManager
 
             blurredBackdrop = CaptureBlurredBackdrop(origin, clientSz);
 
-            int dw = Math.Min(548, Math.Max(380, clientSz.Width - 48));
-            int dh = Math.Min(438, Math.Max(340, clientSz.Height - 40));
+            int dw = Math.Min(568, Math.Max(430, clientSz.Width - 40));
+            int dh = Math.Min(508, Math.Max(412, clientSz.Height - 32));
             dialogRect = new Rectangle((clientSz.Width - dw) / 2, (clientSz.Height - dh) / 2, dw, dh);
             closeBtnRect = new Rectangle(dialogRect.Right - 36, dialogRect.Top + 12, 24, 24);
-            applyBtnRect = new Rectangle(dialogRect.Left + (dw - 156) / 2, dialogRect.Bottom - 50, 156, 34);
+            applyBtnRect = new Rectangle(dialogRect.Left + (dw - 164) / 2, dialogRect.Bottom - 48, 164, 34);
 
-            int padX = 20, padTop = 58, padBottom = 64, gapX = 14, gapY = 14;
+            int padX = 20, padTop = 54, padBottom = 132, gapX = 14, gapY = 12;
             int cw = (dw - padX * 2 - gapX) / 2;
             int ch = (dh - padTop - padBottom - gapY) / 2;
             for (int i = 0; i < 4; i++)
@@ -524,6 +546,18 @@ namespace ZapretManager
                     dialogRect.Top + padTop + row * (ch + gapY),
                     cw, ch);
             }
+
+            // Панель палитры акцентного цвета под карточками тем
+            int barY = dialogRect.Bottom - 120;
+            paletteBarRect = new Rectangle(dialogRect.Left + padX, barY, dw - padX * 2, 60);
+            int swSize = 22, swGap = 8;
+            int swStartX = paletteBarRect.Left + 12;
+            int swY = paletteBarRect.Top + 29;
+            for (int i = 0; i < AccentPresets.Length; i++)
+                swatchRects[i] = new Rectangle(swStartX + i * (swSize + swGap), swY, swSize, swSize);
+
+            resetAccentRect = new Rectangle(paletteBarRect.Right - 72, paletteBarRect.Top + 25, 60, 28);
+            paletteBtnRect = new Rectangle(resetAccentRect.Left - 104, paletteBarRect.Top + 25, 96, 28);
 
             animTimer = new System.Windows.Forms.Timer { Interval = 8 }; // ~120 FPS
             animTimer.Tick += delegate { StepAnim(); };
@@ -591,11 +625,46 @@ namespace ZapretManager
             }
         }
 
+        static bool ColorsEqual(Color? a, Color? b)
+        {
+            if (a.HasValue != b.HasValue) return false;
+            if (!a.HasValue) return true;
+            return a.Value.ToArgb() == b.Value.ToArgb();
+        }
+
+        bool HasChanges()
+        {
+            return selectedMode != initialMode || !ColorsEqual(selectedAccent, initialAccent);
+        }
+
+        void OpenCustomColorDialog()
+        {
+            Color cur = selectedAccent ?? Theme.DefaultAccentFor(selectedMode);
+            using (ColorDialog dlg = new ColorDialog
+            {
+                AllowFullOpen = true,
+                FullOpen = true,
+                AnyColor = true,
+                SolidColorOnly = true,
+                Color = cur
+            })
+            {
+                if (dlg.ShowDialog(this) == DialogResult.OK)
+                {
+                    selectedAccent = dlg.Color;
+                    Invalidate();
+                }
+            }
+        }
+
         void ApplyAndClose()
         {
             if (closing) return;
-            if (selectedMode != initialMode && onSelect != null)
-                onSelect(selectedMode);
+            if (HasChanges())
+            {
+                Theme.SetTheme(selectedMode, selectedAccent);
+                if (onSelect != null) onSelect(selectedMode);
+            }
             BeginClose();
         }
 
@@ -648,14 +717,27 @@ namespace ZapretManager
             {
                 if (cardRects[i].Contains(e.Location)) { nextHover = i; break; }
             }
+            int nextSwatch = -1;
+            for (int i = 0; i < swatchRects.Length; i++)
+            {
+                Rectangle hit = Rectangle.Inflate(swatchRects[i], 2, 2);
+                if (hit.Contains(e.Location)) { nextSwatch = i; break; }
+            }
             bool nextClose = closeBtnRect.Contains(e.Location);
-            bool nextApply = selectedMode != initialMode && applyBtnRect.Contains(e.Location);
-            if (nextHover != hoveredIndex || nextClose != closeHovered || nextApply != applyHovered)
+            bool nextApply = HasChanges() && applyBtnRect.Contains(e.Location);
+            bool nextPal = paletteBtnRect.Contains(e.Location);
+            bool nextReset = selectedAccent.HasValue && resetAccentRect.Contains(e.Location);
+            if (nextHover != hoveredIndex || nextSwatch != hoveredSwatch || nextClose != closeHovered
+                || nextApply != applyHovered || nextPal != paletteHovered || nextReset != resetHovered)
             {
                 hoveredIndex = nextHover;
+                hoveredSwatch = nextSwatch;
                 closeHovered = nextClose;
                 applyHovered = nextApply;
-                Cursor = (hoveredIndex >= 0 || closeHovered || applyHovered) ? Cursors.Hand : Cursors.Default;
+                paletteHovered = nextPal;
+                resetHovered = nextReset;
+                Cursor = (hoveredIndex >= 0 || hoveredSwatch >= 0 || closeHovered || applyHovered || paletteHovered || resetHovered)
+                    ? Cursors.Hand : Cursors.Default;
                 Invalidate();
             }
         }
@@ -670,8 +752,32 @@ namespace ZapretManager
             }
             if (applyBtnRect.Contains(e.Location))
             {
-                if (selectedMode != initialMode) ApplyAndClose();
+                if (HasChanges()) ApplyAndClose();
                 return;
+            }
+            if (paletteBtnRect.Contains(e.Location))
+            {
+                OpenCustomColorDialog();
+                return;
+            }
+            if (resetAccentRect.Contains(e.Location))
+            {
+                if (selectedAccent.HasValue)
+                {
+                    selectedAccent = null;
+                    Invalidate();
+                }
+                return;
+            }
+            for (int i = 0; i < swatchRects.Length; i++)
+            {
+                Rectangle hit = Rectangle.Inflate(swatchRects[i], 2, 2);
+                if (hit.Contains(e.Location))
+                {
+                    selectedAccent = AccentPresets[i];
+                    Invalidate();
+                    return;
+                }
             }
             for (int i = 0; i < 4; i++)
             {
@@ -690,6 +796,8 @@ namespace ZapretManager
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             ThemePalette p = Theme.Current;
+            ThemePalette previewSel = Theme.BuildPalette(selectedMode, selectedAccent);
+            Color activeAccent = previewSel.Accent;
 
             if (blurredBackdrop != null)
                 g.DrawImageUnscaled(blurredBackdrop, 0, 0);
@@ -712,7 +820,7 @@ namespace ZapretManager
 
             // Заголовок
             using (Font tf = new Font("Segoe UI Semibold", 11.5f))
-                TextRenderer.DrawText(g, "Выбор темы оформления", tf, new Point(dialogRect.Left + 20, dialogRect.Top + 16), p.TextPrimary);
+                TextRenderer.DrawText(g, "Выбор темы и цвета", tf, new Point(dialogRect.Left + 20, dialogRect.Top + 15), p.TextPrimary);
 
             // Крестик закрытия
             if (closeHovered)
@@ -728,17 +836,87 @@ namespace ZapretManager
                 g.DrawLine(xp, xMid + 4, yMid - 4, xMid - 4, yMid + 4);
             }
 
-            // 4 карточки с мини-предпросмотром тем (выделена выбранная, окно остаётся открытым до нажатия «Применить»)
+            // 4 карточки с мини-предпросмотром тем (учитывают выбранный акцентный цвет в реальном времени)
             for (int i = 0; i < 4; i++)
-                DrawThemePreviewCard(g, cardRects[i], Themes[i].Mode, Themes[i].Title, Themes[i].Sub, selectedMode == Themes[i].Mode, i == hoveredIndex);
+                DrawThemePreviewCard(g, cardRects[i], Themes[i].Mode, selectedAccent, Themes[i].Title, Themes[i].Sub, selectedMode == Themes[i].Mode, i == hoveredIndex);
+
+            // Панель настройки акцентного цвета
+            using (GraphicsPath barPath = RoundedRect(paletteBarRect, 9f))
+            {
+                using (SolidBrush barBg = new SolidBrush(p.BgCard))
+                    g.FillPath(barBg, barPath);
+                using (Pen barPen = new Pen(p.Border, 1f))
+                    g.DrawPath(barPen, barPath);
+            }
+            using (Font lf = new Font("Segoe UI Semibold", 8.6f))
+                TextRenderer.DrawText(g, "Акцентный цвет", lf, new Point(paletteBarRect.Left + 12, paletteBarRect.Top + 6), p.TextSecondary);
+            using (Font hf = new Font("Segoe UI", 8.2f))
+                TextRenderer.DrawText(g, Theme.ToHex(activeAccent), hf,
+                    new Rectangle(paletteBarRect.Right - 90, paletteBarRect.Top + 6, 78, 16), p.TextMuted,
+                    TextFormatFlags.Right | TextFormatFlags.NoPadding);
+
+            // 8 цветных кружочков-пресетов
+            for (int i = 0; i < swatchRects.Length; i++)
+            {
+                Rectangle sr = swatchRects[i];
+                Color col = AccentPresets[i];
+                bool isSel = selectedAccent.HasValue
+                    ? selectedAccent.Value.ToArgb() == col.ToArgb()
+                    : activeAccent.ToArgb() == col.ToArgb();
+
+                if (isSel || i == hoveredSwatch)
+                {
+                    Rectangle ring = Rectangle.Inflate(sr, 2, 2);
+                    using (Pen rp = new Pen(isSel ? p.TextPrimary : p.TextSecondary, isSel ? 1.8f : 1.2f))
+                        g.DrawEllipse(rp, ring);
+                }
+                using (SolidBrush sb = new SolidBrush(col))
+                    g.FillEllipse(sb, sr);
+            }
+
+            // Кнопка «Палитра…» с радужным индикатором
+            using (GraphicsPath pp = RoundedRect(paletteBtnRect, 6f))
+            {
+                using (SolidBrush pb = new SolidBrush(paletteHovered ? p.BgHover : p.BgInput))
+                    g.FillPath(pb, pp);
+                using (Pen ppen = new Pen(paletteHovered ? activeAccent : p.Border, 1f))
+                    g.DrawPath(ppen, pp);
+            }
+            Rectangle dotR = new Rectangle(paletteBtnRect.Left + 8, paletteBtnRect.Top + 7, 14, 14);
+            using (LinearGradientBrush rgb = new LinearGradientBrush(dotR, Color.FromArgb(244, 63, 94), Color.FromArgb(14, 165, 233), 45f))
+            {
+                ColorBlend cb = new ColorBlend
+                {
+                    Positions = new[] { 0f, 0.35f, 0.7f, 1f },
+                    Colors = new[] { Color.FromArgb(244, 63, 94), Color.FromArgb(245, 158, 11), Color.FromArgb(16, 185, 129), Color.FromArgb(56, 189, 248) }
+                };
+                rgb.InterpolationColors = cb;
+                g.FillEllipse(rgb, dotR);
+            }
+            using (Font pf = new Font("Segoe UI Semibold", 8.5f))
+                TextRenderer.DrawText(g, "Палитра…", pf,
+                    new Rectangle(paletteBtnRect.Left + 24, paletteBtnRect.Top, paletteBtnRect.Width - 28, paletteBtnRect.Height),
+                    p.TextPrimary, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+
+            // Кнопка «Сброс»
+            bool canReset = selectedAccent.HasValue;
+            using (GraphicsPath rp = RoundedRect(resetAccentRect, 6f))
+            {
+                using (SolidBrush rb = new SolidBrush(canReset && resetHovered ? p.BgHover : p.BgInput))
+                    g.FillPath(rb, rp);
+                using (Pen rpen = new Pen(p.Border, 1f))
+                    g.DrawPath(rpen, rp);
+            }
+            using (Font rf = new Font("Segoe UI", 8.5f))
+                TextRenderer.DrawText(g, "Сброс", rf, resetAccentRect, canReset ? p.TextPrimary : p.TextMuted,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
 
             // Кнопка «Применить» снизу по центру
-            bool canApply = selectedMode != initialMode;
-            Color applyAccent = Theme.GetPalette(selectedMode).Accent;
+            bool canApply = HasChanges();
             Color btnFill = canApply
-                ? (applyHovered ? ControlPaint.Light(applyAccent, 0.12f) : applyAccent)
+                ? (applyHovered ? previewSel.AccentHover : activeAccent)
                 : (p.IsDark ? Color.FromArgb(30, 34, 43) : Color.FromArgb(236, 239, 245));
-            Color btnFore = canApply ? Color.White : p.TextMuted;
+            Color btnFore = canApply ? previewSel.AccentText : p.TextMuted;
             using (GraphicsPath bp = RoundedRect(applyBtnRect, 7f))
             {
                 using (SolidBrush bb = new SolidBrush(btnFill))
@@ -754,10 +932,11 @@ namespace ZapretManager
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         }
 
-        static void DrawThemePreviewCard(Graphics g, Rectangle rect, AppThemeMode mode, string title, string sub, bool selected, bool hovered)
+        static void DrawThemePreviewCard(Graphics g, Rectangle rect, AppThemeMode mode, Color? accentOverride, string title, string sub, bool selected, bool hovered)
         {
             ThemePalette cur = Theme.Current;
-            ThemePalette tp = Theme.GetPalette(mode);
+            ThemePalette tp = Theme.BuildPalette(mode, accentOverride);
+            Color hiAccent = tp.Accent;
 
             using (GraphicsPath cp = RoundedRect(rect, 9f))
             {
@@ -851,7 +1030,7 @@ namespace ZapretManager
                 using (Font fTitle = new Font("Segoe UI Semibold", 9.3f))
                 using (Font fSub = new Font("Segoe UI", 8f))
                 {
-                    TextRenderer.DrawText(g, title, fTitle, new Point(rect.X + 10, rect.Bottom - 39), selected ? cur.Accent : cur.TextPrimary);
+                    TextRenderer.DrawText(g, title, fTitle, new Point(rect.X + 10, rect.Bottom - 39), selected ? hiAccent : cur.TextPrimary);
                     TextRenderer.DrawText(g, sub, fSub, new Point(rect.X + 10, rect.Bottom - 20), cur.TextSecondary);
                 }
 
@@ -859,9 +1038,9 @@ namespace ZapretManager
                 if (selected)
                 {
                     Rectangle chk = new Rectangle(rect.Right - 26, rect.Bottom - 34, 18, 18);
-                    using (SolidBrush cb = new SolidBrush(cur.Accent))
+                    using (SolidBrush cb = new SolidBrush(hiAccent))
                         g.FillEllipse(cb, chk);
-                    using (Pen wp = new Pen(Color.White, 1.7f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                    using (Pen wp = new Pen(tp.AccentText, 1.7f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
                     {
                         g.DrawLines(wp, new[]
                         {
@@ -873,7 +1052,7 @@ namespace ZapretManager
                 }
 
                 // Рамка карточки
-                Color bCol = selected ? cur.Accent : (hovered ? Color.FromArgb(180, cur.Accent) : cur.Border);
+                Color bCol = selected ? hiAccent : (hovered ? Color.FromArgb(180, hiAccent) : cur.Border);
                 using (Pen bp = new Pen(bCol, selected ? 2f : 1.1f))
                     g.DrawPath(bp, cp);
             }

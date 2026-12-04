@@ -169,8 +169,9 @@ namespace ZapretManager
         };
 
         public static ThemePalette Current { get; private set; } = Dark;
+        public static Color? CustomAccent { get; private set; }
 
-        public static ThemePalette GetPalette(AppThemeMode mode)
+        public static ThemePalette GetBasePalette(AppThemeMode mode)
         {
             switch (mode)
             {
@@ -181,23 +182,111 @@ namespace ZapretManager
             }
         }
 
+        public static ThemePalette GetPalette(AppThemeMode mode)
+        {
+            return BuildPalette(mode, CustomAccent);
+        }
+
+        public static Color DefaultAccentFor(AppThemeMode mode)
+        {
+            return GetBasePalette(mode).Accent;
+        }
+
+        public static ThemePalette BuildPalette(AppThemeMode mode, Color? customAccent)
+        {
+            ThemePalette b = GetBasePalette(mode);
+            if (!customAccent.HasValue) return b;
+
+            Color c = customAccent.Value;
+            float lum = (0.299f * c.R + 0.587f * c.G + 0.114f * c.B) / 255f;
+            return new ThemePalette
+            {
+                Mode = b.Mode,
+                IsDark = b.IsDark,
+                HasParticles = b.HasParticles,
+                BgMain = b.BgMain,
+                BgSidebar = b.BgSidebar,
+                BgCard = b.BgCard,
+                BgInput = b.BgInput,
+                BgHover = b.BgHover,
+                BgSelected = b.IsDark ? Blend(b.BgSidebar, c, 0.22f) : Blend(Color.White, c, 0.15f),
+                Border = b.Border,
+                TextPrimary = b.TextPrimary,
+                TextSecondary = b.TextSecondary,
+                TextMuted = b.TextMuted,
+                Accent = c,
+                AccentHover = b.IsDark ? Blend(c, Color.White, 0.22f) : Blend(c, Color.Black, 0.14f),
+                AccentText = lum > 0.65f ? Color.FromArgb(15, 23, 42) : Color.White,
+                Success = b.Success,
+                Warning = b.Warning,
+                Danger = b.Danger,
+                LogBg = b.LogBg,
+                ParticlePoint = b.ParticlePoint,
+                ParticleLine = b.ParticleLine,
+                ParticleCursor = b.ParticleCursor
+            };
+        }
+
+        static Color Blend(Color a, Color b, float t)
+        {
+            t = Math.Max(0f, Math.Min(1f, t));
+            return Color.FromArgb(
+                (int)Math.Round(a.R + (b.R - a.R) * t),
+                (int)Math.Round(a.G + (b.G - a.G) * t),
+                (int)Math.Round(a.B + (b.B - a.B) * t));
+        }
+
+        static bool TryParseHex(string hex, out Color color)
+        {
+            color = Color.Empty;
+            if (string.IsNullOrWhiteSpace(hex)) return false;
+            string s = hex.Trim();
+            if (s.StartsWith("#")) s = s.Substring(1);
+            if (s.Length != 6) return false;
+            int rgb;
+            if (!int.TryParse(s, System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out rgb))
+                return false;
+            color = Color.FromArgb((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
+            return true;
+        }
+
+        public static string ToHex(Color c)
+        {
+            return string.Format("#{0:X2}{1:X2}{2:X2}", c.R, c.G, c.B);
+        }
+
         public static void LoadSaved()
         {
             string saved = Settings.Get("Theme", "dark");
-            if (string.Equals(saved, "light", StringComparison.OrdinalIgnoreCase)) Current = Light;
-            else if (string.Equals(saved, "neural-dark", StringComparison.OrdinalIgnoreCase)) Current = NeuralDark;
-            else if (string.Equals(saved, "neural-light", StringComparison.OrdinalIgnoreCase)) Current = NeuralLight;
-            else Current = Dark;
+            AppThemeMode mode = AppThemeMode.Dark;
+            if (string.Equals(saved, "light", StringComparison.OrdinalIgnoreCase)) mode = AppThemeMode.Light;
+            else if (string.Equals(saved, "neural-dark", StringComparison.OrdinalIgnoreCase)) mode = AppThemeMode.NeuralDark;
+            else if (string.Equals(saved, "neural-light", StringComparison.OrdinalIgnoreCase)) mode = AppThemeMode.NeuralLight;
+
+            Color parsed;
+            if (TryParseHex(Settings.Get("ThemeAccent", ""), out parsed))
+                CustomAccent = parsed;
+            else
+                CustomAccent = null;
+
+            Current = BuildPalette(mode, CustomAccent);
         }
 
-        public static void SetMode(AppThemeMode mode)
+        public static void SetTheme(AppThemeMode mode, Color? customAccent)
         {
-            Current = GetPalette(mode);
+            CustomAccent = customAccent;
+            Current = BuildPalette(mode, CustomAccent);
             string key = mode == AppThemeMode.Light ? "light"
                        : mode == AppThemeMode.NeuralDark ? "neural-dark"
                        : mode == AppThemeMode.NeuralLight ? "neural-light"
                        : "dark";
             Settings.Set("Theme", key);
+            Settings.Set("ThemeAccent", customAccent.HasValue ? ToHex(customAccent.Value) : "");
+        }
+
+        public static void SetMode(AppThemeMode mode)
+        {
+            SetTheme(mode, CustomAccent);
         }
 
         public static bool IsFirstRun()
