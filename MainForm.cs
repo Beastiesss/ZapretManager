@@ -44,16 +44,13 @@ namespace ZapretManager
         // ---------- каркас интерфейса ----------
         const int SidebarExpandedWidth = 228;
         const int SidebarCollapsedWidth = 64;
-        const double SidebarAnimDurationSec = 0.18;
         bool sidebarCollapsed;
-        bool sidebarTextShown = true;
         bool sidebarAnimating;
-        float sidebarStartWidth = SidebarExpandedWidth;
         float sidebarCurWidth = SidebarExpandedWidth;
         float sidebarTargetWidth = SidebarExpandedWidth;
         System.Windows.Forms.Timer sidebarAnimTimer;
         readonly Stopwatch sidebarAnimClock = new Stopwatch();
-        Panel rightWrap;
+        long sidebarAnimLastTicks;
         Button btnSidebarToggle;
         ToolTip sidebarTip;
         ParticleHostPanel sidebarPanel;
@@ -71,6 +68,7 @@ namespace ZapretManager
         Label lblSideStatus;
         Label lblSideDetail;
 
+        Panel rightWrap;
         ParticleHostPanel headerPanel;
         Label lblPageTitle;
         Label lblPageSubtitle;
@@ -199,12 +197,96 @@ namespace ZapretManager
         readonly List<Control> inputControls = new List<Control>();
         readonly List<CheckBox> allCheckBoxes = new List<CheckBox>();
 
+        sealed class SidebarNavButton : Control
+        {
+            public string NavTitle = "";
+            public Image NavIcon;
+            public bool IsActive;
+            bool isHovered;
+
+            public SidebarNavButton()
+            {
+                SetStyle(
+                    ControlStyles.UserPaint |
+                    ControlStyles.AllPaintingInWmPaint |
+                    ControlStyles.OptimizedDoubleBuffer |
+                    ControlStyles.ResizeRedraw |
+                    ControlStyles.Selectable, true);
+                Cursor = Cursors.Hand;
+                Font = new Font("Segoe UI Semibold", 9.5f);
+                Height = 42;
+            }
+
+            protected override void OnMouseEnter(EventArgs e)
+            {
+                isHovered = true;
+                Invalidate();
+                base.OnMouseEnter(e);
+            }
+
+            protected override void OnMouseLeave(EventArgs e)
+            {
+                isHovered = false;
+                Invalidate();
+                base.OnMouseLeave(e);
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                ThemePalette p = Theme.Current;
+                Color bg = IsActive ? p.BgSelected : (isHovered ? p.BgHover : p.BgSidebar);
+                Color fg = IsActive ? p.Accent : p.TextSecondary;
+
+                using (SolidBrush br = new SolidBrush(bg))
+                    e.Graphics.FillRectangle(br, ClientRectangle);
+
+                if (IsActive)
+                {
+                    using (Pen pen = new Pen(p.Accent, 1f))
+                        e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+                }
+
+                // Иконка 18x18 всегда на фиксированной оси X=15 (8 + 15 + 9 = 32 px — точный центр свёрнутой панели 64 px)
+                if (NavIcon != null)
+                {
+                    int iconX = 15;
+                    int iconY = (Height - NavIcon.Height) / 2;
+                    e.Graphics.DrawImage(NavIcon, iconX, iconY, NavIcon.Width, NavIcon.Height);
+                }
+
+                // Текст рисуется в фиксированной колонке X=46 и плавно обрезается правым краем при анимации
+                if (Width > 56 && !string.IsNullOrEmpty(NavTitle))
+                {
+                    Rectangle textRect = new Rectangle(46, 0, Math.Max(0, Width - 52), Height);
+                    TextRenderer.DrawText(
+                        e.Graphics,
+                        NavTitle,
+                        Font,
+                        textRect,
+                        fg,
+                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+                }
+
+                base.OnPaint(e);
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing && NavIcon != null)
+                {
+                    NavIcon.Dispose();
+                    NavIcon = null;
+                }
+                base.Dispose(disposing);
+            }
+        }
+
         sealed class NavEntry
         {
             public string Title;
             public string Subtitle;
             public GlyphKind Icon;
-            public Button Button;
+            public SidebarNavButton Button;
             public Panel Page;
         }
 
@@ -288,19 +370,26 @@ namespace ZapretManager
             livePingTimer.Tick += delegate { TickLivePing(); };
             livePingTimer.Start();
 
-            HandleCreated += delegate { Theme.ApplyTitleBar(this, Theme.Current); };
+            HandleCreated += delegate { Theme.ApplyTitleBar(this, Theme.Current); LayoutMainShell(); };
             Load += OnFormLoad;
             FormClosing += OnFormClosing;
-            Resize += delegate { if (particleOverlay != null) particleOverlay.SyncVisibility(); };
+            Resize += delegate
+            {
+                LayoutMainShell(keepRightWrapX: sidebarAnimating);
+                if (particleOverlay != null) particleOverlay.SyncVisibility();
+            };
 
             ApplyTheme();
             if (Settings.GetBool("SidebarCollapsed", false))
                 SetSidebarCollapsed(true, save: false, animate: false);
+            else
+                LayoutMainShell();
             SwitchPage(Zapret.HasActiveVersion ? 0 : 3);
         }
 
         void OnFormLoad(object sender, EventArgs e)
         {
+            LayoutMainShell();
             Theme.ApplyTitleBar(this, Theme.Current);
             Theme.ApplyNativeScrollbars(this, Theme.Current);
             LoadAllUiState();
@@ -370,11 +459,17 @@ namespace ZapretManager
             statusBar.Items.Add(statusLeft);
             statusBar.Items.Add(statusRight);
 
-            // Боковая панель
+            // Боковая панель (ручное позиционирование, чтобы анимация ширины не пересчитывала правую часть на каждом кадре)
             sidebarTip = new ToolTip { InitialDelay = 250, ReshowDelay = 120, AutoPopDelay = 4000 };
-            sidebarPanel = new ParticleHostPanel { Dock = DockStyle.Left, Width = SidebarExpandedWidth, Padding = new Padding(0) };
+            sidebarPanel = new ParticleHostPanel { Dock = DockStyle.None, Location = new Point(0, 0), Size = new Size(SidebarExpandedWidth, 600), Padding = new Padding(0) };
+            sidebarPanel.Paint += delegate(object s, PaintEventArgs e)
+            {
+                using (Pen pen = new Pen(Theme.Current.Border, 1f))
+                    e.Graphics.DrawLine(pen, sidebarPanel.Width - 1, 0, sidebarPanel.Width - 1, sidebarPanel.Height);
+            };
 
-            sidebarHeader = new ParticleHostPanel { Dock = DockStyle.Top, Height = 104, Padding = new Padding(0) };
+            // Все иконки в шапке, меню и подвале выровнены строго по вертикальной оси X=32 (центр свёрнутой панели 64 px)
+            sidebarHeader = new ParticleHostPanel { Dock = DockStyle.Top, Height = 100, Padding = new Padding(0) };
             pbBrand = new PictureBox
             {
                 Location = new Point(14, 14),
@@ -387,24 +482,24 @@ namespace ZapretManager
             {
                 Text = "Zapret Manager",
                 Font = new Font("Segoe UI Semibold", 10.6f),
-                Location = new Point(58, 14),
-                Size = new Size(162, 22),
+                Location = new Point(56, 14),
+                Size = new Size(164, 20),
                 BackColor = Color.Transparent
             });
             lblBrandVer = RegisterSecondary(new Label
             {
                 Text = "v" + Zapret.LocalVersion,
                 Font = new Font("Segoe UI", 8.5f),
-                Location = new Point(58, 36),
-                Size = new Size(162, 17),
+                Location = new Point(56, 34),
+                Size = new Size(164, 16),
                 BackColor = Color.Transparent
             });
             bool sidebarToggleHovered = false;
             btnSidebarToggle = new Button
             {
                 Text = "",
-                Location = new Point(16, 62),
-                Size = new Size(32, 26),
+                Location = new Point(14, 58),
+                Size = new Size(36, 26),
                 FlatStyle = FlatStyle.Flat,
                 Cursor = Cursors.Hand,
                 TabStop = false
@@ -443,8 +538,8 @@ namespace ZapretManager
             {
                 Text = "Доступно: …\nDiscord: …  •  YT/Google: …",
                 Font = new Font("Segoe UI", 8.0f),
-                Location = new Point(58, 58),
-                Size = new Size(162, 36),
+                Location = new Point(56, 54),
+                Size = new Size(166, 36),
                 BackColor = Color.Transparent
             });
             sidebarHeader.Controls.Add(pbBrand);
@@ -463,16 +558,16 @@ namespace ZapretManager
             {
                 Text = "Проверка…",
                 Font = new Font("Segoe UI Semibold", 9.5f),
-                Location = new Point(58, 17),
-                Size = new Size(162, 20),
+                Location = new Point(56, 17),
+                Size = new Size(164, 20),
                 BackColor = Color.Transparent
             });
             lblSideDetail = RegisterSecondary(new Label
             {
                 Text = "",
                 Font = new Font("Segoe UI", 8.2f),
-                Location = new Point(58, 38),
-                Size = new Size(162, 34),
+                Location = new Point(56, 37),
+                Size = new Size(164, 34),
                 BackColor = Color.Transparent
             });
             // Обход переключается строго по нажатию на кнопку питания, чтобы клик по фону сайдбара не запускал обход случайно
@@ -481,7 +576,7 @@ namespace ZapretManager
             sidebarFooter.Controls.Add(lblSideStatus);
             sidebarFooter.Controls.Add(lblSideDetail);
 
-            sidebarNavPanel = new ParticleHostPanel { Dock = DockStyle.Fill, Padding = new Padding(8, 6, 8, 6), AutoScroll = true };
+            sidebarNavPanel = new ParticleHostPanel { Dock = DockStyle.Fill, Padding = new Padding(8, 6, 8, 6), AutoScroll = false };
             sidebarNavPanel.Paint += delegate(object s, PaintEventArgs e)
             {
                 if (currentPageIndex < 0 || currentPageIndex >= navEntries.Count) return;
@@ -531,7 +626,7 @@ namespace ZapretManager
             sidebarPanel.Controls.Add(sidebarHeader);
 
             // Правая часть (Header + Content)
-            rightWrap = new Panel { Dock = DockStyle.Fill };
+            rightWrap = new Panel { Dock = DockStyle.None, Location = new Point(SidebarExpandedWidth, 0), Size = new Size(800, 600) };
 
             headerPanel = new ParticleHostPanel { Dock = DockStyle.Top, Height = 68, Padding = new Padding(20, 12, 20, 10) };
             lblPageTitle = RegisterPrimary(new Label
@@ -614,36 +709,38 @@ namespace ZapretManager
             AddNav("Версии Zapret", "", GlyphKind.Package, pageVersions);
             AddNav("Служба и система", "", GlyphKind.Service, pageService);
             // Значок предупреждения справа в пункте «Служба и система» при наличии неигнорированных конфликтов
-            Button svcNavBtn = navEntries[4].Button;
+            SidebarNavButton svcNavBtn = navEntries[4].Button;
             svcNavBtn.Paint += delegate(object s, PaintEventArgs e)
             {
                 if (lastConflicts.Count > 0 && !conflictsIgnoredThisSession)
                 {
-                    int sz = sidebarCollapsed ? 12 : 16;
+                    bool compact = svcNavBtn.Width < 120;
+                    int sz = compact ? 12 : 16;
                     using (Bitmap warnIcon = AppIcons.RenderGlyph(GlyphKind.Warning, sz, Theme.Current.Warning))
                     {
-                        int x = sidebarCollapsed ? svcNavBtn.Width - sz - 3 : svcNavBtn.Width - 26;
-                        int y = sidebarCollapsed ? 4 : (svcNavBtn.Height - sz) / 2;
+                        int x = compact ? svcNavBtn.Width - sz - 3 : svcNavBtn.Width - 26;
+                        int y = compact ? 4 : (svcNavBtn.Height - sz) / 2;
                         e.Graphics.DrawImage(warnIcon, x, y, sz, sz);
                     }
                 }
             };
             AddNav("Настройки", "", GlyphKind.Settings, pageSettings);
             // Прыгающий значок уведомления о новой версии справа в пункте «Настройки» (когда автообновление выключено)
-            Button settingsNavBtn = navEntries[5].Button;
+            SidebarNavButton settingsNavBtn = navEntries[5].Button;
             settingsNavBtn.Paint += delegate(object s, PaintEventArgs e)
             {
                 if (pendingSelfUpdate != null)
                 {
+                    bool compact = settingsNavBtn.Width < 120;
                     e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                    int bounce = (int)Math.Round(Math.Abs(Math.Sin(updateBadgePhase)) * (sidebarCollapsed ? 3.0 : 5.0));
-                    int size = sidebarCollapsed ? 12 : 16;
-                    int x = sidebarCollapsed ? settingsNavBtn.Width - size - 3 : settingsNavBtn.Width - 26;
-                    int y = sidebarCollapsed ? (5 - bounce) : ((settingsNavBtn.Height - size) / 2 - bounce + 2);
+                    int bounce = (int)Math.Round(Math.Abs(Math.Sin(updateBadgePhase)) * (compact ? 3.0 : 5.0));
+                    int size = compact ? 12 : 16;
+                    int x = compact ? settingsNavBtn.Width - size - 3 : settingsNavBtn.Width - 26;
+                    int y = compact ? (5 - bounce) : ((settingsNavBtn.Height - size) / 2 - bounce + 2);
                     using (SolidBrush br = new SolidBrush(Theme.Current.Accent))
                         e.Graphics.FillEllipse(br, x, y, size, size);
                     // Белая стрелка вверх внутри значка уведомления
-                    using (Pen pen = new Pen(Color.White, sidebarCollapsed ? 1.4f : 1.7f)
+                    using (Pen pen = new Pen(Color.White, compact ? 1.4f : 1.7f)
                     {
                         StartCap = System.Drawing.Drawing2D.LineCap.Round,
                         EndCap = System.Drawing.Drawing2D.LineCap.Round,
@@ -673,21 +770,13 @@ namespace ZapretManager
         void AddNav(string title, string subtitle, GlyphKind icon, Panel page)
         {
             int idx = navEntries.Count;
-            Button btn = new Button
+            SidebarNavButton btn = new SidebarNavButton
             {
-                Text = "   " + title,
+                NavTitle = title,
                 Tag = "nav",
                 Dock = DockStyle.Top,
-                Height = 42,
-                FlatStyle = FlatStyle.Flat,
-                TextAlign = ContentAlignment.MiddleLeft,
-                ImageAlign = ContentAlignment.MiddleLeft,
-                TextImageRelation = TextImageRelation.ImageBeforeText,
-                Padding = new Padding(15, 0, 8, 0),
-                Font = new Font("Segoe UI Semibold", 9.5f),
-                Cursor = Cursors.Hand
+                Height = 42
             };
-            btn.FlatAppearance.BorderSize = 0;
             btn.Click += delegate { SwitchPage(idx); };
 
             // В WinForms DockStyle.Top укладывает элементы снизу вверх — добавляем в обратном порядке через BringToFront
@@ -740,18 +829,15 @@ namespace ZapretManager
             {
                 NavEntry e = navEntries[i];
                 bool active = i == currentPageIndex;
-                e.Button.BackColor = active ? p.BgSelected : p.BgSidebar;
-                e.Button.ForeColor = active ? p.Accent : p.TextSecondary;
-                e.Button.FlatAppearance.MouseOverBackColor = active ? p.BgSelected : p.BgHover;
-                e.Button.FlatAppearance.BorderSize = active ? 1 : 0;
-                e.Button.FlatAppearance.BorderColor = p.Accent;
-                Image old = e.Button.Image;
-                e.Button.Image = AppIcons.RenderGlyph(e.Icon, 18, active ? p.Accent : p.TextSecondary);
+                e.Button.IsActive = active;
+                Image old = e.Button.NavIcon;
+                e.Button.NavIcon = AppIcons.RenderGlyph(e.Icon, 18, active ? p.Accent : p.TextSecondary);
                 if (old != null) old.Dispose();
+                e.Button.Invalidate();
             }
             if (sidebarNavPanel != null && currentPageIndex >= 0 && currentPageIndex < navEntries.Count)
             {
-                Button activeBtn = navEntries[currentPageIndex].Button;
+                Control activeBtn = navEntries[currentPageIndex].Button;
                 float newTarget = activeBtn.Top + (activeBtn.Height - 24f) / 2f;
                 if (navIndicatorY <= 0.01f && navIndicatorTargetY <= 0.01f)
                     navIndicatorY = newTarget;
@@ -763,6 +849,30 @@ namespace ZapretManager
                 }
                 if (!navAnimTimer.Enabled) navAnimTimer.Start();
                 sidebarNavPanel.Invalidate(new Rectangle(0, 0, 10, sidebarNavPanel.Height));
+            }
+        }
+
+        void LayoutMainShell(bool keepRightWrapX = false)
+        {
+            if (sidebarPanel == null || rightWrap == null) return;
+            int bodyH = Math.Max(0, ClientSize.Height - (statusBar != null ? statusBar.Height : 0));
+            int bodyW = Math.Max(0, ClientSize.Width);
+            int sideW = Math.Max(SidebarCollapsedWidth, (int)Math.Round(sidebarCurWidth));
+
+            if (sidebarPanel.Bounds.X != 0 || sidebarPanel.Bounds.Y != 0 ||
+                sidebarPanel.Bounds.Width != sideW || sidebarPanel.Bounds.Height != bodyH)
+            {
+                sidebarPanel.Bounds = new Rectangle(0, 0, sideW, bodyH);
+            }
+
+            int rx = keepRightWrapX
+                ? rightWrap.Left
+                : (sidebarCollapsed ? SidebarCollapsedWidth : SidebarExpandedWidth);
+            int rw = Math.Max(0, bodyW - rx);
+            if (rightWrap.Bounds.X != rx || rightWrap.Bounds.Y != 0 ||
+                rightWrap.Bounds.Width != rw || rightWrap.Bounds.Height != bodyH)
+            {
+                rightWrap.Bounds = new Rectangle(rx, 0, rw, bodyH);
             }
         }
 
@@ -784,147 +894,104 @@ namespace ZapretManager
                 if (sidebarAnimTimer != null) sidebarAnimTimer.Stop();
                 sidebarAnimating = false;
                 sidebarCurWidth = sidebarTargetWidth;
-                RestoreDockedLayout((int)sidebarTargetWidth);
                 ApplySidebarVisualState(collapsed, (int)sidebarTargetWidth);
                 return;
             }
 
-            // При сворачивании сразу прячем тексты, чтобы они не переносились на две строки при сужении кнопок
+            sidebarAnimating = true;
+            sidebarPanel.BringToFront();
+
             if (collapsed)
-                ApplySidebarTextVisibility(false);
-
-            // Временно отвязываем Dock у sidebarPanel и rightWrap, чтобы анимация двигала только сайдбар
-            // без 60-120 полных перерасчётов макета правой части (ListView, графиков и карточек)
-            int bodyH = Math.Max(0, ClientSize.Height - (statusBar != null ? statusBar.Height : 0));
-            SuspendLayout();
-            try
             {
-                if (!sidebarAnimating)
-                {
-                    sidebarCurWidth = sidebarPanel.Width;
-                    sidebarPanel.Dock = DockStyle.None;
-                    sidebarPanel.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left;
-                    sidebarPanel.Bounds = new Rectangle(0, 0, (int)Math.Round(sidebarCurWidth), bodyH);
-                    sidebarPanel.BringToFront();
-
-                    rightWrap.Dock = DockStyle.None;
-                    rightWrap.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
-                }
-
-                // При сворачивании правая часть сразу занимает финальную ширину под сайдбаром (1 релейаут вместо 15),
-                // а при разворачивании остаётся на месте до конца анимации, пока сайдбар плавно наезжает поверх неё.
-                int rightLeft = collapsed ? SidebarCollapsedWidth : SidebarCollapsedWidth;
-                rightWrap.Bounds = new Rectangle(rightLeft, 0, Math.Max(0, ClientSize.Width - rightLeft), bodyH);
-                sidebarAnimating = true;
+                // При сворачивании: 1 раз расширяем правую часть за спиной сайдбара,
+                // далее во время анимации меняется ТОЛЬКО ширина сайдбара (0 пересчётов основного UI)
+                if (catBox != null) catBox.Visible = false;
+                LayoutMainShell(keepRightWrapX: false);
             }
-            finally
+            else
             {
-                ResumeLayout(true);
+                // При разворачивании: включаем подписи (они плавно открываются по мере роста ширины),
+                // правая часть остаётся неподвижной до завершения выезда (0 рывков и лагов)
+                lblBrandTitle.Visible = true;
+                lblBrandVer.Visible = true;
+                lblSideProbeSummary.Visible = true;
+                lblSideStatus.Visible = true;
+                lblSideDetail.Visible = true;
             }
 
-            sidebarStartWidth = sidebarCurWidth;
             if (sidebarAnimTimer == null)
             {
-                sidebarAnimTimer = new System.Windows.Forms.Timer { Interval = 15 }; // ~60 FPS, без лагов
+                sidebarAnimTimer = new System.Windows.Forms.Timer { Interval = 8 }; // ~120 FPS
                 sidebarAnimTimer.Tick += delegate { StepSidebarAnim(); };
             }
             sidebarAnimClock.Restart();
+            sidebarAnimLastTicks = 0;
             if (!sidebarAnimTimer.Enabled) sidebarAnimTimer.Start();
         }
 
         void StepSidebarAnim()
         {
-            double t = sidebarAnimClock.Elapsed.TotalSeconds / SidebarAnimDurationSec;
-            if (t >= 1.0)
+            long now = sidebarAnimClock.ElapsedTicks;
+            double dt = (double)(now - sidebarAnimLastTicks) / Stopwatch.Frequency;
+            sidebarAnimLastTicks = now;
+            if (dt <= 0.0 || dt > 0.08) dt = 1.0 / 120.0;
+
+            float diff = sidebarTargetWidth - sidebarCurWidth;
+            if (Math.Abs(diff) < 0.6f)
             {
+                sidebarCurWidth = sidebarTargetWidth;
                 sidebarAnimTimer.Stop();
                 sidebarAnimClock.Stop();
-                sidebarCurWidth = sidebarTargetWidth;
                 sidebarAnimating = false;
-                RestoreDockedLayout((int)sidebarTargetWidth);
                 ApplySidebarVisualState(sidebarCollapsed, (int)sidebarTargetWidth);
                 return;
             }
 
-            // Плавный cubic ease-out: 1 - (1 - t)^3
-            double inv = 1.0 - t;
-            double ease = 1.0 - inv * inv * inv;
-            sidebarCurWidth = sidebarStartWidth + (float)((sidebarTargetWidth - sidebarStartWidth) * ease);
-            int w = (int)Math.Round(sidebarCurWidth);
-
-            // При разворачивании включаем тексты, как только кнопки стали достаточно широкими (иконки при этом не смещаются ни на пиксель)
-            if (!sidebarCollapsed && !sidebarTextShown && w >= 176)
-                ApplySidebarTextVisibility(true);
+            float k = (float)(1.0 - Math.Exp(-22.0 * dt));
+            sidebarCurWidth += diff * k;
+            int w = Math.Max(SidebarCollapsedWidth, Math.Min(SidebarExpandedWidth, (int)Math.Round(sidebarCurWidth)));
 
             if (sidebarPanel.Width != w)
                 sidebarPanel.Width = w;
         }
 
-        void RestoreDockedLayout(int sidebarWidth)
+        void ApplySidebarVisualState(bool collapsed, int width)
         {
-            if (rightWrap == null || sidebarPanel == null) return;
+            sidebarCurWidth = width;
+            bool showText = !collapsed;
+
             SuspendLayout();
             try
             {
-                sidebarPanel.Anchor = AnchorStyles.Top | AnchorStyles.Left;
-                sidebarPanel.Dock = DockStyle.Left;
-                sidebarPanel.Width = sidebarWidth;
+                lblBrandTitle.Visible = showText;
+                lblBrandVer.Visible = showText;
+                lblSideProbeSummary.Visible = showText;
+                lblSideStatus.Visible = showText;
+                lblSideDetail.Visible = showText;
+                if (catBox != null) catBox.Visible = showText;
 
-                rightWrap.Anchor = AnchorStyles.Top | AnchorStyles.Left;
-                rightWrap.Dock = DockStyle.Fill;
-                // В WinForms DockStyle.Fill должен быть первым (index 0) для корректного порядка раскладки после Left/Bottom
-                rightWrap.BringToFront();
+                foreach (NavEntry e in navEntries)
+                {
+                    if (sidebarTip != null)
+                        sidebarTip.SetToolTip(e.Button, collapsed ? e.Title : "");
+                    e.Button.Invalidate();
+                }
+
+                if (btnSidebarToggle != null)
+                {
+                    btnSidebarToggle.Invalidate();
+                    if (sidebarTip != null)
+                        sidebarTip.SetToolTip(btnSidebarToggle, collapsed ? "Развернуть меню" : "Свернуть меню");
+                }
+
+                UpdateSidebarPowerTooltip();
+                LayoutMainShell(keepRightWrapX: false);
             }
             finally
             {
                 ResumeLayout(true);
-                PerformLayout();
-            }
-        }
-
-        void ApplySidebarTextVisibility(bool showText)
-        {
-            sidebarTextShown = showText;
-            bool collapsed = !showText;
-            lblBrandTitle.Visible = showText;
-            lblBrandVer.Visible = showText;
-            lblSideProbeSummary.Visible = showText;
-            lblSideStatus.Visible = showText;
-            lblSideDetail.Visible = showText;
-            if (catBox != null) catBox.Visible = showText;
-
-            // Иконки всех пунктов всегда остаются на фиксированном Padding(15, 0, 8, 0) и ImageAlign = MiddleLeft
-            // (центр иконки 18px = 8 + 15 + 9 = 32px, строго по оси логотипа, стрелки и кнопки питания).
-            foreach (NavEntry e in navEntries)
-            {
-                if (collapsed)
-                {
-                    e.Button.Text = "";
-                    if (sidebarTip != null) sidebarTip.SetToolTip(e.Button, e.Title);
-                }
-                else
-                {
-                    e.Button.Text = "   " + e.Title;
-                    if (sidebarTip != null) sidebarTip.SetToolTip(e.Button, "");
-                }
-                e.Button.Invalidate();
-            }
-        }
-
-        void ApplySidebarVisualState(bool collapsed, int width)
-        {
-            if (sidebarPanel.Width != width)
-                sidebarPanel.Width = width;
-
-            if (btnSidebarToggle != null)
-            {
-                btnSidebarToggle.Invalidate();
-                if (sidebarTip != null)
-                    sidebarTip.SetToolTip(btnSidebarToggle, collapsed ? "Развернуть меню" : "Свернуть меню");
             }
 
-            ApplySidebarTextVisibility(!collapsed);
-            UpdateSidebarPowerTooltip();
             UpdateNavStyles();
             if (particleOverlay != null) particleOverlay.SyncVisibility();
         }
@@ -2308,6 +2375,7 @@ namespace ZapretManager
             ForeColor = p.TextPrimary;
 
             sidebarPanel.BackColor = p.BgSidebar;
+            sidebarPanel.Invalidate();
             sidebarHeader.BackColor = p.BgSidebar;
             sidebarNavPanel.BackColor = p.BgSidebar;
             sidebarFooter.BackColor = p.BgSidebar;
@@ -2317,8 +2385,10 @@ namespace ZapretManager
                 btnSidebarToggle.ForeColor = p.TextSecondary;
                 btnSidebarToggle.FlatAppearance.MouseOverBackColor = p.BgHover;
                 btnSidebarToggle.FlatAppearance.MouseDownBackColor = p.BgSelected;
+                btnSidebarToggle.Invalidate();
             }
 
+            if (rightWrap != null) rightWrap.BackColor = p.BgMain;
             headerPanel.BackColor = p.BgMain;
             contentHost.BackColor = p.BgMain;
 
