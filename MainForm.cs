@@ -78,6 +78,7 @@ namespace ZapretManager
         long navAnimLastTicks;
         HelpTooltipPopup probeDetailPopup;
         string probeDetailLastKey;
+        readonly Dictionary<ListViewItem, ProbeResult> probeRowResults = new Dictionary<ListViewItem, ProbeResult>();
         Panel pageBypass;
         AnimatedPowerButton btnHeroPower;
         Label lblHeroStatus;
@@ -1085,11 +1086,10 @@ namespace ZapretManager
                 BorderStyle = BorderStyle.FixedSingle,
                 HeaderStyle = ColumnHeaderStyle.Nonclickable
             };
-            lvProbe.Columns.Add("Сервис", 170);
-            lvProbe.Columns.Add("Адрес", 220);
-            lvProbe.Columns.Add("IP", 118);
-            lvProbe.Columns.Add("ICMP Ping", 82);
-            lvProbe.Columns.Add("HTTPS", 98);
+            lvProbe.Columns.Add("Сервис", 165);
+            lvProbe.Columns.Add("Адрес", 225);
+            lvProbe.Columns.Add("IP", 120);
+            lvProbe.Columns.Add("Ping", 118);
             lvProbe.Columns.Add("Детали", 180);
             Theme.ConfigureThemedListView(lvProbe);
             lvProbe.MouseMove += OnProbeListMouseMove;
@@ -1097,8 +1097,8 @@ namespace ZapretManager
             inputControls.Add(lvProbe);
             probeWrap.Controls.Add(lvProbe);
 
-            // Мини-график пинга (Sparkline)
-            Panel sparkWrap = new Panel { Dock = DockStyle.Top, Height = 106, Padding = new Padding(0, 10, 0, 0), BackColor = Color.Transparent };
+            // Два раздельных графика пинга (Discord и YouTube) в стиле Диспетчера задач
+            Panel sparkWrap = new Panel { Dock = DockStyle.Top, Height = 124, Padding = new Padding(0, 10, 0, 0), BackColor = Color.Transparent };
             sparkline = new PingSparklineControl { Dock = DockStyle.Fill };
             sparkWrap.Controls.Add(sparkline);
 
@@ -2509,6 +2509,7 @@ namespace ZapretManager
             lvProbe.BeginUpdate();
             lvProbe.Items.Clear();
             lvProbe.Groups.Clear();
+            probeRowResults.Clear();
             Dictionary<string, ListViewGroup> groups = new Dictionary<string, ListViewGroup>();
             foreach (ProbeTarget t in targets)
             {
@@ -2518,7 +2519,7 @@ namespace ZapretManager
                     lvProbe.Groups.Add(g);
                     groups[t.Group] = g;
                 }
-                ListViewItem it = new ListViewItem(new string[] { t.Name, t.Address, "", "…", "…", "" }, groups[t.Group]);
+                ListViewItem it = new ListViewItem(new string[] { t.Name, t.Address, "", "…", "" }, groups[t.Group]);
                 it.Tag = t;
                 lvProbe.Items.Add(it);
             }
@@ -2621,24 +2622,43 @@ namespace ZapretManager
                 body = "Результат проверки подключения к узлу: " + d + ". Если строка подсвечена красным — узел недоступен, попробуйте другую стратегию.";
         }
 
+        static string FormatCombinedPing(ProbeResult r)
+        {
+            if (r == null || r.Target == null) return "—";
+            if (r.Target.PingOnly)
+                return r.PingOk ? (r.PingMs + " / — мс") : "нет";
+            string icmp = r.PingOk ? r.PingMs.ToString() : "—";
+            string http = r.HttpOk ? r.HttpMs.ToString() : "нет";
+            if (!r.PingOk && !r.HttpOk) return "нет";
+            return icmp + " / " + http + (r.HttpOk ? " мс" : "");
+        }
+
         void OnProbeListMouseMove(object sender, MouseEventArgs e)
         {
             if (lvProbe == null || lvProbe.IsDisposed) return;
             ListViewHitTestInfo hit = lvProbe.HitTest(e.Location);
-            if (hit.Item == null || hit.SubItem == null || hit.Item.SubItems.Count < 6 || hit.SubItem != hit.Item.SubItems[5])
+            if (hit.Item == null || hit.SubItem == null || hit.Item.SubItems.Count < 5)
             {
                 CloseProbeDetailPopup();
                 return;
             }
 
-            string detail = (hit.SubItem.Text ?? "").Trim();
-            if (detail.Length == 0 || detail == "…" || detail == "—")
+            bool isPingCol = hit.SubItem == hit.Item.SubItems[3];
+            bool isDetailCol = hit.SubItem == hit.Item.SubItems[4];
+            if (!isPingCol && !isDetailCol)
             {
                 CloseProbeDetailPopup();
                 return;
             }
 
-            string key = hit.Item.Text + "|" + detail;
+            string cellText = (hit.SubItem.Text ?? "").Trim();
+            if (cellText.Length == 0 || cellText == "…" || cellText == "—")
+            {
+                CloseProbeDetailPopup();
+                return;
+            }
+
+            string key = (isPingCol ? "P|" : "D|") + hit.Item.Text + "|" + cellText;
             if (probeDetailLastKey == key && probeDetailPopup != null && !probeDetailPopup.IsDisposed)
                 return;
 
@@ -2646,8 +2666,26 @@ namespace ZapretManager
             probeDetailLastKey = key;
 
             string title, body;
-            ExplainProbeDetail(detail, out title, out body);
-            probeDetailPopup = new HelpTooltipPopup(hit.Item.Text + " — " + title, body);
+            if (isPingCol)
+            {
+                ProbeResult pr;
+                probeRowResults.TryGetValue(hit.Item, out pr);
+                string icmpStr = (pr != null && pr.PingOk) ? (pr.PingMs + " мс") : "нет ответа";
+                string httpStr = (pr != null && pr.Target != null && pr.Target.PingOnly)
+                    ? "не проверяется (только ICMP)"
+                    : ((pr != null && pr.HttpOk) ? (pr.HttpMs + " мс") : "нет ответа");
+                title = hit.Item.Text + " — Ping (ICMP / HTTPS)";
+                body = "Формат: первое число — ICMP, второе — HTTPS.\n" +
+                       "• ICMP Ping: " + icmpStr + " (базовый сетевой отклик; при работе через TUN/VPN/Xray часто равен 0–1 мс).\n" +
+                       "• HTTPS: " + httpStr + " (реальная задержка открытия защищённого соединения через обход).";
+            }
+            else
+            {
+                ExplainProbeDetail(cellText, out title, out body);
+                title = hit.Item.Text + " — " + title;
+            }
+
+            probeDetailPopup = new HelpTooltipPopup(title, body);
 
             Rectangle cell = hit.SubItem.Bounds;
             Point pt = lvProbe.PointToScreen(new Point(cell.Left, cell.Bottom + 4));
@@ -2733,10 +2771,10 @@ namespace ZapretManager
                 }
             }
             if (it == null) return;
+            probeRowResults[it] = r;
             it.SubItems[2].Text = r.Ip ?? "";
-            it.SubItems[3].Text = r.PingOk ? r.PingMs + " мс" : (r.Target.PingOnly ? "нет" : "—");
-            it.SubItems[4].Text = r.Target.PingOnly ? "—" : (r.HttpOk ? "OK (" + r.HttpMs + " мс)" : "нет");
-            it.SubItems[5].Text = r.Detail ?? "";
+            it.SubItems[3].Text = FormatCombinedPing(r);
+            it.SubItems[4].Text = r.Detail ?? "";
             bool good = ProbeReachable(r);
             it.ForeColor = good ? Theme.Current.Success : Theme.Current.Danger;
         }
