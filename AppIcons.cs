@@ -318,16 +318,15 @@ namespace ZapretManager
                             break;
 
                         case GlyphKind.Pulse:
-                            g.DrawLines(pen, new[]
+                            float barW = Math.Max(stroke * 1.12f, s * 0.115f);
+                            using (Pen barPen = new Pen(color, barW) { StartCap = LineCap.Round, EndCap = LineCap.Round })
                             {
-                                new PointF(s * 0.10f, s * 0.54f),
-                                new PointF(s * 0.28f, s * 0.54f),
-                                new PointF(s * 0.40f, s * 0.22f),
-                                new PointF(s * 0.58f, s * 0.78f),
-                                new PointF(s * 0.70f, s * 0.46f),
-                                new PointF(s * 0.78f, s * 0.54f),
-                                new PointF(s * 0.90f, s * 0.54f)
-                            });
+                                float yBot = s * 0.80f;
+                                g.DrawLine(barPen, s * 0.19f, s * 0.65f, s * 0.19f, yBot);
+                                g.DrawLine(barPen, s * 0.40f, s * 0.51f, s * 0.40f, yBot);
+                                g.DrawLine(barPen, s * 0.61f, s * 0.36f, s * 0.61f, yBot);
+                                g.DrawLine(barPen, s * 0.82f, s * 0.20f, s * 0.82f, yBot);
+                            }
                             break;
 
                         case GlyphKind.Package:
