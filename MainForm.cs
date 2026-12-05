@@ -87,18 +87,22 @@ namespace ZapretManager
         ListBox listStrategies;
         Label lblStrategyPath;
         ComboBox cmbFakeDiscord, cmbFakeGame;
-        Button btnApplyFakes;
+        Button btnApplyFakes, btnResetFakes;
         CheckBox chkGameAll, chkGameTcp, chkGameUdp;
         TextBox txtTcp, txtUdp;
-        Button btnGameApply;
+        Button btnGameApply, btnGameReset;
         ComboBox cmbIpset;
-        Button btnIpsetApply, btnIpsetUpdate;
+        Button btnIpsetApply, btnIpsetReset, btnIpsetUpdate;
+        ComboBox cmbYoutubeWs;
+        Button btnYoutubeWsApply, btnYoutubeWsReset;
+        Label lblYoutubeWsStatus;
         string savedFakeDiscord = "";
         string savedFakeGame = "";
         string savedGameMode = "disabled";
         string savedGameTcp = "1024-65535";
         string savedGameUdp = "1024-65535";
         int savedIpsetIndex = 1;
+        int savedYoutubeWsIndex = 2;
 
         // ---------- страница 1: Тестирование ----------
         Panel pageProbe;
@@ -283,8 +287,8 @@ namespace ZapretManager
 
             Text = "Zapret Manager";
             StartPosition = FormStartPosition.CenterScreen;
-            Size = new Size(1080, 720);
-            MinimumSize = new Size(920, 620);
+            Size = new Size(1100, 800);
+            MinimumSize = new Size(980, 780);
             Font = new Font("Segoe UI", 9.2f);
             DoubleBuffered = true;
             try { Icon = AppIcons.GetAppIcon(); } catch { }
@@ -757,7 +761,7 @@ namespace ZapretManager
             // Карточка быстрого управления и статуса
             Panel heroCard = RegisterCard(Theme.CreateCard(14));
             heroCard.Dock = DockStyle.Top;
-            heroCard.Height = 136;
+            heroCard.Height = 132;
 
             btnHeroPower = new AnimatedPowerButton
             {
@@ -847,7 +851,7 @@ namespace ZapretManager
                 Dock = DockStyle.Fill,
                 ColumnCount = 2,
                 RowCount = 1,
-                Padding = new Padding(0, 12, 0, 0)
+                Padding = new Padding(0, 10, 0, 0)
             };
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 46f));
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 54f));
@@ -892,24 +896,25 @@ namespace ZapretManager
             stratCard.Controls.Add(lblStratHead);
             stratCard.Controls.Add(lblStrategyPath);
 
-            // Правая колонка с тремя карточками: Fake, GameFilter, IPSet
+            // Правая колонка с четырьмя карточками: Fake, GameFilter, IPSet, YouTube WS
             TableLayoutPanel rightCol = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 1,
-                RowCount = 3,
+                RowCount = 4,
                 Margin = new Padding(0)
             };
             rightCol.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            rightCol.RowStyles.Add(new RowStyle(SizeType.Absolute, 134f));
-            rightCol.RowStyles.Add(new RowStyle(SizeType.Absolute, 138f));
+            rightCol.RowStyles.Add(new RowStyle(SizeType.Absolute, 118f));
+            rightCol.RowStyles.Add(new RowStyle(SizeType.Absolute, 118f));
+            rightCol.RowStyles.Add(new RowStyle(SizeType.Absolute, 118f));
             rightCol.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
             // Карточка Fake-файлов
             Panel fakeCard = RegisterCard(Theme.CreateCard(12));
             fakeCard.Dock = DockStyle.Fill;
-            fakeCard.Margin = new Padding(0, 0, 0, 10);
-            Label lblFakeTitle = RegisterPrimary(new Label { Text = "Активные fake-пакеты (ACTIVE_*.bin)", Font = new Font("Segoe UI Semibold", 9.8f), Location = new Point(12, 10), AutoSize = true });
+            fakeCard.Margin = new Padding(0, 0, 0, 8);
+            Label lblFakeTitle = RegisterPrimary(new Label { Text = "Активные fake-пакеты (ACTIVE_*.bin)", Font = new Font("Segoe UI Semibold", 9.8f), Location = new Point(12, 8), AutoSize = true });
             fakeCard.Controls.Add(lblFakeTitle);
             fakeCard.Controls.Add(new HelpBadgeControl(
                 "Активные fake-пакеты",
@@ -917,26 +922,32 @@ namespace ZapretManager
             {
                 Location = new Point(lblFakeTitle.Left + lblFakeTitle.PreferredSize.Width + 8, lblFakeTitle.Top - 1)
             });
-            fakeCard.Controls.Add(RegisterSecondary(new Label { Text = "Discord UDP:", Location = new Point(12, 42), AutoSize = true }));
-            cmbFakeDiscord = new ComboBox { Location = new Point(108, 38), Width = 190, DropDownStyle = ComboBoxStyle.DropDownList };
+            fakeCard.Controls.Add(RegisterSecondary(new Label { Text = "Discord UDP:", Location = new Point(12, 37), AutoSize = true }));
+            cmbFakeDiscord = new ComboBox { Location = new Point(108, 34), Width = 190, DropDownStyle = ComboBoxStyle.DropDownList };
             cmbFakeDiscord.SelectedIndexChanged += delegate { if (!suppressSettingEvents) UpdateFilterApplyButtons(); };
             inputControls.Add(cmbFakeDiscord);
             fakeCard.Controls.Add(cmbFakeDiscord);
-            fakeCard.Controls.Add(RegisterSecondary(new Label { Text = "Game UDP:", Location = new Point(12, 76), AutoSize = true }));
-            cmbFakeGame = new ComboBox { Location = new Point(108, 72), Width = 190, DropDownStyle = ComboBoxStyle.DropDownList };
+            fakeCard.Controls.Add(RegisterSecondary(new Label { Text = "Game UDP:", Location = new Point(12, 70), AutoSize = true }));
+            cmbFakeGame = new ComboBox { Location = new Point(108, 67), Width = 190, DropDownStyle = ComboBoxStyle.DropDownList };
             cmbFakeGame.SelectedIndexChanged += delegate { if (!suppressSettingEvents) UpdateFilterApplyButtons(); };
             inputControls.Add(cmbFakeGame);
             fakeCard.Controls.Add(cmbFakeGame);
             btnApplyFakes = RegisterButton(Theme.CreateButton("Применить", primary: true));
-            btnApplyFakes.Location = new Point(310, 52);
-            btnApplyFakes.Size = new Size(106, 34);
+            btnApplyFakes.Location = new Point(310, 34);
+            btnApplyFakes.Size = new Size(106, 28);
             btnApplyFakes.Enabled = false;
             btnApplyFakes.Click += delegate { ApplyFakes(); };
             fakeCard.Controls.Add(btnApplyFakes);
+            btnResetFakes = RegisterButton(Theme.CreateButton("Сбросить"));
+            btnResetFakes.Location = new Point(310, 66);
+            btnResetFakes.Size = new Size(106, 28);
+            btnResetFakes.Click += delegate { ResetFakes(); };
+            fakeCard.Controls.Add(btnResetFakes);
             fakeCard.Resize += delegate
             {
                 int btnX = Math.Max(290, fakeCard.ClientSize.Width - btnApplyFakes.Width - 14);
-                btnApplyFakes.Location = new Point(btnX, 52);
+                btnApplyFakes.Location = new Point(btnX, 34);
+                btnResetFakes.Location = new Point(btnX, 66);
                 int cbW = Math.Max(140, btnX - 108 - 12);
                 cmbFakeDiscord.Width = cbW;
                 cmbFakeGame.Width = cbW;
@@ -945,8 +956,8 @@ namespace ZapretManager
             // Карточка игрового фильтра
             Panel gameCard = RegisterCard(Theme.CreateCard(12));
             gameCard.Dock = DockStyle.Fill;
-            gameCard.Margin = new Padding(0, 0, 0, 10);
-            Label lblGameTitle = RegisterPrimary(new Label { Text = "Игровой фильтр портов", Font = new Font("Segoe UI Semibold", 9.8f), Location = new Point(12, 10), AutoSize = true });
+            gameCard.Margin = new Padding(0, 0, 0, 8);
+            Label lblGameTitle = RegisterPrimary(new Label { Text = "Игровой фильтр портов", Font = new Font("Segoe UI Semibold", 9.8f), Location = new Point(12, 8), AutoSize = true });
             gameCard.Controls.Add(lblGameTitle);
             gameCard.Controls.Add(new HelpBadgeControl(
                 "Игровой фильтр портов",
@@ -954,9 +965,9 @@ namespace ZapretManager
             {
                 Location = new Point(lblGameTitle.Left + lblGameTitle.PreferredSize.Width + 8, lblGameTitle.Top - 1)
             });
-            chkGameAll = RegisterCheck(new CheckBox { Text = "TCP + UDP", Location = new Point(12, 38), AutoSize = true });
-            chkGameTcp = RegisterCheck(new CheckBox { Text = "TCP", Location = new Point(110, 38), AutoSize = true });
-            chkGameUdp = RegisterCheck(new CheckBox { Text = "UDP", Location = new Point(170, 38), AutoSize = true });
+            chkGameAll = RegisterCheck(new CheckBox { Text = "TCP + UDP", Location = new Point(12, 34), AutoSize = true });
+            chkGameTcp = RegisterCheck(new CheckBox { Text = "TCP", Location = new Point(110, 34), AutoSize = true });
+            chkGameUdp = RegisterCheck(new CheckBox { Text = "UDP", Location = new Point(170, 34), AutoSize = true });
             bool syncingGameChecks = false;
             chkGameAll.CheckedChanged += delegate
             {
@@ -986,32 +997,39 @@ namespace ZapretManager
             gameCard.Controls.Add(chkGameAll);
             gameCard.Controls.Add(chkGameTcp);
             gameCard.Controls.Add(chkGameUdp);
-            gameCard.Controls.Add(RegisterSecondary(new Label { Text = "TCP:", Location = new Point(12, 72), AutoSize = true }));
-            txtTcp = new TextBox { Location = new Point(48, 69), Width = 104, Text = "1024-65535", BorderStyle = BorderStyle.FixedSingle };
+            gameCard.Controls.Add(RegisterSecondary(new Label { Text = "TCP:", Location = new Point(12, 68), AutoSize = true }));
+            txtTcp = new TextBox { Location = new Point(48, 65), Width = 104, Text = "1024-65535", BorderStyle = BorderStyle.FixedSingle };
             txtTcp.TextChanged += delegate { if (!suppressSettingEvents) UpdateFilterApplyButtons(); };
             inputControls.Add(txtTcp);
             gameCard.Controls.Add(txtTcp);
-            gameCard.Controls.Add(RegisterSecondary(new Label { Text = "UDP:", Location = new Point(164, 72), AutoSize = true }));
-            txtUdp = new TextBox { Location = new Point(202, 69), Width = 104, Text = "1024-65535", BorderStyle = BorderStyle.FixedSingle };
+            gameCard.Controls.Add(RegisterSecondary(new Label { Text = "UDP:", Location = new Point(164, 68), AutoSize = true }));
+            txtUdp = new TextBox { Location = new Point(202, 65), Width = 104, Text = "1024-65535", BorderStyle = BorderStyle.FixedSingle };
             txtUdp.TextChanged += delegate { if (!suppressSettingEvents) UpdateFilterApplyButtons(); };
             inputControls.Add(txtUdp);
             gameCard.Controls.Add(txtUdp);
             btnGameApply = RegisterButton(Theme.CreateButton("Применить", primary: true));
-            btnGameApply.Location = new Point(314, 63);
-            btnGameApply.Size = new Size(106, 34);
+            btnGameApply.Location = new Point(314, 34);
+            btnGameApply.Size = new Size(106, 28);
             btnGameApply.Enabled = false;
             btnGameApply.Click += delegate { ApplyGameFilter(); };
             gameCard.Controls.Add(btnGameApply);
+            btnGameReset = RegisterButton(Theme.CreateButton("Сбросить"));
+            btnGameReset.Location = new Point(314, 66);
+            btnGameReset.Size = new Size(106, 28);
+            btnGameReset.Click += delegate { ResetGameFilter(); };
+            gameCard.Controls.Add(btnGameReset);
             gameCard.Resize += delegate
             {
                 int btnX = Math.Max(314, gameCard.ClientSize.Width - btnGameApply.Width - 14);
-                btnGameApply.Location = new Point(btnX, 63);
+                btnGameApply.Location = new Point(btnX, 34);
+                btnGameReset.Location = new Point(btnX, 66);
             };
 
             // Карточка IPSet
             Panel ipsetCard = RegisterCard(Theme.CreateCard(12));
             ipsetCard.Dock = DockStyle.Fill;
-            Label lblIpsetTitle = RegisterPrimary(new Label { Text = "IPSet-фильтр", Font = new Font("Segoe UI Semibold", 9.8f), Location = new Point(12, 10), AutoSize = true });
+            ipsetCard.Margin = new Padding(0, 0, 0, 8);
+            Label lblIpsetTitle = RegisterPrimary(new Label { Text = "IPSet-фильтр", Font = new Font("Segoe UI Semibold", 9.8f), Location = new Point(12, 8), AutoSize = true });
             ipsetCard.Controls.Add(lblIpsetTitle);
             ipsetCard.Controls.Add(new HelpBadgeControl(
                 "IPSet-фильтр",
@@ -1019,32 +1037,96 @@ namespace ZapretManager
             {
                 Location = new Point(lblIpsetTitle.Left + lblIpsetTitle.PreferredSize.Width + 8, lblIpsetTitle.Top - 1)
             });
-            cmbIpset = new ComboBox { Location = new Point(12, 40), Width = 230, DropDownStyle = ComboBoxStyle.DropDownList };
+            cmbIpset = new ComboBox { Location = new Point(12, 34), Width = 230, DropDownStyle = ComboBoxStyle.DropDownList };
             cmbIpset.Items.AddRange(new object[] { "loaded — только из списка", "none — не фильтровать", "any — фильтровать всё" });
             cmbIpset.SelectedIndexChanged += delegate { if (!suppressSettingEvents) UpdateFilterApplyButtons(); };
             inputControls.Add(cmbIpset);
             ipsetCard.Controls.Add(cmbIpset);
             btnIpsetApply = RegisterButton(Theme.CreateButton("Применить", primary: true));
-            btnIpsetApply.Location = new Point(252, 36);
-            btnIpsetApply.Size = new Size(106, 32);
+            btnIpsetApply.Location = new Point(252, 34);
+            btnIpsetApply.Size = new Size(106, 28);
             btnIpsetApply.Enabled = false;
             btnIpsetApply.Click += delegate { ApplyIpset(); };
             ipsetCard.Controls.Add(btnIpsetApply);
+            btnIpsetReset = RegisterButton(Theme.CreateButton("Сбросить"));
+            btnIpsetReset.Location = new Point(252, 66);
+            btnIpsetReset.Size = new Size(106, 28);
+            btnIpsetReset.Click += delegate { ResetIpset(); };
+            ipsetCard.Controls.Add(btnIpsetReset);
             btnIpsetUpdate = RegisterButton(Theme.CreateButton("Обновить IPSet с GitHub"));
-            btnIpsetUpdate.Location = new Point(12, 78);
-            btnIpsetUpdate.Size = new Size(200, 32);
+            btnIpsetUpdate.Location = new Point(12, 66);
+            btnIpsetUpdate.Size = new Size(200, 28);
             btnIpsetUpdate.Click += delegate { RunTask(Zapret.UpdateIpset, "Обновление IPSet"); };
             ipsetCard.Controls.Add(btnIpsetUpdate);
             ipsetCard.Resize += delegate
             {
                 int btnX = Math.Max(252, ipsetCard.ClientSize.Width - btnIpsetApply.Width - 14);
-                btnIpsetApply.Location = new Point(btnX, 36);
-                cmbIpset.Width = Math.Max(180, btnX - 12 - 10);
+                btnIpsetApply.Location = new Point(btnX, 34);
+                btnIpsetReset.Location = new Point(btnX, 66);
+                cmbIpset.Width = Math.Max(180, btnX - 12 - 12);
+            };
+
+            // Карточка YouTube WS (zapret 2.0+)
+            Panel ytWsCard = RegisterCard(Theme.CreateCard(12));
+            ytWsCard.Dock = DockStyle.Fill;
+            ytWsCard.Margin = new Padding(0);
+            Label lblYtWsTitle = RegisterPrimary(new Label { Text = "YouTube WS", Font = new Font("Segoe UI Semibold", 9.8f), Location = new Point(12, 8), AutoSize = true });
+            ytWsCard.Controls.Add(lblYtWsTitle);
+            ytWsCard.Controls.Add(new HelpBadgeControl(
+                "YouTube WS (Window Size для googlevideo.com)",
+                "Настройка обхода замедления и блокировки видеопотока YouTube (googlevideo.com) в zapret-discord-youtube 2.0+:\n\n" +
+                "• 1. disabled — функция отключена (если YouTube работает стандартно или мешает другому обходу).\n" +
+                "• 2. ws-fake — отправляет fake-пакет с нулевым blob и режет TLS ClientHello (multidisorder: pos=1,midsld).\n" +
+                "• 3. ws-disorder — режим по умолчанию: уменьшение TCP-окна (wssize=1) + multidisorder (pos=1,midsld-1).\n" +
+                "• 4. ws-disorder2 — альтернативное разбиение ClientHello (pos=1,sld+2,midsld+2,endhost-3) без fake.\n\n" +
+                "Если видео на YouTube не грузятся на одном режиме — переключите режим, нажмите «Применить» и перезапустите обход.")
+            {
+                Location = new Point(lblYtWsTitle.Left + lblYtWsTitle.PreferredSize.Width + 8, lblYtWsTitle.Top - 1)
+            });
+            cmbYoutubeWs = new ComboBox { Location = new Point(12, 34), Width = 230, DropDownStyle = ComboBoxStyle.DropDownList };
+            cmbYoutubeWs.Items.AddRange(new object[]
+            {
+                "1. disabled — отключён",
+                "2. ws-fake — фейки + multidisorder",
+                "3. ws-disorder — по умолчанию",
+                "4. ws-disorder2 — альтернативный"
+            });
+            cmbYoutubeWs.SelectedIndexChanged += delegate { if (!suppressSettingEvents) UpdateFilterApplyButtons(); };
+            inputControls.Add(cmbYoutubeWs);
+            ytWsCard.Controls.Add(cmbYoutubeWs);
+            lblYoutubeWsStatus = RegisterSecondary(new Label
+            {
+                Text = "Текущий режим: [ws-disorder]",
+                Location = new Point(12, 70),
+                Size = new Size(240, 20),
+                Font = new Font("Segoe UI", 8.5f)
+            });
+            ytWsCard.Controls.Add(lblYoutubeWsStatus);
+            btnYoutubeWsApply = RegisterButton(Theme.CreateButton("Применить", primary: true));
+            btnYoutubeWsApply.Location = new Point(252, 34);
+            btnYoutubeWsApply.Size = new Size(106, 28);
+            btnYoutubeWsApply.Enabled = false;
+            btnYoutubeWsApply.Click += delegate { ApplyYoutubeWs(); };
+            ytWsCard.Controls.Add(btnYoutubeWsApply);
+            btnYoutubeWsReset = RegisterButton(Theme.CreateButton("Сбросить"));
+            btnYoutubeWsReset.Location = new Point(252, 66);
+            btnYoutubeWsReset.Size = new Size(106, 28);
+            btnYoutubeWsReset.Click += delegate { ResetYoutubeWs(); };
+            ytWsCard.Controls.Add(btnYoutubeWsReset);
+            ytWsCard.Resize += delegate
+            {
+                int btnX = Math.Max(252, ytWsCard.ClientSize.Width - btnYoutubeWsApply.Width - 14);
+                btnYoutubeWsApply.Location = new Point(btnX, 34);
+                btnYoutubeWsReset.Location = new Point(btnX, 66);
+                int cw = Math.Max(180, btnX - 12 - 12);
+                cmbYoutubeWs.Width = cw;
+                lblYoutubeWsStatus.Width = cw;
             };
 
             rightCol.Controls.Add(fakeCard, 0, 0);
             rightCol.Controls.Add(gameCard, 0, 1);
             rightCol.Controls.Add(ipsetCard, 0, 2);
+            rightCol.Controls.Add(ytWsCard, 0, 3);
 
             grid.Controls.Add(stratCard, 0, 0);
             grid.Controls.Add(rightCol, 1, 0);
@@ -2279,6 +2361,18 @@ namespace ZapretManager
                     savedGameTcp = g.TcpRange;
                     savedGameUdp = g.UdpRange;
                     savedIpsetIndex = cmbIpset.SelectedIndex;
+
+                    string wsMode = Zapret.IsV2 ? Zapret.LoadYoutubeWsMode() : "ws-disorder";
+                    int wsIdx = Array.IndexOf(Zapret.YoutubeWsModes, wsMode);
+                    if (wsIdx < 0) wsIdx = 2;
+                    savedYoutubeWsIndex = wsIdx;
+                    if (cmbYoutubeWs != null)
+                    {
+                        cmbYoutubeWs.Enabled = Zapret.IsV2;
+                        cmbYoutubeWs.SelectedIndex = wsIdx;
+                    }
+                    if (lblYoutubeWsStatus != null)
+                        lblYoutubeWsStatus.Text = Zapret.IsV2 ? ("Текущий режим: [" + wsMode + "]") : "Доступно в Zapret 2.0+ (winws2.exe)";
                 }
                 else
                 {
@@ -2288,6 +2382,14 @@ namespace ZapretManager
                     savedGameTcp = "1024-65535";
                     savedGameUdp = "1024-65535";
                     savedIpsetIndex = 1;
+                    savedYoutubeWsIndex = 2;
+                    if (cmbYoutubeWs != null)
+                    {
+                        cmbYoutubeWs.Enabled = false;
+                        cmbYoutubeWs.SelectedIndex = 2;
+                    }
+                    if (lblYoutubeWsStatus != null)
+                        lblYoutubeWsStatus.Text = "Версия Zapret не выбрана";
                 }
                 UpdateFilterApplyButtons();
 
@@ -2534,6 +2636,7 @@ namespace ZapretManager
         void UpdateFilterApplyButtons()
         {
             bool hasVer = Zapret.HasActiveVersion;
+            bool isV2 = hasVer && Zapret.IsV2;
 
             string curD = cmbFakeDiscord != null ? (cmbFakeDiscord.SelectedItem as string ?? "") : "";
             string curG = cmbFakeGame != null ? (cmbFakeGame.SelectedItem as string ?? "") : "";
@@ -2541,6 +2644,7 @@ namespace ZapretManager
                 && (!string.Equals(curD, savedFakeDiscord, StringComparison.Ordinal)
                  || !string.Equals(curG, savedFakeGame, StringComparison.Ordinal));
             if (btnApplyFakes != null) btnApplyFakes.Enabled = fakeDirty;
+            if (btnResetFakes != null) btnResetFakes.Enabled = hasVer && (cmbFakeDiscord.Items.Count > 0 || cmbFakeGame.Items.Count > 0);
 
             string curTcp = txtTcp != null ? txtTcp.Text.Replace(" ", "") : "";
             string curUdp = txtUdp != null ? txtUdp.Text.Replace(" ", "") : "";
@@ -2549,22 +2653,29 @@ namespace ZapretManager
                 || !string.Equals(curTcp, savedGameTcp, StringComparison.Ordinal)
                 || !string.Equals(curUdp, savedGameUdp, StringComparison.Ordinal));
             if (btnGameApply != null) btnGameApply.Enabled = gameDirty;
+            if (btnGameReset != null) btnGameReset.Enabled = hasVer;
 
             int curIpset = cmbIpset != null ? cmbIpset.SelectedIndex : 1;
             bool ipsetDirty = hasVer && curIpset >= 0 && curIpset != savedIpsetIndex;
             if (btnIpsetApply != null) btnIpsetApply.Enabled = ipsetDirty;
+            if (btnIpsetReset != null) btnIpsetReset.Enabled = hasVer;
+
+            int curWs = cmbYoutubeWs != null ? cmbYoutubeWs.SelectedIndex : 2;
+            bool wsDirty = isV2 && curWs >= 0 && curWs != savedYoutubeWsIndex;
+            if (btnYoutubeWsApply != null) btnYoutubeWsApply.Enabled = wsDirty;
+            if (btnYoutubeWsReset != null) btnYoutubeWsReset.Enabled = isV2;
         }
 
-        void FlashApplySuccess(Button btn)
+        void FlashApplySuccess(Button btn, string flashText = "✓ Применено", string revertText = "Применить")
         {
             if (btn == null || btn.IsDisposed) return;
-            btn.Text = "✓ Применено";
+            btn.Text = flashText;
             System.Windows.Forms.Timer t = new System.Windows.Forms.Timer { Interval = 1400 };
             t.Tick += delegate
             {
                 t.Stop();
                 t.Dispose();
-                if (!btn.IsDisposed) btn.Text = "Применить";
+                if (!btn.IsDisposed) btn.Text = revertText;
             };
             t.Start();
         }
@@ -2583,6 +2694,31 @@ namespace ZapretManager
                 FlashApplySuccess(btnApplyFakes);
                 Log.Write("Fake-файлы применены. Перезапустите обход.", LogKind.Info);
                 Notify("Fake-пакеты применены. Перезапустите обход для вступления в силу.", ToastKind.Success);
+            }
+        }
+
+        void ResetFakes()
+        {
+            if (!Zapret.HasActiveVersion || cmbFakeDiscord.Items.Count == 0 || cmbFakeGame.Items.Count == 0) return;
+            int idx = cmbFakeDiscord.Items.IndexOf("quic_initial_www_google_com");
+            if (idx < 0) idx = 0;
+            int gIdx = cmbFakeGame.Items.IndexOf("quic_initial_www_google_com");
+            if (gIdx < 0) gIdx = 0;
+
+            suppressSettingEvents = true;
+            cmbFakeDiscord.SelectedIndex = idx;
+            cmbFakeGame.SelectedIndex = gIdx;
+            suppressSettingEvents = false;
+
+            string d = cmbFakeDiscord.SelectedItem as string;
+            string g = cmbFakeGame.SelectedItem as string;
+            if (d != null && g != null && (Zapret.ApplyFake("ACTIVE_DISCORD_UDP.bin", d) & Zapret.ApplyFake("ACTIVE_GAME_UDP.bin", g)))
+            {
+                savedFakeDiscord = d;
+                savedFakeGame = g;
+                UpdateFilterApplyButtons();
+                FlashApplySuccess(btnResetFakes, "✓ Сброшено", "Сбросить");
+                Notify("Fake-пакеты сброшены на значения по умолчанию. Перезапустите обход.", ToastKind.Success);
             }
         }
 
@@ -2614,6 +2750,32 @@ namespace ZapretManager
             catch (Exception ex) { Log.Write("Ошибка сохранения: " + ex.Message, LogKind.Err); }
         }
 
+        void ResetGameFilter()
+        {
+            if (!Zapret.HasActiveVersion) return;
+            GameFilter g = new GameFilter { Mode = "disabled", TcpRange = "1024-65535", UdpRange = "1024-65535" };
+            try
+            {
+                Zapret.SaveGameFilter(g);
+                suppressSettingEvents = true;
+                chkGameAll.Checked = false;
+                chkGameTcp.Checked = false;
+                chkGameUdp.Checked = false;
+                txtTcp.Text = g.TcpRange;
+                txtUdp.Text = g.UdpRange;
+                suppressSettingEvents = false;
+
+                savedGameMode = g.Mode;
+                savedGameTcp = g.TcpRange;
+                savedGameUdp = g.UdpRange;
+                UpdateFilterApplyButtons();
+                FlashApplySuccess(btnGameReset, "✓ Сброшено", "Сбросить");
+                Log.Write("Игровой фильтр сброшен: disabled, TCP 1024-65535, UDP 1024-65535", LogKind.Ok);
+                Notify("Игровой фильтр сброшен (disabled). Перезапустите обход.", ToastKind.Success);
+            }
+            catch (Exception ex) { Log.Write("Ошибка сброса: " + ex.Message, LogKind.Err); }
+        }
+
         void ApplyIpset()
         {
             int idx = cmbIpset.SelectedIndex;
@@ -2625,6 +2787,57 @@ namespace ZapretManager
                 FlashApplySuccess(btnIpsetApply);
                 Log.Write("Режим IPSet изменён. Перезапустите обход.", LogKind.Info);
                 Notify("Режим IPSet («" + status + "») применён.", ToastKind.Success);
+            }
+        }
+
+        void ResetIpset()
+        {
+            if (!Zapret.HasActiveVersion) return;
+            suppressSettingEvents = true;
+            cmbIpset.SelectedIndex = 1; // none — не фильтровать
+            suppressSettingEvents = false;
+            if (Zapret.SetIpset("none"))
+            {
+                savedIpsetIndex = 1;
+                UpdateFilterApplyButtons();
+                FlashApplySuccess(btnIpsetReset, "✓ Сброшено", "Сбросить");
+                Notify("IPSet-фильтр сброшен (none — не фильтровать). Перезапустите обход.", ToastKind.Success);
+            }
+        }
+
+        void ApplyYoutubeWs()
+        {
+            if (!Zapret.IsV2) return;
+            int idx = cmbYoutubeWs != null ? cmbYoutubeWs.SelectedIndex : 2;
+            if (idx < 0 || idx >= Zapret.YoutubeWsModes.Length) idx = 2;
+            string mode = Zapret.YoutubeWsModes[idx];
+            if (Zapret.SaveYoutubeWsMode(mode))
+            {
+                savedYoutubeWsIndex = idx;
+                if (lblYoutubeWsStatus != null)
+                    lblYoutubeWsStatus.Text = "Текущий режим: [" + mode + "]";
+                UpdateFilterApplyButtons();
+                FlashApplySuccess(btnYoutubeWsApply);
+                Notify("Режим YouTube WS («" + mode + "») применён. Перезапустите обход.", ToastKind.Success);
+            }
+        }
+
+        void ResetYoutubeWs()
+        {
+            if (!Zapret.IsV2) return;
+            const string defMode = "ws-disorder";
+            const int defIdx = 2;
+            suppressSettingEvents = true;
+            if (cmbYoutubeWs != null) cmbYoutubeWs.SelectedIndex = defIdx;
+            suppressSettingEvents = false;
+            if (Zapret.SaveYoutubeWsMode(defMode))
+            {
+                savedYoutubeWsIndex = defIdx;
+                if (lblYoutubeWsStatus != null)
+                    lblYoutubeWsStatus.Text = "Текущий режим: [" + defMode + "]";
+                UpdateFilterApplyButtons();
+                FlashApplySuccess(btnYoutubeWsReset, "✓ Сброшено", "Сбросить");
+                Notify("Режим YouTube WS сброшен (ws-disorder). Перезапустите обход.", ToastKind.Success);
             }
         }
 

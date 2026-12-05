@@ -418,12 +418,10 @@ namespace ZapretManager
         }
 
         // ---------------- Youtube WS (zapret-discord-youtube 2.0.0+) ----------------
-        static void YoutubeWSValues(out string ytOpts, out string ytProf)
-        {
-            ytOpts = "";
-            ytProf = "";
-            if (!IsV2) return;
+        public static readonly string[] YoutubeWsModes = new[] { "disabled", "ws-fake", "ws-disorder", "ws-disorder2" };
 
+        public static string LoadYoutubeWsMode()
+        {
             string ytFile = Utils + "youtube_ws.enabled";
             string reqMode = "ws-disorder";
             try
@@ -435,19 +433,48 @@ namespace ZapretManager
                         string t = raw.Trim();
                         if (t.StartsWith("mode=", StringComparison.OrdinalIgnoreCase))
                         {
-                            string m = t.Substring(5).Trim();
-                            if (m.Length > 0) reqMode = m.ToLowerInvariant();
+                            string m = t.Substring(5).Trim().ToLowerInvariant();
+                            if (Array.IndexOf(YoutubeWsModes, m) >= 0)
+                                reqMode = m;
                         }
                     }
                 }
-                else
+                else if (IsV2 && !string.IsNullOrEmpty(Utils))
                 {
                     Directory.CreateDirectory(Utils);
                     File.WriteAllText(ytFile, "mode=ws-disorder\r\n", Encoding.ASCII);
                 }
             }
             catch { }
+            return reqMode;
+        }
 
+        public static bool SaveYoutubeWsMode(string mode)
+        {
+            if (string.IsNullOrEmpty(Utils)) return false;
+            string norm = (mode ?? "").Trim().ToLowerInvariant();
+            if (Array.IndexOf(YoutubeWsModes, norm) < 0) norm = "ws-disorder";
+            try
+            {
+                Directory.CreateDirectory(Utils);
+                File.WriteAllText(Utils + "youtube_ws.enabled", "mode=" + norm + "\r\n", Encoding.ASCII);
+                Log.Write("Режим YouTube WS: " + norm, LogKind.Ok);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Log.Write("Ошибка сохранения YouTube WS: " + ex.Message, LogKind.Err);
+                return false;
+            }
+        }
+
+        static void YoutubeWSValues(out string ytOpts, out string ytProf)
+        {
+            ytOpts = "";
+            ytProf = "";
+            if (!IsV2) return;
+
+            string reqMode = LoadYoutubeWsMode();
             if (reqMode == "disabled") return;
 
             string actions;
@@ -487,7 +514,7 @@ namespace ZapretManager
 
             string[] lines = File.ReadAllLines(BatPath(name), Encoding.UTF8);
             StringBuilder sb = new StringBuilder();
-            if (forService && IsV2)
+            if (IsV2)
                 sb.Append("--chdir");
 
             bool capture = false;
@@ -522,7 +549,7 @@ namespace ZapretManager
             }
 
             string args = sb.ToString().Trim();
-            bool relPaths = forService && IsV2;
+            bool relPaths = IsV2;
             args = ReplaceVar(args, "BIN", relPaths ? ".\\" : Bin);
             args = ReplaceVar(args, "LISTS", relPaths ? "..\\lists\\" : Lists);
             args = ReplaceVar(args, "LUA", relPaths ? "..\\lua\\" : Lua);
@@ -546,15 +573,27 @@ namespace ZapretManager
             string args = BuildArgs(strategy, forService: false);
             if (string.IsNullOrEmpty(args)) return null;
 
-            // Удаляем глобальные --wf-tcp* / --wf-udp* / --wf-raw / --wf-raw-part (включая --wf-tcp-out, --wf-udp-out, --wf-tcp-empty из 2.0.0),
-            // чтобы тестовый процесс не перехватывал основной трафик системы.
-            string cleaned = Regex.Replace(args, @"--wf-(?:tcp-out|udp-out|tcp-in|udp-in|tcp-empty|tcp|udp|raw-part|raw)=(?:""[^""]*""|\S+)", "", RegexOptions.IgnoreCase).Trim();
-            string rawFilter = string.Format(
-                "((outbound and tcp and tcp.SrcPort >= {0} and tcp.SrcPort <= {1} and (tcp.DstPort == 80 or tcp.DstPort == 443 or tcp.DstPort == 8443)) or " +
-                "(inbound and tcp and tcp.DstPort >= {0} and tcp.DstPort <= {1} and (tcp.SrcPort == 80 or tcp.SrcPort == 443 or tcp.SrcPort == 8443)))",
-                portStart, portEnd);
+            string testArgs;
+            if (IsV2)
+            {
+                string portFilter = string.Format(
+                    "((outbound and tcp and tcp.SrcPort >= {0} and tcp.SrcPort <= {1}) or " +
+                    "(inbound and tcp and tcp.DstPort >= {0} and tcp.DstPort <= {1}))",
+                    portStart, portEnd);
+                testArgs = args + " --wf-raw-filter=\"" + portFilter + "\" --wf-dup-check=0";
+            }
+            else
+            {
+                // Удаляем глобальные --wf-tcp* / --wf-udp* / --wf-raw / --wf-raw-part,
+                // чтобы тестовый процесс не перехватывал основной трафик системы.
+                string cleaned = Regex.Replace(args, @"--wf-(?:tcp-out|udp-out|tcp-in|udp-in|tcp-empty|tcp|udp|raw-part|raw)=(?:""[^""]*""|\S+)", "", RegexOptions.IgnoreCase).Trim();
+                string rawFilter = string.Format(
+                    "((outbound and tcp and tcp.SrcPort >= {0} and tcp.SrcPort <= {1} and (tcp.DstPort == 80 or tcp.DstPort == 443 or tcp.DstPort == 8443)) or " +
+                    "(inbound and tcp and tcp.DstPort >= {0} and tcp.DstPort <= {1} and (tcp.SrcPort == 80 or tcp.SrcPort == 443 or tcp.SrcPort == 8443)))",
+                    portStart, portEnd);
+                testArgs = "--wf-raw=\"" + rawFilter + "\" " + cleaned;
+            }
 
-            string testArgs = "--wf-raw=\"" + rawFilter + "\" " + cleaned;
             ProcessStartInfo psi = new ProcessStartInfo(exePath, testArgs)
             {
                 WorkingDirectory = Bin,

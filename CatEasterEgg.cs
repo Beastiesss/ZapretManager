@@ -40,10 +40,10 @@ namespace ZapretManager
         }
 
         static readonly object sync = new object();
-        static readonly SoundChannel chPat = new SoundChannel("pat_pat.mp3", "zm_pat_", 3, 300);
-        static readonly SoundChannel chPop = new SoundChannel("pop_bubble.mp3", "zm_pop_", 3, 75);
-        static readonly SoundChannel chSad = new SoundChannel("cat_sad.mp3", "zm_sad_", 2, 300);
-        static readonly SoundChannel chBoom = new SoundChannel("cat_boom.mp3", "zm_boom_", 2, 300);
+        static readonly SoundChannel chPat = new SoundChannel("pat_pat.mp3", "zm_pat_", 3, 55);
+        static readonly SoundChannel chPop = new SoundChannel("pop_bubble.mp3", "zm_pop_", 3, 28);
+        static readonly SoundChannel chSad = new SoundChannel("cat_sad.mp3", "zm_sad_", 2, 55);
+        static readonly SoundChannel chBoom = new SoundChannel("cat_boom.mp3", "zm_boom_", 2, 60);
 
         static void EnsureExtracted(SoundChannel ch)
         {
@@ -187,7 +187,8 @@ namespace ZapretManager
             }
 
             pokeCount++;
-            CatSoundPlayer.PlayPat();
+            if (pokeCount == 3)
+                CatSoundPlayer.PlayPat();
             if (pokeCount >= 3)
             {
                 Action h = PawActivated;
@@ -333,9 +334,16 @@ namespace ZapretManager
             dropHighlight = false;
             clicks = 0;
             lidTarget = 0f;
-            lidOpen = 0f;
-            animTimer.Stop();
-            Visible = false;
+            Cursor = Cursors.Default;
+            if (!animTimer.Enabled) animTimer.Start();
+            Invalidate();
+        }
+
+        static Color ToGray(Color c)
+        {
+            int lum = (int)Math.Round(c.R * 0.299 + c.G * 0.587 + c.B * 0.114);
+            lum = Math.Max(0, Math.Min(255, lum));
+            return Color.FromArgb(c.A, lum, lum, lum);
         }
 
         public void CloseBox()
@@ -380,13 +388,13 @@ namespace ZapretManager
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
-            if (e.Button != MouseButtons.Left) return;
+            if (e.Button != MouseButtons.Left || banished) return;
 
             shakeAmp = 1f;
             shakePhase = 0f;
             if (!animTimer.Enabled) animTimer.Start();
 
-            if (IsOpen || banished) return;
+            if (IsOpen) return;
 
             clicks++;
             if (clicks >= threshold)
@@ -473,21 +481,38 @@ namespace ZapretManager
             g.TranslateTransform(cx + shakeX, cy);
             g.RotateTransform(shakeRot);
 
-            // Тёплая уютная крафт-палитра коробочки с акцентом темы
+            // Тёплая уютная крафт-палитра коробочки с акцентом темы (становится ч/б, если котика выкинули)
+            bool activeHover = !banished && (hovered || dropHighlight);
             Color boxFront = p.IsDark
-                ? (hovered || dropHighlight ? Color.FromArgb(148, 108, 76) : Color.FromArgb(128, 92, 64))
-                : (hovered || dropHighlight ? Color.FromArgb(238, 200, 154) : Color.FromArgb(228, 186, 138));
+                ? (activeHover ? Color.FromArgb(148, 108, 76) : Color.FromArgb(128, 92, 64))
+                : (activeHover ? Color.FromArgb(238, 200, 154) : Color.FromArgb(228, 186, 138));
             Color boxShade = p.IsDark
-                ? (hovered || dropHighlight ? Color.FromArgb(124, 88, 60) : Color.FromArgb(108, 76, 52))
-                : (hovered || dropHighlight ? Color.FromArgb(224, 182, 134) : Color.FromArgb(212, 168, 120));
+                ? (activeHover ? Color.FromArgb(124, 88, 60) : Color.FromArgb(108, 76, 52))
+                : (activeHover ? Color.FromArgb(224, 182, 134) : Color.FromArgb(212, 168, 120));
             Color boxFlap = p.IsDark
-                ? (hovered || dropHighlight ? Color.FromArgb(166, 124, 88) : Color.FromArgb(144, 106, 74))
-                : (hovered || dropHighlight ? Color.FromArgb(246, 214, 174) : Color.FromArgb(236, 198, 152));
+                ? (activeHover ? Color.FromArgb(166, 124, 88) : Color.FromArgb(144, 106, 74))
+                : (activeHover ? Color.FromArgb(246, 214, 174) : Color.FromArgb(236, 198, 152));
             Color boxInside = p.IsDark ? Color.FromArgb(44, 30, 20) : Color.FromArgb(132, 94, 60);
-            Color boxOutline = (hovered || dropHighlight)
+            Color boxOutline = activeHover
                 ? p.Accent
                 : (p.IsDark ? Color.FromArgb(192, 148, 108) : Color.FromArgb(156, 112, 70));
-            Color tapeColor = Color.FromArgb(hovered || dropHighlight ? 225 : 170, p.Accent);
+            Color tapeColor = Color.FromArgb(activeHover ? 225 : 170, p.Accent);
+            Color stickerBg = Color.FromArgb(p.IsDark ? 210 : 235, 255, 250, 244);
+            Color pawPrintCol = Color.FromArgb(225, 244, 114, 182);
+            Color heartCol = p.Accent;
+
+            if (banished)
+            {
+                boxFront = ToGray(boxFront);
+                boxShade = ToGray(boxShade);
+                boxFlap = ToGray(boxFlap);
+                boxInside = ToGray(boxInside);
+                boxOutline = ToGray(boxOutline);
+                tapeColor = ToGray(tapeColor);
+                stickerBg = ToGray(stickerBg);
+                pawPrintCol = ToGray(pawPrintCol);
+                heartCol = ToGray(heartCol);
+            }
 
             float bw = 92f;
             float bh = 54f;
@@ -593,13 +618,13 @@ namespace ZapretManager
 
             // Милая этикетка с лапкой и сердечком на стенке коробочки
             using (GraphicsPath sticker = CreateRoundedRectPath(-20f, body.Top + 17f, 40f, 24f, 5f))
-            using (SolidBrush stBg = new SolidBrush(Color.FromArgb(p.IsDark ? 210 : 235, 255, 250, 244)))
+            using (SolidBrush stBg = new SolidBrush(stickerBg))
             using (Pen stPen = new Pen(Color.FromArgb(140, boxOutline), 1f))
             {
                 g.FillPath(stBg, sticker);
                 g.DrawPath(stPen, sticker);
             }
-            using (SolidBrush pawBr = new SolidBrush(Color.FromArgb(225, 244, 114, 182)))
+            using (SolidBrush pawBr = new SolidBrush(pawPrintCol))
             {
                 // Мини-лапка слева на наклейке
                 g.FillEllipse(pawBr, -12.5f, body.Top + 28f, 7.5f, 5.5f);
@@ -609,7 +634,7 @@ namespace ZapretManager
                 g.FillEllipse(pawBr, -5.4f, body.Top + 24.5f, 2.3f, 2.8f);
             }
             // Маленькое сердечко справа на наклейке
-            CatOverlayWindow.DrawHeart(g, 8.5f, body.Top + 29f, 4.2f, p.Accent);
+            CatOverlayWindow.DrawHeart(g, 8.5f, body.Top + 29f, 4.2f, heartCol);
 
             g.Restore(st);
         }
@@ -1662,7 +1687,7 @@ namespace ZapretManager
                 g.DrawCurve(tailPen, tailPts, 0.7f);
             }
 
-            // 2. Задние лапки
+            // 2. Дальние лапки (рисуются за телом, чтобы при ходьбе были видны все 4 лапы)
             float legSwing = (state == CatState.Roaming && patPauseTimer <= 0f) ? (float)Math.Sin(walkCycle) * 4.5f : 0f;
             using (SolidBrush fb = new SolidBrush(furShade))
             using (Pen op = new Pen(outline, 1.3f))
@@ -1674,17 +1699,20 @@ namespace ZapretManager
                     g.FillEllipse(fb, 3f, 15f, 6f, 11f);
                     g.DrawEllipse(op, 3f, 15f, 6f, 11f);
                 }
-                else
+                else if (!jumping)
                 {
-                    g.FillEllipse(fb, -11f - legSwing, 8f, 8f, 8f);
-                    g.DrawEllipse(op, -11f - legSwing, 8f, 8f, 8f);
+                    // Дальняя задняя и дальняя передняя лапки в противофазе
+                    g.FillEllipse(fb, -7.8f + legSwing, 9.2f, 6.8f, 7.8f);
+                    g.DrawEllipse(op, -7.8f + legSwing, 9.2f, 6.8f, 7.8f);
+                    g.FillEllipse(fb, 2.0f - legSwing, 9.2f, 6.8f, 7.8f);
+                    g.DrawEllipse(op, 2.0f - legSwing, 9.2f, 6.8f, 7.8f);
                 }
             }
 
             // 3. Тело + мягкий пушистый воротничок-грудка
             RectangleF bodyRect = grabbed
                 ? new RectangleF(-11.5f, -10f, 23f, 28f)
-                : new RectangleF(-15f, -5f, 30f, 19.5f);
+                : new RectangleF(-15f, -5f, 30f, 18.2f);
             using (SolidBrush fb = new SolidBrush(fur))
             using (SolidBrush puff = new SolidBrush(p.IsDark ? Color.White : Color.FromArgb(62, 70, 86)))
             using (Pen op = new Pen(outline, 1.35f))
@@ -1695,8 +1723,9 @@ namespace ZapretManager
                     g.FillEllipse(puff, 2f, -2f, 11f, 9f);
             }
 
-            // 4. Передние лапки (при обычной ходьбе и при захвате; при прыжке рисуются поверх головы ниже)
+            // 4. Ближние лапки (при обычной ходьбе обе лапы спереди, при прыжке — обе задние вытянуты назад)
             using (SolidBrush fb = new SolidBrush(fur))
+            using (SolidBrush fbBack = new SolidBrush(furShade))
             using (Pen op = new Pen(outline, 1.3f))
             {
                 if (grabbed)
@@ -1708,13 +1737,18 @@ namespace ZapretManager
                 }
                 else if (jumping)
                 {
-                    g.FillEllipse(fb, -17f, 6f, 10f, 6.5f);
-                    g.DrawEllipse(op, -17f, 6f, 10f, 6.5f);
+                    g.FillEllipse(fbBack, -18f, 5.5f, 10f, 6.2f);
+                    g.DrawEllipse(op, -18f, 5.5f, 10f, 6.2f);
+                    g.FillEllipse(fb, -15f, 7.5f, 10f, 6.2f);
+                    g.DrawEllipse(op, -15f, 7.5f, 10f, 6.2f);
                 }
                 else
                 {
-                    g.FillEllipse(fb, 5f + legSwing, 8f, 8f, 8f);
-                    g.DrawEllipse(op, 5f + legSwing, 8f, 8f, 8f);
+                    // Ближняя задняя и ближняя передняя лапки
+                    g.FillEllipse(fb, -12.5f - legSwing, 9.8f, 7.2f, 8.0f);
+                    g.DrawEllipse(op, -12.5f - legSwing, 9.8f, 7.2f, 8.0f);
+                    g.FillEllipse(fb, 6.2f + legSwing, 9.8f, 7.2f, 8.0f);
+                    g.DrawEllipse(op, 6.2f + legSwing, 9.8f, 7.2f, 8.0f);
                 }
             }
 
