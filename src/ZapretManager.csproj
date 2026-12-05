@@ -8,6 +8,7 @@
     <AssemblyName>ZapretManager</AssemblyName>
     <RootNamespace>ZapretManager</RootNamespace>
     <ApplicationIcon>Resources\app.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
     <Platforms>AnyCPU</Platforms>
     <Version>2.1.0</Version>
     <AssemblyVersion>2.1.0.0</AssemblyVersion>
