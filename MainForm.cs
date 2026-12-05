@@ -1999,6 +1999,53 @@ namespace ZapretManager
             lnkFlow.LinkClicked += delegate { OpenUrl(Zapret.RepoUrl); };
             cardDesc.Controls.Add(lnkFlow);
 
+            // Карточка: Что нового в текущей версии
+            Panel spacerWhatsNew = new Panel { Dock = DockStyle.Top, Height = 12 };
+            Panel cardWhatsNew = RegisterCard(Theme.CreateCard(16));
+            cardWhatsNew.Dock = DockStyle.Top;
+            cardWhatsNew.Height = 178;
+
+            cardWhatsNew.Controls.Add(RegisterPrimary(new Label
+            {
+                Text = "Что нового в v" + SelfUpdater.CurrentVersion,
+                Font = new Font("Segoe UI Semibold", 10.8f),
+                Location = new Point(16, 14),
+                AutoSize = true
+            }));
+
+            (string Title, string Desc)[] whatsNewItems = new[]
+            {
+                ("YouTube WS", "добавлена функция из zapret-discord-youtube"),
+                ("Тестирование", "улучшенные графики, выбор версии Zapret в окне тестирования."),
+                ("Кастомизация", "настройщик тем в меню настроек"),
+                ("Интерфейс и функционал", "переработан интерфейс, добавлены кнопки сброса параметров Zapret к стандартным значениям."),
+                ("Раздел помощи", "добавлен раздел помощи и справочные кнопки к большинству функций")
+            };
+
+            int wy = 46;
+            foreach (var wn in whatsNewItems)
+            {
+                Label lblWnTitle = RegisterPrimary(new Label
+                {
+                    Text = "•  " + wn.Title + " —",
+                    Font = new Font("Segoe UI Semibold", 9.2f),
+                    Location = new Point(16, wy),
+                    AutoSize = true
+                });
+                cardWhatsNew.Controls.Add(lblWnTitle);
+
+                int descX = 20 + TextRenderer.MeasureText(lblWnTitle.Text, lblWnTitle.Font).Width;
+                Label lblWnDesc = RegisterSecondary(new Label
+                {
+                    Text = wn.Desc,
+                    Font = new Font("Segoe UI", 9.1f),
+                    Location = new Point(descX, wy),
+                    AutoSize = true
+                });
+                cardWhatsNew.Controls.Add(lblWnDesc);
+                wy += 25;
+            }
+
             // Карточка 2: Обратная связь и Вопрос-Ответ
             Panel spacer = new Panel { Dock = DockStyle.Top, Height = 12 };
             Panel cardFeedback = RegisterCard(Theme.CreateCard(16));
@@ -2172,6 +2219,8 @@ namespace ZapretManager
             page.Controls.Add(spacerFaq);
             page.Controls.Add(cardFeedback);
             page.Controls.Add(spacer);
+            page.Controls.Add(cardWhatsNew);
+            page.Controls.Add(spacerWhatsNew);
             page.Controls.Add(cardDesc);
             return page;
         }
