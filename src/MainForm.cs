@@ -20,9 +20,14 @@ namespace ZapretManager
         bool suppressSettingEvents;
 
         readonly NotifyIcon tray;
+        ToolStripMenuItem trayStatusHeader;
+        ToolStripMenuItem trayPingHeader;
         ToolStripMenuItem trayToggle;
         ToolStripMenuItem trayService;
+        ToolStripMenuItem trayTopStrategies;
         ToolStripMenuItem trayStrategies;
+        bool trayLastRunning;
+        string trayLastStrategy = "";
 
         readonly System.Windows.Forms.Timer statusTimer;
         readonly System.Windows.Forms.Timer logTimer;
@@ -313,17 +318,35 @@ namespace ZapretManager
             };
 
             ContextMenuStrip trayMenu = new ContextMenuStrip();
+            trayStatusHeader = new ToolStripMenuItem("○ Обход выключен")
+            {
+                Enabled = false,
+                Font = new Font("Segoe UI Semibold", 9f)
+            };
+            trayPingHeader = new ToolStripMenuItem("Discord: …  •  YouTube: …")
+            {
+                Enabled = false,
+                Visible = false
+            };
             trayToggle = new ToolStripMenuItem("Запустить обход", null, delegate { TrayToggle(); });
             trayService = new ToolStripMenuItem("Служба: …", null, delegate { TrayService(); });
-            trayStrategies = new ToolStripMenuItem("Стратегия");
-            trayStrategies.DropDownOpening += delegate { RebuildTrayStrategiesMenu(); };
-            trayMenu.Items.Add(new ToolStripMenuItem("Открыть окно", null, delegate { ShowFromTray(); }));
-            trayMenu.Items.Add(new ToolStripMenuItem("Статус", null, delegate { tray.ShowBalloonTip(5000, "Zapret Manager", BuildTrayStatusText(), ToolTipIcon.Info); }));
+            trayTopStrategies = new ToolStripMenuItem("Топ-5 стратегий");
+            trayTopStrategies.DropDownOpening += delegate { RebuildTrayStrategiesMenu(trayTopStrategies, 5); };
+            trayStrategies = new ToolStripMenuItem("Все стратегии");
+            trayStrategies.DropDownOpening += delegate { RebuildTrayStrategiesMenu(trayStrategies, 0); };
+
+            trayMenu.Opening += delegate { UpdateTrayHeader(); };
+            trayMenu.Items.Add(trayStatusHeader);
+            trayMenu.Items.Add(trayPingHeader);
             trayMenu.Items.Add(new ToolStripSeparator());
+            trayMenu.Items.Add(new ToolStripMenuItem("Открыть окно", null, delegate { ShowFromTray(); }));
+            trayMenu.Items.Add(trayToggle);
+            trayMenu.Items.Add(trayTopStrategies);
             trayMenu.Items.Add(trayStrategies);
             trayMenu.Items.Add(trayService);
-            trayMenu.Items.Add(trayToggle);
+            trayMenu.Items.Add(new ToolStripSeparator());
             trayMenu.Items.Add(new ToolStripMenuItem("Проверить пинг сервисов", null, delegate { StartProbe(); }));
+            trayMenu.Items.Add(new ToolStripMenuItem("Настроить DNS…", null, delegate { ShowFromTray(); ShowDnsPickerDialog(); }));
             trayMenu.Items.Add(new ToolStripMenuItem("Перезапустить Discord", null, delegate { RunTask(ProfileManager.RestartDiscord, "Перезапуск Discord"); }));
             trayMenu.Items.Add(new ToolStripSeparator());
             trayMenu.Items.Add(new ToolStripMenuItem("Выход", null, delegate { forceClose = true; Close(); }));
@@ -1051,6 +1074,35 @@ namespace ZapretManager
                     ? "Удалить службу zapret (" + st.ServiceState + ")"
                     : "Установить службу (автозапуск)";
                 UpdateTrayTooltip(running, strategy);
+                UpdateTrayHeader(running, strategy);
+            }
+        }
+
+        void UpdateTrayHeader()
+        {
+            UpdateTrayHeader(trayLastRunning, trayLastStrategy);
+        }
+
+        void UpdateTrayHeader(bool running, string strategy)
+        {
+            trayLastRunning = running;
+            trayLastStrategy = strategy ?? "";
+            if (trayStatusHeader != null)
+            {
+                string stratLabel = string.IsNullOrEmpty(trayLastStrategy) ? "" : (": " + trayLastStrategy);
+                trayStatusHeader.Text = running
+                    ? "● Обход активен" + stratLabel
+                    : "○ Обход выключен" + stratLabel;
+            }
+            if (trayPingHeader != null)
+            {
+                trayPingHeader.Visible = hasPingSnapshot;
+                if (hasPingSnapshot)
+                {
+                    string dc = lastDiscordOk ? (lastDiscordMs >= 0 ? lastDiscordMs + " мс" : "OK") : "нет";
+                    string yt = lastYouTubeOk ? (lastYouTubeMs >= 0 ? lastYouTubeMs + " мс" : "OK") : "нет";
+                    trayPingHeader.Text = "Discord: " + dc + "   •   YouTube: " + yt;
+                }
             }
         }
 
@@ -1101,14 +1153,14 @@ namespace ZapretManager
             }
         }
 
-        void RebuildTrayStrategiesMenu()
+        void RebuildTrayStrategiesMenu(ToolStripMenuItem targetMenu, int maxItems)
         {
-            if (trayStrategies == null) return;
-            trayStrategies.DropDownItems.Clear();
+            if (targetMenu == null) return;
+            targetMenu.DropDownItems.Clear();
             if (!Zapret.HasActiveVersion)
             {
                 ToolStripMenuItem empty = new ToolStripMenuItem("Нет активной версии Zapret") { Enabled = false };
-                trayStrategies.DropDownItems.Add(empty);
+                targetMenu.DropDownItems.Add(empty);
                 return;
             }
 
@@ -1116,9 +1168,12 @@ namespace ZapretManager
             if (sorted.Count == 0)
             {
                 ToolStripMenuItem empty = new ToolStripMenuItem("Стратегии не найдены") { Enabled = false };
-                trayStrategies.DropDownItems.Add(empty);
+                targetMenu.DropDownItems.Add(empty);
                 return;
             }
+
+            if (maxItems > 0 && sorted.Count > maxItems)
+                sorted = sorted.GetRange(0, maxItems);
 
             int totalKey = KeyTargets().Count;
             string active = Settings.Get("LastStrategy", "");
@@ -1135,7 +1190,7 @@ namespace ZapretManager
                     Checked = string.Equals(stratName, active, StringComparison.OrdinalIgnoreCase)
                 };
                 item.Click += delegate { ApplyStrategyByName(stratName); };
-                trayStrategies.DropDownItems.Add(item);
+                targetMenu.DropDownItems.Add(item);
             }
         }
 
