@@ -959,6 +959,7 @@ namespace ZapretManager
                         string stabText = stab.JitterMs >= 0
                             ? string.Format("{0}% (±{1} мс)", stab.StabilityPct, stab.JitterMs)
                             : stab.StabilityPct + "%";
+                        StrategyStats.RecordStability(strategy, stab.StabilityPct, stab.JitterMs, stab.AvgMs);
                         bool isGood = stab.StabilityPct >= 67;
                         if (selItem.ListView != null && selItem.Index >= 0 && selItem.SubItems.Count > 6)
                         {
@@ -1188,6 +1189,7 @@ namespace ZapretManager
                                     cand.StabilityPct = stab.StabilityPct;
                                     cand.JitterMs = stab.JitterMs;
                                     if (stab.AvgMs >= 0) cand.AvgMs = stab.AvgMs;
+                                    StrategyStats.RecordStability(cand.Name, stab.StabilityPct, stab.JitterMs, cand.AvgMs);
                                     if (stab.LastResults != null)
                                     {
                                         lock (compareRowDetails) compareRowDetails[cand.Name] = stab.LastResults;
@@ -1432,7 +1434,7 @@ namespace ZapretManager
                         st.DiscordOk > 0 ? "OK" : "нет",
                         st.YouTubeOk > 0 ? "OK" : "нет",
                         st.AvgPingMs >= 0 ? st.AvgPingMs + " мс" : "—",
-                        "—",
+                        st.FormatStability(),
                         string.Format("{0}/{1} серверов", st.TotalOk, tot)
                     });
                     it.ForeColor = st.BothWorking ? p.Success : (st.TotalOk > 0 ? p.Warning : p.Danger);

@@ -14,6 +14,8 @@ namespace ZapretManager
         public int DiscordOk { get; set; }
         public int DiscordTotal { get; set; }
         public long AvgPingMs { get; set; } = -1;
+        public int StabilityPct { get; set; } = -1;
+        public long JitterMs { get; set; } = -1;
         public DateTime TestedAt { get; set; }
 
         public bool HasData
@@ -31,13 +33,22 @@ namespace ZapretManager
             get { return YouTubeOk + DiscordOk; }
         }
 
+        public string FormatStability()
+        {
+            if (StabilityPct < 0) return "—";
+            return JitterMs >= 0
+                ? string.Format("{0}% (±{1} мс)", StabilityPct, JitterMs)
+                : StabilityPct + "%";
+        }
+
         public string FormatSummary(int fallbackTotal = 8)
         {
             int total = YouTubeTotal + DiscordTotal;
             if (total <= 0) total = fallbackTotal;
             if (!HasData) return "0/" + total + "  •  —";
             string p = AvgPingMs >= 0 ? AvgPingMs + " мс" : "—";
-            return TotalOk + "/" + total + "  •  " + p;
+            string s = StabilityPct >= 0 ? "  •  " + StabilityPct + "%" : "";
+            return TotalOk + "/" + total + "  •  " + p + s;
         }
     }
 
@@ -105,6 +116,26 @@ namespace ZapretManager
             }
         }
 
+        public static void RecordStability(string strategyName, int stabilityPct, long jitterMs, long avgPingMs = -1)
+        {
+            if (string.IsNullOrWhiteSpace(strategyName)) return;
+            lock (gate)
+            {
+                Dictionary<string, StrategyStatEntry> map = EnsureLoaded();
+                StrategyStatEntry entry;
+                if (!map.TryGetValue(strategyName, out entry) || entry == null)
+                {
+                    entry = new StrategyStatEntry { Name = strategyName };
+                    map[strategyName] = entry;
+                }
+                entry.StabilityPct = stabilityPct;
+                entry.JitterMs = jitterMs;
+                if (avgPingMs >= 0) entry.AvgPingMs = avgPingMs;
+                entry.TestedAt = DateTime.Now;
+                SaveLocked(map);
+            }
+        }
+
         public static List<string> SortStrategies(IList<string> strategies)
         {
             List<string> sorted = new List<string>(strategies);
@@ -124,6 +155,9 @@ namespace ZapretManager
 
                     int both = sb.BothWorking.CompareTo(sa.BothWorking);
                     if (both != 0) return both;
+
+                    int stab = sb.StabilityPct.CompareTo(sa.StabilityPct);
+                    if (stab != 0) return stab;
 
                     int tot = sb.TotalOk.CompareTo(sa.TotalOk);
                     if (tot != 0) return tot;
