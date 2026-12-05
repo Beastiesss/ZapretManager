@@ -129,18 +129,15 @@ namespace ZapretManager
 
                     bool ha = sa != null && sa.HasData;
                     bool hb = sb != null && sb.HasData;
-                    if (ha != hb) return hb.CompareTo(ha); // проверенные выше непроверенных
+                    if (ha != hb) return hb.CompareTo(ha);
                     if (!ha && !hb) return string.Compare(a, b, StringComparison.OrdinalIgnoreCase);
 
-                    // 1. Сначала стратегии, где работают И YouTube, И Discord
                     int both = sb.BothWorking.CompareTo(sa.BothWorking);
                     if (both != 0) return both;
 
-                    // 2. Затем по суммарному количеству доступных целей
                     int tot = sb.TotalOk.CompareTo(sa.TotalOk);
                     if (tot != 0) return tot;
 
-                    // 3. Затем по минимальному пингу
                     long pa = sa.AvgPingMs < 0 ? long.MaxValue : sa.AvgPingMs;
                     long pb = sb.AvgPingMs < 0 ? long.MaxValue : sb.AvgPingMs;
                     int pingCmp = pa.CompareTo(pb);

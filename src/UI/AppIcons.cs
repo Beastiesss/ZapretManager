@@ -45,10 +45,9 @@ namespace ZapretManager
         [DllImport("user32.dll", SetLastError = true)]
         static extern bool DestroyIcon(IntPtr hIcon);
 
-        // Строгая 3-цветная палитра эмблемы
-        static readonly Color BrandBg = Color.FromArgb(19, 23, 32);        // #131720
-        static readonly Color BrandChevron = Color.FromArgb(34, 211, 238); // #22D3EE
-        static readonly Color BrandShield = Color.FromArgb(14, 165, 233);  // #0EA5E9
+        static readonly Color BrandBg = Color.FromArgb(19, 23, 32);
+        static readonly Color BrandChevron = Color.FromArgb(34, 211, 238);
+        static readonly Color BrandShield = Color.FromArgb(14, 165, 233);
 
         static readonly Dictionary<TrayIconState, Icon> trayCache = new Dictionary<TrayIconState, Icon>();
         static Icon appIconCache;
@@ -71,14 +70,12 @@ namespace ZapretManager
                     float box = s - pad * 2f;
                     float radius = box * 0.24f;
 
-                    // 1. Чистый скруглённый квадрат (без многоугольных рамок и градиентов)
                     using (GraphicsPath bg = CreateRoundedRectPath(pad, pad, box, box, radius))
                     using (SolidBrush br = new SolidBrush(BrandBg))
                     {
                         g.FillPath(br, bg);
                     }
 
-                    // 2. Геометрический шеврон «>» (центр точно совмещён с серединой проёма щита y = 0.476)
                     PointF[] chevron = new PointF[]
                     {
                         new PointF(s * 0.23f, s * 0.291f),
@@ -93,7 +90,6 @@ namespace ZapretManager
                         g.FillPolygon(cb, chevron);
                     }
 
-                    // 3. Симметричный низкополигональный контур щита (ось cx = 0.57, равные зазоры с шевроном)
                     float stroke = Math.Max(3.5f, s * 0.084f);
                     using (Pen sp = new Pen(BrandShield, stroke)
                     {
@@ -114,7 +110,6 @@ namespace ZapretManager
                         g.DrawLines(sp, shield);
                     }
 
-                    // 4. Опциональный индикатор состояния в углу (для трея)
                     if (statusDot.HasValue)
                     {
                         float r = s * 0.30f;

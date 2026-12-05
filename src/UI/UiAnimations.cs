@@ -33,9 +33,9 @@ namespace ZapretManager
     /// </summary>
     public sealed class AnimatedPowerButton : Control
     {
-        static readonly Color ColOff = Color.FromArgb(239, 68, 68);      // Red-500
-        static readonly Color ColOn = Color.FromArgb(34, 197, 94);       // Green-500
-        static readonly Color ColWarn = Color.FromArgb(245, 158, 11);    // Amber-500
+        static readonly Color ColOff = Color.FromArgb(239, 68, 68);
+        static readonly Color ColOn = Color.FromArgb(34, 197, 94);
+        static readonly Color ColWarn = Color.FromArgb(245, 158, 11);
 
         readonly System.Windows.Forms.Timer animTimer;
         TrayIconState currentState = TrayIconState.Stopped;
@@ -45,7 +45,7 @@ namespace ZapretManager
         float spinAngle;
         float hoverT;
         float pulsePhase;
-        float rippleT = 1f; // < 1 => активная волна успеха
+        float rippleT = 1f;
         bool hovered;
         bool pressed;
 
@@ -88,7 +88,6 @@ namespace ZapretManager
                 colorProgress = 0f;
             }
 
-            // При успешном переходе в Running запускаем световую волну (ripple)
             if (next == TrayIconState.Running && prev != TrayIconState.Running)
                 rippleT = 0f;
 
@@ -102,7 +101,6 @@ namespace ZapretManager
                 case TrayIconState.Running: return ColOn;
                 case TrayIconState.Warning: return ColWarn;
                 case TrayIconState.Busy:
-                    // Во время подключения плавно переливаемся к целевому цвету (если был выключен -> в сторону зелёного/голубого)
                     return UiAnim.LerpColor(currentColor, ColOn, 0.45f);
                 default: return ColOff;
             }
@@ -110,7 +108,6 @@ namespace ZapretManager
 
         Color GetRenderedColor()
         {
-            // Ease-out cubic для мягкого перелива
             float t = UiAnim.Clamp01(colorProgress);
             float ease = 1f - (1f - t) * (1f - t) * (1f - t);
             return UiAnim.LerpColor(currentColor, targetColor, ease);
@@ -137,7 +134,6 @@ namespace ZapretManager
             if (currentState == TrayIconState.Busy)
             {
                 spinAngle = (spinAngle + 6.5f) % 360f;
-                // Плавный живой перелив цвета во время крутящейся стрелочки (красный -> бирюзовый -> зелёный)
                 pulsePhase = (pulsePhase + 0.06f) % ((float)Math.PI * 2f);
                 dirty = true;
             }
@@ -169,12 +165,10 @@ namespace ZapretManager
             Color col = GetRenderedColor();
             if (currentState == TrayIconState.Busy)
             {
-                // Во время загрузки плавно переливаем оттенок между красным/голубым/зелёным
                 float wave = 0.5f + 0.5f * (float)Math.Sin(pulsePhase);
                 col = UiAnim.LerpColor(ColOff, ColOn, wave);
             }
 
-            // 1. Волна успешного подключения (ripple)
             if (rippleT < 1f)
             {
                 float rPad = s * (0.14f - rippleT * 0.12f);
@@ -184,18 +178,15 @@ namespace ZapretManager
                     g.DrawEllipse(rp, ox + rPad, oy + rPad, rD, rD);
             }
 
-            // 2. Мягкая подложка (чуть ярче при hover/нажатии)
             float pad = s * (pressed ? 0.13f : (0.10f - hoverT * 0.015f));
             float d = s - pad * 2f;
             int bgAlpha = (int)(26 + hoverT * 28 + (currentState == TrayIconState.Running ? (8 * (0.5f + 0.5f * (float)Math.Sin(pulsePhase))) : 0));
             using (SolidBrush bg = new SolidBrush(Color.FromArgb(Math.Min(100, bgAlpha), col)))
                 g.FillEllipse(bg, ox + pad, oy + pad, d, d);
 
-            // 3. Внешнее кольцо
             float ringStroke = Math.Max(1.8f, s * 0.055f);
             if (currentState == TrayIconState.Busy)
             {
-                // Приглушённая дорожка + крутящаяся дуга со стрелочкой!
                 using (Pen track = new Pen(Color.FromArgb(45, col), ringStroke))
                     g.DrawEllipse(track, ox + pad, oy + pad, d, d);
 
@@ -204,7 +195,6 @@ namespace ZapretManager
                     float sweep = 235f;
                     g.DrawArc(arcPen, ox + pad, oy + pad, d, d, spinAngle, sweep);
 
-                    // Стрелочка на конце крутящейся дуги
                     double endRad = (spinAngle + sweep) * Math.PI / 180.0;
                     float cx = ox + s * 0.5f;
                     float cy = oy + s * 0.5f;
@@ -212,7 +202,6 @@ namespace ZapretManager
                     float ax = cx + (float)Math.Cos(endRad) * rad;
                     float ay = cy + (float)Math.Sin(endRad) * rad;
 
-                    // Касательный вектор по часовой стрелке
                     double tx = -Math.Sin(endRad);
                     double ty = Math.Cos(endRad);
                     double nx = Math.Cos(endRad);
@@ -226,7 +215,6 @@ namespace ZapretManager
                         g.FillPolygon(ab, new[] { p1, p2, p3 });
                 }
 
-                // Маленькая вращающаяся точка-индикатор в центре
                 float dotR = s * 0.07f;
                 using (SolidBrush cb = new SolidBrush(Color.FromArgb(190, col)))
                     g.FillEllipse(cb, ox + s * 0.5f - dotR, oy + s * 0.5f - dotR, dotR * 2f, dotR * 2f);
@@ -237,7 +225,6 @@ namespace ZapretManager
                 using (Pen ringPen = new Pen(Color.FromArgb(Math.Min(255, ringAlpha), col), ringStroke))
                     g.DrawEllipse(ringPen, ox + pad, oy + pad, d, d);
 
-                // Символ внутри: Power (когда выкл), Check (когда вкл), Warning
                 float symStroke = Math.Max(1.8f, s * 0.068f);
                 using (Pen sp = new Pen(col, symStroke) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
                 {
@@ -256,7 +243,7 @@ namespace ZapretManager
                         using (SolidBrush b = new SolidBrush(col))
                             g.FillEllipse(b, ox + s * 0.45f, oy + s * 0.63f, s * 0.10f, s * 0.10f);
                     }
-                    else // Stopped -> Power icon
+                    else
                     {
                         float pBox = s * 0.40f;
                         float px = ox + (s - pBox) * 0.5f;

@@ -78,7 +78,7 @@ namespace ZapretManager
         public ParticleField()
         {
             particles = new Particle[MaxParticles];
-            timer = new System.Windows.Forms.Timer { Interval = 8 }; // ~120 FPS (с timeBeginPeriod(1))
+            timer = new System.Windows.Forms.Timer { Interval = 8 };
             timer.Tick += delegate { Tick(); };
         }
 
@@ -221,7 +221,6 @@ namespace ZapretManager
             float cx = p.X;
             float cy = p.Y;
 
-            // Взрыв на 22 мелких разлетающихся частицы
             int shardCount = 22;
             for (int i = 0; i < shardCount; i++)
             {
@@ -242,7 +241,6 @@ namespace ZapretManager
                 });
             }
 
-            // Перерождаем точку с края экрана
             int edge = rng.Next(4);
             float nx, ny;
             double dirAngle;
@@ -336,9 +334,8 @@ namespace ZapretManager
             double dtSec = (double)(nowTicks - lastTickTicks) / Stopwatch.Frequency;
             lastTickTicks = nowTicks;
             if (dtSec <= 0.0 || dtSec > 0.08) dtSec = 1.0 / 120.0;
-            float dtNorm = (float)(dtSec * 60.0); // 0.5 при 120 FPS, 1.0 при 60 FPS
+            float dtNorm = (float)(dtSec * 60.0);
 
-            // Постепенное добавление точек в течение 60 секунд от 0 до MaxParticles
             if (activeCount < particles.Length)
             {
                 spawnAccumulatorSec += dtSec;
@@ -367,9 +364,6 @@ namespace ZapretManager
                 if (p.Y < 0f) { p.Y = 0f; p.Vy = Math.Abs(p.Vy); }
                 else if (p.Y > height) { p.Y = height; p.Vy = -Math.Abs(p.Vy); }
 
-                // Мягкое взаимодействие с курсором:
-                // - в ближней зоне (< CursorRepelRadius): деликатно отталкиваются (не липнут к курсору!)
-                // - в средней зоне (CursorRepelRadius..MaxCursorDistance): едва заметно тянутся
                 if (mouseActive)
                 {
                     float dx = mouseX - p.X;
@@ -396,7 +390,6 @@ namespace ZapretManager
                     }
                 }
 
-                // Плавное возвращение к комфортной крейсерской скорости
                 float spd = (float)Math.Sqrt(p.Vx * p.Vx + p.Vy * p.Vy);
                 const float MaxSpeed = 1.25f;
                 if (spd > MaxSpeed)
@@ -421,7 +414,6 @@ namespace ZapretManager
                 particles[i] = p;
             }
 
-            // Обновляем осколки лопнувших точек (разлёт + гравитация + затухание)
             for (int i = bursts.Count - 1; i >= 0; i--)
             {
                 BurstShard b = bursts[i];
@@ -457,7 +449,6 @@ namespace ZapretManager
             float maxP2 = MaxParticleDistance * MaxParticleDistance;
             float maxC2 = MaxCursorDistance * MaxCursorDistance;
 
-            // 1. Связи между точками
             for (int i = 0; i < n; i++)
             {
                 Particle pi = particles[i];
@@ -481,7 +472,6 @@ namespace ZapretManager
                 }
             }
 
-            // 2. Нити от курсора к ближайшим точкам
             if (mouseActive && mouseX >= 0 && mouseX <= width && mouseY >= 0 && mouseY <= height)
             {
                 for (int i = 0; i < n; i++)
@@ -505,7 +495,6 @@ namespace ZapretManager
                 }
             }
 
-            // 3. Сами точки
             for (int i = 0; i < n; i++)
             {
                 Particle p = particles[i];
@@ -516,7 +505,6 @@ namespace ZapretManager
                 g.FillEllipse(pointBrush, p.X - p.Radius, p.Y - p.Radius, d, d);
             }
 
-            // 4. Осколки лопнувших точек (ярче общего оверлея, чтобы взрыв хорошо читался)
             for (int i = 0; i < bursts.Count; i++)
             {
                 BurstShard b = bursts[i];
@@ -680,7 +668,6 @@ namespace ZapretManager
             if (sz.Width < 10 || sz.Height < 10) return;
             EnsureSurface(sz.Width, sz.Height);
 
-            // Мгновенно считываем позицию курсора прямо перед отрисовкой кадра (0 мс задержки)
             Point cursorLocal = targetForm.PointToClient(Control.MousePosition);
             field.SetCursor(cursorLocal, targetForm.ClientRectangle.Contains(cursorLocal));
 

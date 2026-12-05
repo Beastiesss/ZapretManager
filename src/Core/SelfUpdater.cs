@@ -119,7 +119,6 @@ namespace ZapretManager
                     fi.Length, expectedSize));
             }
 
-            // Проверка SHA-256 (если GitHub API вернул digest для ассета)
             if (!string.IsNullOrEmpty(expectedSha256))
             {
                 string actualHex;
@@ -140,7 +139,6 @@ namespace ZapretManager
                 Log.Write("SHA-256 архива подтверждён: " + actualHex.Substring(0, 12) + "…", LogKind.Ok);
             }
 
-            // Проверка структуры .zip архива до распаковки и замены файлов
             using (ZipArchive arc = ZipFile.OpenRead(zipPath))
             {
                 if (arc.Entries.Count == 0)

@@ -80,7 +80,6 @@ namespace ZapretManager
                     string t = raw.Trim();
                     clean.Add(t);
                 }
-                // Убираем лишние пустые строки в конце
                 while (clean.Count > 0 && clean[clean.Count - 1].Length == 0)
                     clean.RemoveAt(clean.Count - 1);
 

@@ -1,6 +1,3 @@
-// Zapret Manager — современный переработанный WinForms интерфейс (Dark / Light темы,
-// боковая навигация, менеджер версий, автообновление, Smart Auto-Select без разрыва сети,
-// редактор списков доменов, профиль и живые индикаторы пинга).
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -15,7 +12,6 @@ namespace ZapretManager
 {
     public sealed class MainForm : Form
     {
-        // ---------- состояние и таймеры ----------
         readonly bool startedInTray;
         readonly bool autoSelectOnStart;
         bool forceClose;
@@ -37,12 +33,10 @@ namespace ZapretManager
         readonly StringWriter logBuffer = new StringWriter();
         readonly object logLock = new object();
 
-        // ---------- пасхалка с коробочкой и котиком ----------
         CatPawButton btnCatPaw;
         CatBoxControl catBox;
         CatOverlayWindow catOverlay;
 
-        // ---------- каркас интерфейса ----------
         const int SidebarWidth = 64;
         ToolTip sidebarTip;
         ParticleHostPanel sidebarPanel;
@@ -104,7 +98,6 @@ namespace ZapretManager
         int savedIpsetIndex = 1;
         int savedYoutubeWsIndex = 2;
 
-        // ---------- страница 1: Тестирование ----------
         Panel pageProbe;
         ListView lvProbe;
         PingSparklineControl sparkline;
@@ -126,14 +119,12 @@ namespace ZapretManager
         bool lastDiscordOk, lastYouTubeOk;
         bool hasPingSnapshot;
 
-        // ---------- страница 2: Списки доменов ----------
         Panel pageLists;
         TextBox txtGeneralUser;
         TextBox txtExcludeUser;
         Button btnSaveGeneralUser, btnSaveExcludeUser;
         Label lblListsHint;
 
-        // ---------- страница 3: Версии Zapret ----------
         Panel pageVersions;
         ListView lvVersions;
         Button btnVerAddArchive, btnVerAddFolder, btnVerAutoUpdate;
@@ -143,7 +134,6 @@ namespace ZapretManager
         Label lblUpdateStatus;
         CancellationTokenSource updateCts;
 
-        // ---------- страница 4: Служба и система ----------
         Panel pageService;
         Label lblServiceDetails;
         Button btnSvcInstall, btnSvcRestart, btnSvcStop, btnSvcRemove, btnSvcRefresh;
@@ -157,7 +147,6 @@ namespace ZapretManager
         Button btnSvcDiag, btnSvcTests, btnSvcHosts, btnSvcRestartDiscord, btnSvcCache;
         Button btnProfileExport, btnProfileImport;
 
-        // ---------- страница 5: Настройки ----------
         Panel pageSettings;
         Button btnOpenThemePicker;
         Label lblCurrentThemeName;
@@ -168,22 +157,18 @@ namespace ZapretManager
         double updateBadgePhase;
         bool selfUpdateRunning;
 
-        // ---------- умный Watchdog ----------
         int watchdogFailStreak;
         bool watchdogRunning;
         DateTime lastWatchdogNotify = DateTime.MinValue;
         string pendingSuggestedStrategy;
 
-        // ---------- страница 6: Лог ----------
         Panel pageLog;
         RichTextBox txtLog;
         Button btnLogSave, btnLogClear;
 
-        // ---------- страница 7: О программе ----------
         Panel pageAbout;
         readonly List<LinkLabel> allLinks = new List<LinkLabel>();
 
-        // ---------- справочные коллекции для темизации ----------
         readonly List<Label> primaryLabels = new List<Label>();
         readonly List<Label> secondaryLabels = new List<Label>();
         readonly List<Button> allButtons = new List<Button>();
@@ -240,7 +225,6 @@ namespace ZapretManager
                         e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
                 }
 
-                // Иконка 18x18 всегда на фиксированной оси X=15 (8 + 15 + 9 = 32 px — точный центр панели 64 px)
                 if (NavIcon != null)
                 {
                     int iconX = 15;
@@ -313,7 +297,6 @@ namespace ZapretManager
             BuildPages();
             RegisterNavPages();
 
-            // Системный трей
             tray = new NotifyIcon();
             try { tray.Icon = AppIcons.GetTrayIcon(TrayIconState.Stopped); } catch { tray.Icon = SystemIcons.Application; }
             tray.Text = "Zapret Manager";
@@ -346,7 +329,6 @@ namespace ZapretManager
             trayMenu.Items.Add(new ToolStripMenuItem("Выход", null, delegate { forceClose = true; Close(); }));
             tray.ContextMenuStrip = trayMenu;
 
-            // Таймеры
             logTimer = new System.Windows.Forms.Timer { Interval = 150 };
             logTimer.Tick += delegate { FlushLog(); };
             logTimer.Start();
@@ -382,7 +364,6 @@ namespace ZapretManager
             if (particleOverlay != null) particleOverlay.SyncVisibility();
             Log.Write("Zapret Manager запущен (активная версия: " + Zapret.LocalVersion + ").", LogKind.Info);
 
-            // Автозапуск обхода выполняется ТОЛЬКО если пользователь сам ранее включил обход
             if (Settings.GetBool("BypassDesired", false) && Zapret.HasActiveVersion)
             {
                 string savedStrat = Settings.Get("LastStrategy", "");
@@ -402,12 +383,10 @@ namespace ZapretManager
 
             if (!startedInTray)
             {
-                // Показ окна «Что нового» один раз при первом запуске новой версии
                 System.Windows.Forms.Timer tWhatsNew = new System.Windows.Forms.Timer { Interval = 350 };
                 tWhatsNew.Tick += delegate { tWhatsNew.Stop(); tWhatsNew.Dispose(); WhatsNewDialog.ShowIfNeeded(this); };
                 tWhatsNew.Start();
 
-                // Тихая проверка сторонних конфликтующих сервисов при старте
                 System.Windows.Forms.Timer tc = new System.Windows.Forms.Timer { Interval = 2200 };
                 tc.Tick += delegate { tc.Stop(); tc.Dispose(); ScanConflictsAsync(showToast: true); };
                 tc.Start();
@@ -426,25 +405,19 @@ namespace ZapretManager
                 }
             }
 
-            // Фоновая проверка обновлений Zapret Manager при запуске (работает и в трее)
             System.Windows.Forms.Timer tUpd = new System.Windows.Forms.Timer { Interval = 3000 };
             tUpd.Tick += delegate { tUpd.Stop(); tUpd.Dispose(); CheckSelfUpdateOnStartupAsync(); };
             tUpd.Start();
         }
 
-        // =================================================================
-        // Базовый каркас: Sidebar + Header + Content + StatusStrip
-        // =================================================================
         void BuildLayout()
         {
-            // Нижняя строка состояния
             statusBar = new StatusStrip { SizingGrip = false };
             statusLeft = new ToolStripStatusLabel("Готово") { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
             statusRight = new ToolStripStatusLabel("Zapret: " + Zapret.LocalVersion);
             statusBar.Items.Add(statusLeft);
             statusBar.Items.Add(statusRight);
 
-            // Фиксированная компактная боковая панель 64 px (все иконки выровнены строго по оси X = 32 px)
             sidebarTip = new ToolTip { InitialDelay = 250, ReshowDelay = 120, AutoPopDelay = 4000 };
             sidebarPanel = new ParticleHostPanel { Dock = DockStyle.Left, Width = SidebarWidth, Padding = new Padding(0) };
             sidebarPanel.Paint += delegate(object s, PaintEventArgs e)
@@ -471,7 +444,6 @@ namespace ZapretManager
                 Location = new Point(13, 15),
                 Size = new Size(38, 38)
             };
-            // Обход переключается строго по нажатию на кнопку питания
             btnSidePower.Click += delegate { ToggleBypassQuick(); };
             sidebarFooter.Controls.Add(btnSidePower);
 
@@ -495,7 +467,7 @@ namespace ZapretManager
                     }
                 }
             };
-            navAnimTimer = new System.Windows.Forms.Timer { Interval = 8 }; // ~120 FPS без MoveWindow
+            navAnimTimer = new System.Windows.Forms.Timer { Interval = 8 };
             navAnimTimer.Tick += delegate
             {
                 long now = navAnimClock.ElapsedTicks;
@@ -522,7 +494,6 @@ namespace ZapretManager
             sidebarPanel.Controls.Add(sidebarFooter);
             sidebarPanel.Controls.Add(sidebarHeader);
 
-            // Правая часть (Header + Content)
             Panel rightWrap = new Panel { Dock = DockStyle.Fill };
 
             headerPanel = new ParticleHostPanel { Dock = DockStyle.Top, Height = 68, Padding = new Padding(20, 12, 20, 10) };
@@ -605,7 +576,6 @@ namespace ZapretManager
             AddNav("Списки доменов", "Пользовательские домены для обхода и исключения", GlyphKind.Folder, pageLists);
             AddNav("Версии Zapret", "", GlyphKind.Package, pageVersions);
             AddNav("Служба и система", "", GlyphKind.Service, pageService);
-            // Значок предупреждения справа в пункте «Служба и система» при наличии неигнорированных конфликтов
             SidebarNavButton svcNavBtn = navEntries[4].Button;
             svcNavBtn.Paint += delegate(object s, PaintEventArgs e)
             {
@@ -621,7 +591,6 @@ namespace ZapretManager
                 }
             };
             AddNav("Настройки", "", GlyphKind.Settings, pageSettings);
-            // Прыгающий значок уведомления о новой версии справа в пункте «Настройки» (когда автообновление выключено)
             SidebarNavButton settingsNavBtn = navEntries[5].Button;
             settingsNavBtn.Paint += delegate(object s, PaintEventArgs e)
             {
@@ -634,7 +603,6 @@ namespace ZapretManager
                     int y = 5 - bounce;
                     using (SolidBrush br = new SolidBrush(Theme.Current.Accent))
                         e.Graphics.FillEllipse(br, x, y, size, size);
-                    // Белая стрелка вверх внутри значка уведомления
                     using (Pen pen = new Pen(Color.White, 1.4f)
                     {
                         StartCap = System.Drawing.Drawing2D.LineCap.Round,
@@ -684,7 +652,6 @@ namespace ZapretManager
             btn.Click += delegate { SwitchPage(idx); };
             if (sidebarTip != null) sidebarTip.SetToolTip(btn, title);
 
-            // В WinForms DockStyle.Top укладывает элементы снизу вверх — добавляем в обратном порядке через BringToFront
             sidebarNavPanel.Controls.Add(btn);
             btn.BringToFront();
 
@@ -766,14 +733,10 @@ namespace ZapretManager
             sidebarTip.SetToolTip(btnSidePower, (sideStatusText ?? "Обход") + detail);
         }
 
-        // =================================================================
-        // Страница 0: Обход
-        // =================================================================
         Panel BuildBypassPage()
         {
             Panel page = new ParticleHostPanel { AutoScroll = true, Particles = particles };
 
-            // Карточка быстрого управления и статуса
             Panel heroCard = RegisterCard(Theme.CreateCard(14));
             heroCard.Dock = DockStyle.Top;
             heroCard.Height = 132;
@@ -860,7 +823,6 @@ namespace ZapretManager
                 actionRow.Width = heroCard.ClientSize.Width - 28;
             };
 
-            // Нижняя сетка: Стратегии слева, фильтры справа
             TableLayoutPanel grid = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
@@ -872,7 +834,6 @@ namespace ZapretManager
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 54f));
             grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
-            // Карточка стратегий
             Panel stratCard = RegisterCard(Theme.CreateCard(14));
             stratCard.Dock = DockStyle.Fill;
             stratCard.Margin = new Padding(0, 0, 10, 0);
@@ -911,7 +872,6 @@ namespace ZapretManager
             stratCard.Controls.Add(lblStratHead);
             stratCard.Controls.Add(lblStrategyPath);
 
-            // Правая колонка с четырьмя карточками: Fake, GameFilter, IPSet, YouTube WS
             TableLayoutPanel rightCol = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
@@ -925,7 +885,6 @@ namespace ZapretManager
             rightCol.RowStyles.Add(new RowStyle(SizeType.Absolute, 118f));
             rightCol.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
-            // Карточка Fake-файлов
             Panel fakeCard = RegisterCard(Theme.CreateCard(12));
             fakeCard.Dock = DockStyle.Fill;
             fakeCard.Margin = new Padding(0, 0, 0, 8);
@@ -968,7 +927,6 @@ namespace ZapretManager
                 cmbFakeGame.Width = cbW;
             };
 
-            // Карточка игрового фильтра
             Panel gameCard = RegisterCard(Theme.CreateCard(12));
             gameCard.Dock = DockStyle.Fill;
             gameCard.Margin = new Padding(0, 0, 0, 8);
@@ -1040,7 +998,6 @@ namespace ZapretManager
                 btnGameReset.Location = new Point(btnX, 66);
             };
 
-            // Карточка IPSet
             Panel ipsetCard = RegisterCard(Theme.CreateCard(12));
             ipsetCard.Dock = DockStyle.Fill;
             ipsetCard.Margin = new Padding(0, 0, 0, 8);
@@ -1081,7 +1038,6 @@ namespace ZapretManager
                 cmbIpset.Width = Math.Max(180, btnX - 12 - 12);
             };
 
-            // Карточка YouTube WS (zapret 2.0+)
             Panel ytWsCard = RegisterCard(Theme.CreateCard(12));
             ytWsCard.Dock = DockStyle.Fill;
             ytWsCard.Margin = new Padding(0);
@@ -1151,9 +1107,6 @@ namespace ZapretManager
             return page;
         }
 
-        // =================================================================
-        // Страница 1: Тестирование
-        // =================================================================
         Panel BuildProbePage()
         {
             Panel page = new ParticleHostPanel { Particles = particles };
@@ -1185,7 +1138,6 @@ namespace ZapretManager
             topBar.Controls.Add(btnProbeCancel);
             topBar.Controls.Add(lblProbeSummary);
 
-            // Нижняя карточка: сравнение стратегий (лаконично, без лишнего текста)
             Panel compareCard = RegisterCard(Theme.CreateCard(12));
             compareCard.Dock = DockStyle.Bottom;
             compareCard.Height = 224;
@@ -1267,7 +1219,6 @@ namespace ZapretManager
             compareCard.Controls.Add(cmbCompareVersion);
             compareCard.Controls.Add(lvStrategies);
 
-            // Основная таблица сервисов
             Panel probeWrap = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 10, 0, 10), BackColor = Color.Transparent };
             lvProbe = new ListView
             {
@@ -1290,7 +1241,6 @@ namespace ZapretManager
             inputControls.Add(lvProbe);
             probeWrap.Controls.Add(lvProbe);
 
-            // Два раздельных графика пинга (Discord и YouTube) в стиле Диспетчера задач
             Panel sparkWrap = new Panel { Dock = DockStyle.Top, Height = 124, Padding = new Padding(0, 10, 0, 0), BackColor = Color.Transparent };
             sparkline = new PingSparklineControl { Dock = DockStyle.Fill };
             sparkWrap.Controls.Add(sparkline);
@@ -1302,9 +1252,6 @@ namespace ZapretManager
             return page;
         }
 
-        // =================================================================
-        // Страница 2: Списки доменов
-        // =================================================================
         Panel BuildListsPage()
         {
             Panel page = new ParticleHostPanel { Particles = particles };
@@ -1328,7 +1275,6 @@ namespace ZapretManager
             split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
             split.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
-            // Карточка 1: Сайты для обхода (list-general-user.txt)
             Panel cardGen = RegisterCard(Theme.CreateCard(12));
             cardGen.Dock = DockStyle.Fill;
             cardGen.Margin = new Padding(0, 0, 8, 0);
@@ -1390,7 +1336,6 @@ namespace ZapretManager
             cardGen.Controls.Add(lblGen);
             cardGen.Controls.Add(genFoot);
 
-            // Карточка 2: Исключения из обхода (list-exclude-user.txt)
             Panel cardExc = RegisterCard(Theme.CreateCard(12));
             cardExc.Dock = DockStyle.Fill;
             cardExc.Margin = new Padding(8, 0, 0, 0);
@@ -1433,9 +1378,6 @@ namespace ZapretManager
             return page;
         }
 
-        // =================================================================
-        // Страница 3: Версии Zapret (независимость + Flowseal + Автообновление)
-        // =================================================================
         Panel BuildVersionsPage()
         {
             Panel page = new ParticleHostPanel { Particles = particles };
@@ -1515,7 +1457,6 @@ namespace ZapretManager
             topCard.Controls.Add(pbUpdate);
             topCard.Controls.Add(lblUpdateStatus);
 
-            // Список установленных версий
             Panel listWrap = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 12, 0, 10) };
             lvVersions = new ListView
             {
@@ -1535,7 +1476,6 @@ namespace ZapretManager
             inputControls.Add(lvVersions);
             listWrap.Controls.Add(lvVersions);
 
-            // Кнопки управления версиями
             FlowLayoutPanel foot = new FlowLayoutPanel
             {
                 Dock = DockStyle.Bottom,
@@ -1576,14 +1516,10 @@ namespace ZapretManager
             return page;
         }
 
-        // =================================================================
-        // Страница 4: Служба и система
-        // =================================================================
         Panel BuildServicePage()
         {
             Panel page = new ParticleHostPanel { AutoScroll = true, Particles = particles };
 
-            // Карточка 1: Служба zapret (полноценное управление)
             Panel cardSvc = RegisterCard(Theme.CreateCard(14));
             cardSvc.Dock = DockStyle.Top;
             cardSvc.Height = 166;
@@ -1643,7 +1579,6 @@ namespace ZapretManager
             svcBtns.Controls.Add(btnSvcRefresh);
             cardSvc.Controls.Add(svcBtns);
 
-            // Карточка 1.5: Конфликты и сторонние сервисы
             Panel spacerConf = new Panel { Dock = DockStyle.Top, Height = 12 };
             Panel cardConf = RegisterCard(Theme.CreateCard(14));
             cardConf.Dock = DockStyle.Top;
@@ -1707,7 +1642,6 @@ namespace ZapretManager
             cardConf.Controls.Add(btnConflictsUnload);
             cardConf.Controls.Add(btnConflictsIgnore);
 
-            // Карточка 2: Диагностика, hosts и Discord
             Panel spacer1 = new Panel { Dock = DockStyle.Top, Height = 12 };
             Panel cardTools = RegisterCard(Theme.CreateCard(14));
             cardTools.Dock = DockStyle.Top;
@@ -1746,7 +1680,6 @@ namespace ZapretManager
             toolsFlow.Controls.Add(btnSvcCache);
             cardTools.Controls.Add(toolsFlow);
 
-            // Карточка 3: Профиль настроек (Экспорт / Импорт)
             Panel spacer2 = new Panel { Dock = DockStyle.Top, Height = 12 };
             Panel cardProfile = RegisterCard(Theme.CreateCard(14));
             cardProfile.Dock = DockStyle.Top;
@@ -1776,14 +1709,10 @@ namespace ZapretManager
             return page;
         }
 
-        // =================================================================
-        // Страница 5: Настройки (4 темы + Автозапуск + Папки)
-        // =================================================================
         Panel BuildSettingsPage()
         {
             Panel page = new ParticleHostPanel { AutoScroll = true, Particles = particles };
 
-            // Карточка выбора темы (кнопка «Тема» открывает центральное окно с Blur + предпросмотром)
             Panel cardTheme = RegisterCard(Theme.CreateCard(14));
             cardTheme.Dock = DockStyle.Top;
             cardTheme.Height = 96;
@@ -1809,7 +1738,6 @@ namespace ZapretManager
             cardTheme.Controls.Add(btnOpenThemePicker);
             cardTheme.Controls.Add(lblCurrentThemeName);
 
-            // Карточка поведения
             Panel spacer1 = new Panel { Dock = DockStyle.Top, Height = 12 };
             Panel cardBehavior = RegisterCard(Theme.CreateCard(14));
             cardBehavior.Dock = DockStyle.Top;
@@ -1883,7 +1811,6 @@ namespace ZapretManager
             cardBehavior.Controls.Add(chkProbeAuto);
             cardBehavior.Controls.Add(chkWatchdog);
 
-            // Карточка папок и справки
             Panel spacer2 = new Panel { Dock = DockStyle.Top, Height = 12 };
             Panel cardDirs = RegisterCard(Theme.CreateCard(14));
             cardDirs.Dock = DockStyle.Top;
@@ -1931,9 +1858,6 @@ namespace ZapretManager
             return page;
         }
 
-        // =================================================================
-        // Страница 6: Лог
-        // =================================================================
         Panel BuildLogPage()
         {
             Panel page = new ParticleHostPanel { Particles = particles };
@@ -1968,14 +1892,10 @@ namespace ZapretManager
             return page;
         }
 
-        // =================================================================
-        // Страница 7: О программе и обратная связь
-        // =================================================================
         Panel BuildAboutPage()
         {
             Panel page = new ParticleHostPanel { AutoScroll = true };
 
-            // Карточка 1: Описание программы
             Panel cardDesc = RegisterCard(Theme.CreateCard(16));
             cardDesc.Dock = DockStyle.Top;
             cardDesc.Height = 200;
@@ -2036,7 +1956,6 @@ namespace ZapretManager
             lnkFlow.LinkClicked += delegate { OpenUrl(Zapret.RepoUrl); };
             cardDesc.Controls.Add(lnkFlow);
 
-            // Карточка: Что нового в текущей версии
             Panel spacerWhatsNew = new Panel { Dock = DockStyle.Top, Height = 12 };
             Panel cardWhatsNew = RegisterCard(Theme.CreateCard(16));
             cardWhatsNew.Dock = DockStyle.Top;
@@ -2083,7 +2002,6 @@ namespace ZapretManager
                 wy += 25;
             }
 
-            // Карточка 2: Обратная связь и Вопрос-Ответ
             Panel spacer = new Panel { Dock = DockStyle.Top, Height = 12 };
             Panel cardFeedback = RegisterCard(Theme.CreateCard(16));
             cardFeedback.Dock = DockStyle.Top;
@@ -2097,7 +2015,6 @@ namespace ZapretManager
                 AutoSize = true
             }));
 
-            // Telegram
             cardFeedback.Controls.Add(RegisterSecondary(new Label { Text = "Telegram:", Location = new Point(16, 54), Size = new Size(146, 22), Font = new Font("Segoe UI Semibold", 9.2f) }));
             LinkLabel lnkTg = RegisterLink(new LinkLabel { Text = "@yafukuda", Location = new Point(166, 54), AutoSize = true, Font = new Font("Segoe UI", 9.5f) });
             lnkTg.LinkClicked += delegate { OpenUrl("https://t.me/yafukuda"); };
@@ -2107,7 +2024,6 @@ namespace ZapretManager
             cardFeedback.Controls.Add(lnkTg);
             cardFeedback.Controls.Add(btnCopyTg);
 
-            // Discord
             cardFeedback.Controls.Add(RegisterSecondary(new Label { Text = "Discord:", Location = new Point(16, 94), Size = new Size(146, 22), Font = new Font("Segoe UI Semibold", 9.2f) }));
             cardFeedback.Controls.Add(RegisterPrimary(new Label { Text = "beastieya", Location = new Point(166, 94), AutoSize = true, Font = new Font("Segoe UI", 9.5f) }));
             Button btnCopyDs = RegisterButton(Theme.CreateButton("Скопировать"));
@@ -2115,7 +2031,6 @@ namespace ZapretManager
             btnCopyDs.Click += delegate { CopyTextToClipboard("beastieya"); };
             cardFeedback.Controls.Add(btnCopyDs);
 
-            // GitHub Issues (Вопрос-ответ)
             cardFeedback.Controls.Add(RegisterSecondary(new Label { Text = "Вопрос-ответ / Баги:", Location = new Point(16, 134), Size = new Size(146, 22), Font = new Font("Segoe UI Semibold", 9.2f) }));
             string issuesUrl = SelfUpdater.RepoUrl + "/issues";
             LinkLabel lnkIssues = RegisterLink(new LinkLabel { Text = "Beastiesss/ZapretManager/issues", Location = new Point(166, 134), AutoSize = true, Font = new Font("Segoe UI", 9.2f) });
@@ -2135,7 +2050,6 @@ namespace ZapretManager
             });
             cardFeedback.Controls.Add(lblFeedbackNote);
 
-            // Кнопка с лапкой над кнопкой «Скопировать» (открывает коробочку с котиком)
             btnCatPaw = new CatPawButton { Size = new Size(34, 30) };
             if (sidebarTip != null) sidebarTip.SetToolTip(btnCatPaw, "Потыкай лапку");
 
@@ -2156,7 +2070,6 @@ namespace ZapretManager
                 lblFeedbackNote.Width = Math.Max(200, cardFeedback.ClientSize.Width - 32);
             };
 
-            // Карточка 3: FAQ — Частые вопросы
             Panel spacerFaq = new Panel { Dock = DockStyle.Top, Height = 12 };
             Panel cardFaq = RegisterCard(Theme.CreateCard(16));
             cardFaq.Dock = DockStyle.Top;
@@ -2272,9 +2185,6 @@ namespace ZapretManager
             catch (Exception ex) { Warn("Не удалось скопировать: " + ex.Message); }
         }
 
-        // =================================================================
-        // Темизация (Dark / Light)
-        // =================================================================
         void SwitchTheme(AppThemeMode mode)
         {
             Theme.SetMode(mode);
@@ -2396,9 +2306,6 @@ namespace ZapretManager
                 particleOverlay.OverlayOpacity = pct / 100f;
         }
 
-        // =================================================================
-        // Загрузка состояния в UI
-        // =================================================================
         void LoadAllUiState()
         {
             suppressSettingEvents = true;
@@ -2498,9 +2405,6 @@ namespace ZapretManager
             txtExcludeUser.Text = ProfileManager.ReadUserList(ProfileManager.ExcludeUserList);
         }
 
-        // =================================================================
-        // Статус обхода, трей и пинг-индикаторы
-        // =================================================================
         void RefreshStatus()
         {
             Task.Run(delegate
@@ -2627,9 +2531,6 @@ namespace ZapretManager
             }
         }
 
-        // =================================================================
-        // Управление стратегиями и фильтрами
-        // =================================================================
         void RefreshStrategies()
         {
             string prev = listStrategies.SelectedItem as string ?? Settings.Get("LastStrategy", "");
@@ -2880,7 +2781,7 @@ namespace ZapretManager
         {
             if (!Zapret.HasActiveVersion) return;
             suppressSettingEvents = true;
-            cmbIpset.SelectedIndex = 1; // none — не фильтровать
+            cmbIpset.SelectedIndex = 1;
             suppressSettingEvents = false;
             if (Zapret.SetIpset("none"))
             {
@@ -2927,9 +2828,6 @@ namespace ZapretManager
             }
         }
 
-        // =================================================================
-        // Проверка пинга и доступности сервисов
-        // =================================================================
         void BuildProbeList(IList<ProbeTarget> targets = null)
         {
             if (targets == null) targets = NetworkProbe.AllTargets();
@@ -2996,7 +2894,6 @@ namespace ZapretManager
         static long EffectivePingMs(ProbeResult r)
         {
             if (r == null) return -1;
-            // Если ICMP вернул 0–2 мс (локальный TUN/VPN/Xray) — берём реальную HTTPS-задержку
             if (r.HttpOk && r.HttpMs > 0 && (!r.PingOk || r.PingMs <= 2))
                 return r.HttpMs;
             if (r.PingOk && r.PingMs > 0)
@@ -3281,7 +3178,6 @@ namespace ZapretManager
                 }
             }
 
-            // Сохраняем живую статистику для текущей активной стратегии
             string activeStrat = Settings.Get("LastStrategy", "");
             if (!string.IsNullOrEmpty(activeStrat) && Zapret.IsWinwsRunning())
             {
@@ -3357,7 +3253,7 @@ namespace ZapretManager
                     foreach (string name in candidates)
                     {
                         if (string.Equals(name, active, StringComparison.OrdinalIgnoreCase)) continue;
-                        if (tried++ >= 8) break; // проверяем до 8 лучших кандидатов, чтобы не затягивать
+                        if (tried++ >= 8) break;
 
                         try
                         {
@@ -3418,9 +3314,6 @@ namespace ZapretManager
             tray.ShowBalloonTip(8000, "Zapret Manager", name + ": сервисы недоступны.\nПопробуйте автоподбор стратегии.", ToolTipIcon.Warning);
         }
 
-        // =================================================================
-        // Smart Auto-Select / Изолированное сравнение стратегий (БЕЗ разрыва сети!)
-        // =================================================================
         sealed class IsolatedPortSlot
         {
             public int Start;
@@ -3444,8 +3337,6 @@ namespace ZapretManager
             {
                 token.ThrowIfCancellationRequested();
 
-                // Проверяем доступность текущего диапазона перед запуском winws;
-                // если не выбран или занят — ищем новый свободный диапазон портов.
                 if (portSlot.Start <= 0 || !NetworkProbe.HasEnoughFreePorts(portSlot.Start, portSlot.End, minFree))
                 {
                     int prevStart = portSlot.Start;
@@ -3476,8 +3367,6 @@ namespace ZapretManager
                 }
                 catch (IsolatedPortExhaustedException)
                 {
-                    // Во время теста порты в текущем диапазоне оказались заняты —
-                    // принудительно сбрасываем диапазон и ищем новый свободный на следующей итерации.
                     int exhaustedStart = portSlot.Start;
                     var nextRange = NetworkProbe.FindFreePortRange(BlockSize, exhaustedStart + BlockSize, minFree, excludeStart: exhaustedStart);
                     portSlot.Start = nextRange.Start;
@@ -3861,8 +3750,6 @@ namespace ZapretManager
                         CompareRow finishedRow = null;
                         try
                         {
-                            // Запускаем изолированный winws/winws2 на проверенном свободном диапазоне портов!
-                            // Активный процесс / служба пользователя НЕ останавливаются.
                             var probe = await RunIsolatedStrategyProbeAsync(name, keyTargets, portSlot, 700, token).ConfigureAwait(false);
                             if (probe.Results == null)
                             {
@@ -3935,7 +3822,6 @@ namespace ZapretManager
                         }
                     }
 
-                    // Фаза 2: проверка стабильности (3 раунда) для топ-3 рабочих стратегий
                     if (!token.IsCancellationRequested)
                     {
                         List<CompareRow> topCandidates = new List<CompareRow>();
@@ -4146,9 +4032,6 @@ namespace ZapretManager
             return l;
         }
 
-        // =================================================================
-        // Менеджер версий и Автообновление с GitHub
-        // =================================================================
         void RefreshVersionsList()
         {
             if (lvVersions == null) return;
@@ -4308,7 +4191,6 @@ namespace ZapretManager
                 return;
             }
 
-            // Подсказка появляется при наведении на столбец «Состояние» (индекс 5)
             if (hit.SubItem != hit.Item.SubItems[5])
             {
                 CloseCompareDetailPopup();
@@ -4565,9 +4447,6 @@ namespace ZapretManager
             });
         }
 
-        // =================================================================
-        // Служба, профиль, диагностика, лог
-        // =================================================================
         static Bitmap ExtractConflictIcon(ConflictItem item)
         {
             if (item != null && !string.IsNullOrWhiteSpace(item.ExecutablePath) && File.Exists(item.ExecutablePath))
@@ -4618,8 +4497,6 @@ namespace ZapretManager
         {
             int count = lastConflicts.Count;
 
-            // Синхронизируем набор выбранных ключей: новые конфликты отмечаются по умолчанию,
-            // снятые пользователем галочки сохраняются между обновлениями, исчезнувшие — удаляются.
             HashSet<string> currentKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (ConflictItem it in lastConflicts)
             {
@@ -4994,9 +4871,6 @@ namespace ZapretManager
             }
         }
 
-        // =================================================================
-        // Общие хелперы и трей
-        // =================================================================
         void RunTask(Func<bool> work, string title)
         {
             if (busy) return;

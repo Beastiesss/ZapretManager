@@ -1,5 +1,3 @@
-// Проверка доступности сервисов (аналог utils\test zapret.ps1).
-// Только исходящие ping/HTTP-запросы — основной обход и подключение НЕ затрагиваются.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -17,13 +15,13 @@ namespace ZapretManager
         public string Name;
         public string Address;
         public bool PingOnly;
-        public string Group;          // Discord / YouTube / Google / ...
+        public string Group;
     }
 
     public sealed class ProbeResult
     {
         public ProbeTarget Target;
-        public long PingMs = -1;      // -1 = нет ответа
+        public long PingMs = -1;
         public bool PingOk;
         public bool HttpOk;
         public long HttpMs = -1;
@@ -107,7 +105,6 @@ namespace ZapretManager
             return g;
         }
 
-        // Удобные экземпляры: тот же HttpClient на весь прогон (не создаём сокеты пачками).
         static async Task<ProbeResult> RunOne(ProbeTarget target, HttpClient client, CancellationToken token)
         {
             ProbeResult item = new ProbeResult { Target = target, Detail = "" };
@@ -118,8 +115,6 @@ namespace ZapretManager
             }
             catch (Exception ex) { item.Detail = "Неверный адрес: " + ex.Message; return item; }
 
-            // DNS — отдельно, чтобы показать IP даже если ICMP закрыт.
-            // Для сырых IP (например 1.1.1.1) не делаем лишний обратный DNS-запрос (PTR).
             IPAddress resolvedIp = null;
             if (IPAddress.TryParse(host, out IPAddress literalIp))
             {
@@ -133,7 +128,6 @@ namespace ZapretManager
                     IPAddress[] addrs = await Dns.GetHostAddressesAsync(host, token).ConfigureAwait(false);
                     if (addrs != null && addrs.Length > 0)
                     {
-                        // Предпочитаем IPv4: на системах без IPv6-маршрутизации ICMP по IPv6 часто падает.
                         foreach (IPAddress a in addrs)
                         {
                             if (a.AddressFamily == AddressFamily.InterNetwork)
@@ -150,7 +144,6 @@ namespace ZapretManager
                 catch { }
             }
 
-            // ICMP Ping (отправляем на разрешённый IPv4, если удалось его получить)
             string pingError = null;
             using (Ping ping = new Ping())
             {
@@ -176,7 +169,6 @@ namespace ZapretManager
                 catch (Exception ex) { pingError = Shortest(ex); }
             }
 
-            // Если это только PING-цель — на этом заканчиваем
             if (target.PingOnly)
             {
                 if (!item.PingOk && !string.IsNullOrEmpty(pingError))
@@ -184,7 +176,6 @@ namespace ZapretManager
                 return item;
             }
 
-            // HTTPS-доступность
             System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
             try
             {
@@ -326,9 +317,6 @@ namespace ZapretManager
             throw new IsolatedPortExhaustedException("Не удалось найти свободный диапазон локальных TCP-портов для изолированного тестирования.");
         }
 
-        // Быстрый изолированный прогон по выбранным целям с привязкой сокетов строго к локальному диапазону портов
-        // [portStart..portEnd], чтобы трафик шёл исключительно через тестовый winws.exe и не затрагивал основную сеть.
-        // При исчерпании свободных портов выбрасывает IsolatedPortExhaustedException вместо выбора случайного порта ОС.
         public static async Task<List<ProbeResult>> QuickIsolatedAsync(
             IList<ProbeTarget> targets, int portStart, int portEnd, CancellationToken token)
         {
@@ -364,7 +352,6 @@ namespace ZapretManager
                         }
                         if (!bound)
                         {
-                            // Повторный проход по всему диапазону без фильтрации по снимку (порт мог освободиться)
                             for (int attempt = 0; attempt < span; attempt++)
                             {
                                 int candidate = portStart + (Interlocked.Increment(ref nextPort) - portStart) % span;
@@ -434,8 +421,6 @@ namespace ZapretManager
             return results;
         }
 
-        // Быстрый однократный прогон по выбранным целям (для сравнения стратегий).
-        // Возвращает «сколько целей доступно» и сумму латентности доступных целей.
         public static async Task<List<ProbeResult>> QuickAsync(IList<ProbeTarget> targets, CancellationToken token)
         {
             List<ProbeResult> results = new List<ProbeResult>();
@@ -465,9 +450,6 @@ namespace ZapretManager
             return e.Message;
         }
 
-        // Прогон всех целей параллельно. report вызывается из фонового потока на каждый результат.
-        // Возвращает все результаты в порядке targets.txt. Главное подключение не затрагивается:
-        // используются обычные Winsock-сокеты, фильтр WinDivert их не блокирует.
         public static async Task<List<ProbeResult>> RunAsync(
             IList<ProbeTarget> targets, Action<ProbeResult> report, CancellationToken token)
         {
@@ -476,7 +458,7 @@ namespace ZapretManager
             using (HttpClientHandler handler = new HttpClientHandler())
             {
                 handler.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
-                handler.UseProxy = false;          // не зависим от системного прокси
+                handler.UseProxy = false;
                 handler.AllowAutoRedirect = true;
                 using (HttpClient client = new HttpClient(handler))
                 {
@@ -509,7 +491,6 @@ namespace ZapretManager
 
                     if (token.IsCancellationRequested) return results;
 
-                    // Сортируем в исходном порядке (results получены по мере завершения)
                     results.Sort(delegate(ProbeResult a, ProbeResult b)
                     {
                         return targets.IndexOf(a.Target).CompareTo(targets.IndexOf(b.Target));

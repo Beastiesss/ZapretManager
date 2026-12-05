@@ -76,7 +76,7 @@ namespace ZapretManager
             public readonly Action OnAction;
             public readonly double LifetimeSec;
             public double ElapsedSec;
-            public float Progress;       // 0..1 (анимация появления/скрытия)
+            public float Progress;
             public bool IsClosing;
             public bool Hovered;
             public bool ActionHovered;
@@ -162,8 +162,6 @@ namespace ZapretManager
             static void DrawCrispText(Graphics target, string text, Font font, Color foreColor, Color backColor, Rectangle rect, TextFormatFlags flags)
             {
                 if (rect.Width <= 0 || rect.Height <= 0 || string.IsNullOrEmpty(text)) return;
-                // Рисуем через GDI ClearType на непрозрачном Format32bppRgb, затем переносим на premultiplied-поверхность:
-                // текст остаётся идеально чётким (как в нативных WinForms), без мыла и без порчи альфа-канала.
                 using (Bitmap tmp = new Bitmap(rect.Width, rect.Height, PixelFormat.Format32bppRgb))
                 using (Graphics tg = Graphics.FromImage(tmp))
                 {
@@ -211,11 +209,9 @@ namespace ZapretManager
                         Region prevClip = g.Clip;
                         g.SetClip(path, CombineMode.Intersect);
 
-                        // Акцентная полоса слева
                         using (SolidBrush bar = new SolidBrush(acc))
                             g.FillRectangle(bar, 1, 1, 4, CardHeight - 2);
 
-                        // Прогресс-бар оставшегося времени внизу
                         float remain = (float)Math.Max(0.0, 1.0 - ElapsedSec / Math.Max(0.1, LifetimeSec));
                         int barW = (int)((CardWidth - 6) * remain);
                         if (barW > 0)
@@ -230,7 +226,6 @@ namespace ZapretManager
                             g.DrawPath(border, path);
                     }
 
-                    // Иконка статуса
                     int iconX = 15;
                     int iconY = hasAction ? 16 : (CardHeight - 20) / 2;
                     GlyphKind glyph = Kind == ToastKind.Success ? GlyphKind.Check
@@ -242,7 +237,6 @@ namespace ZapretManager
                     using (Bitmap bmp = AppIcons.RenderGlyph(glyph, 16, acc))
                         g.DrawImage(bmp, iconX + 2, iconY + 2, 16, 16);
 
-                    // Текст (нативный ClearType через непрозрачный буфер — идеально чёткий шрифт)
                     Rectangle textRect = new Rectangle(46, 10, CardWidth - 74, hasAction ? CardHeight - 52 : CardHeight - 20);
                     using (Font f = new Font("Segoe UI", 9f))
                     {
@@ -250,7 +244,6 @@ namespace ZapretManager
                             TextFormatFlags.WordBreak | TextFormatFlags.VerticalCenter | TextFormatFlags.TextBoxControl | TextFormatFlags.WordEllipsis | TextFormatFlags.NoPadding);
                     }
 
-                    // Кнопка действия
                     if (hasAction)
                     {
                         Color btnFill = ActionHovered ? acc : BlendOver(bgCol, acc, 0.16f);
@@ -270,7 +263,6 @@ namespace ZapretManager
                         }
                     }
 
-                    // Крестик закрытия
                     using (Pen xp = new Pen(Hovered ? p.TextPrimary : p.TextMuted, 1.4f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
                     {
                         int cx = CardWidth - 18;
@@ -280,7 +272,6 @@ namespace ZapretManager
                     }
                 }
 
-                // Атомарное обновление позиции + аппаратной прозрачности в DWM (0 дёрганий!)
                 IntPtr screenDc = GetDC(IntPtr.Zero);
                 IntPtr memDc = CreateCompatibleDC(screenDc);
                 IntPtr hBitmap = IntPtr.Zero;
@@ -343,7 +334,7 @@ namespace ZapretManager
         {
             ownerForm = host;
             bottomMargin = bottomOffset;
-            animTimer = new System.Windows.Forms.Timer { Interval = 8 }; // ~120 FPS
+            animTimer = new System.Windows.Forms.Timer { Interval = 8 };
             animTimer.Tick += delegate { Step(); };
             ownerForm.LocationChanged += delegate { RepositionAll(snap: true); };
             ownerForm.SizeChanged += delegate { RepositionAll(snap: true); };
@@ -464,7 +455,7 @@ namespace ZapretManager
                 if (!w.IsClosing)
                 {
                     if (w.Progress < 1f)
-                        w.Progress = Math.Min(1f, w.Progress + (float)(dt / 0.34)); // 340 мс шёлковый выезд
+                        w.Progress = Math.Min(1f, w.Progress + (float)(dt / 0.34));
                     if (!w.Hovered)
                     {
                         w.ElapsedSec += dt;
@@ -473,7 +464,7 @@ namespace ZapretManager
                 }
                 else
                 {
-                    w.Progress = Math.Max(0f, w.Progress - (float)(dt / 0.24)); // 240 мс мягкое затухание
+                    w.Progress = Math.Max(0f, w.Progress - (float)(dt / 0.24));
                     if (w.Progress <= 0.005f)
                     {
                         active.RemoveAt(i);

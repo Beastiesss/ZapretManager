@@ -1,5 +1,3 @@
-// Zapret Manager - core logic (port of service.bat from Flowseal/zapret-discord-youtube)
-// Written in C# 5 style so it compiles with the csc.exe that ships with Windows.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -33,8 +31,8 @@ namespace ZapretManager
     public class StatusInfo
     {
         public bool ServiceInstalled;
-        public string ServiceState;      // Running, Stopped, StopPending ... or null
-        public string ServiceStrategy;   // from registry
+        public string ServiceState;
+        public string ServiceStrategy;
         public bool WinwsRunning;
         public string WinDivertState;
         public bool SysMissing;
@@ -42,7 +40,7 @@ namespace ZapretManager
 
     public class GameFilter
     {
-        public string Mode = "disabled";   // disabled | all | tcp | udp
+        public string Mode = "disabled";
         public string TcpRange = "1024-65535";
         public string UdpRange = "1024-65535";
     }
@@ -53,9 +51,6 @@ namespace ZapretManager
         public string Display;
     }
 
-    // ------------------------------------------------------------------
-    // Settings of the manager itself (%LocalAppData%\ZapretManager\manager.ini, key=value)
-    // ------------------------------------------------------------------
     public static class Settings
     {
         static readonly Dictionary<string, string> data = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -125,7 +120,6 @@ namespace ZapretManager
             catch { }
         }
 
-        // Не даём журналу расти бесконечно: если больше ~2 МБ — обрезаем, оставляя последнюю часть.
         public static void AutoRotate()
         {
             try
@@ -150,9 +144,6 @@ namespace ZapretManager
         }
     }
 
-    // ------------------------------------------------------------------
-    // Helpers to run external programs
-    // ------------------------------------------------------------------
     public static class Sys
     {
         public static string Exe(string name) { return Path.Combine(Environment.SystemDirectory, name); }
@@ -213,9 +204,6 @@ namespace ZapretManager
         }
     }
 
-    // ------------------------------------------------------------------
-    // Zapret logic
-    // ------------------------------------------------------------------
     public static class Zapret
     {
         public const string ServiceName = "zapret";
@@ -305,7 +293,6 @@ namespace ZapretManager
             }
         }
 
-        // ---------------- strategies ----------------
         static string NatKey(string s)
         {
             return Regex.Replace(s, "\\d+", delegate(Match m) { return m.Value.PadLeft(8, '0'); });
@@ -331,7 +318,6 @@ namespace ZapretManager
 
         public static string BatPath(string name) { return Root + name + ".bat"; }
 
-        // ---------------- user lists (service.bat :load_user_lists) ----------------
         public static void LoadUserLists()
         {
             try
@@ -347,13 +333,11 @@ namespace ZapretManager
             catch (Exception ex) { Log.Write("Не удалось создать пользовательские списки: " + ex.Message, LogKind.Err); }
         }
 
-        // ---------------- TCP timestamps ----------------
         public static void EnableTcpTimestamps()
         {
             Sys.Run(Sys.Exe("netsh.exe"), "interface tcp set global timestamps=enabled");
         }
 
-        // ---------------- game filter ----------------
         static string GameFile { get { return Utils + "game_filter.enabled"; } }
 
         public static string ValidateRange(string input)
@@ -417,7 +401,6 @@ namespace ZapretManager
             else if (g.Mode == "udp") { gf = g.UdpRange; udp = g.UdpRange; }
         }
 
-        // ---------------- Youtube WS (zapret-discord-youtube 2.0.0+) ----------------
         public static readonly string[] YoutubeWsModes = new[] { "disabled", "ws-fake", "ws-disorder", "ws-disorder2" };
 
         public static string LoadYoutubeWsMode()
@@ -488,7 +471,7 @@ namespace ZapretManager
                 case "ws-disorder2":
                     actions = "--lua-desync=multidisorder:pos=1,sld+2,midsld+2,endhost-3:ip_id=zero";
                     break;
-                default: // ws-disorder
+                default:
                     actions = "--lua-desync=multidisorder:pos=1,midsld-1:ip_id=zero";
                     break;
             }
@@ -499,7 +482,6 @@ namespace ZapretManager
                    + actions + " --new";
         }
 
-        // ---------------- build winws / winws2 arguments from a general*.bat ----------------
         static string ReplaceVar(string s, string name, string value)
         {
             return Regex.Replace(s, Regex.Escape("%" + name + "%"), delegate(Match m) { return value; }, RegexOptions.IgnoreCase);
@@ -535,7 +517,6 @@ namespace ZapretManager
                 }
                 else
                 {
-                    // В zapret 2.0.0 внутри многострочного блока с ^ встречаются пустые строки — пропускаем их, как делает cmd.exe
                     if (line.Length == 0 || line.StartsWith("::") || line.StartsWith("rem ", StringComparison.OrdinalIgnoreCase))
                         continue;
                 }
@@ -584,8 +565,6 @@ namespace ZapretManager
             }
             else
             {
-                // Удаляем глобальные --wf-tcp* / --wf-udp* / --wf-raw / --wf-raw-part,
-                // чтобы тестовый процесс не перехватывал основной трафик системы.
                 string cleaned = Regex.Replace(args, @"--wf-(?:tcp-out|udp-out|tcp-in|udp-in|tcp-empty|tcp|udp|raw-part|raw)=(?:""[^""]*""|\S+)", "", RegexOptions.IgnoreCase).Trim();
                 string rawFilter = string.Format(
                     "((outbound and tcp and tcp.SrcPort >= {0} and tcp.SrcPort <= {1} and (tcp.DstPort == 80 or tcp.DstPort == 443 or tcp.DstPort == 8443)) or " +
@@ -612,13 +591,11 @@ namespace ZapretManager
             }
         }
 
-        // ---------------- status ----------------
         public static string ServiceState(string name)
         {
             string o;
             int rc = Sys.Run(Sys.Exe("sc.exe"), "query \"" + name + "\"", out o, 10000);
             if (rc != 0 || string.IsNullOrEmpty(o)) return null;
-            // sc query печатает "STATE : 4 RUNNING" (EN) или "СОСТОЯНИЕ : 4 RUNNING" (RU)
             foreach (string raw in o.Replace("\r", "").Split('\n'))
             {
                 string line = raw.Trim();
@@ -637,7 +614,6 @@ namespace ZapretManager
                 string[] parts = rest.Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
                 if (parts.Length == 0) continue;
 
-                // Проверяем и текстовое имя, и числовой код состояния SCM (работает на любой локали Windows)
                 string last = parts[parts.Length - 1].ToUpperInvariant();
                 switch (last)
                 {
@@ -719,7 +695,6 @@ namespace ZapretManager
             else Log.Write("Обход (" + WinwsExeName + ") НЕ запущен.", LogKind.Err);
         }
 
-        // ---------------- processes / services helpers ----------------
         public static int KillWinws()
         {
             int n = 0;
@@ -763,7 +738,6 @@ namespace ZapretManager
             return IsWinwsRunning();
         }
 
-        // ---------------- install / remove service ----------------
         public static bool InstallService(string name)
         {
             Log.Write("Установка службы со стратегией: " + name, LogKind.Head);
@@ -840,7 +814,6 @@ namespace ZapretManager
             Log.Write("Готово.", LogKind.Ok);
         }
 
-        // ---------------- start / stop ----------------
         public static bool StartStandalone(string name)
         {
             Log.Write("Запуск обхода (автономно): " + name, LogKind.Head);
@@ -935,13 +908,12 @@ namespace ZapretManager
         {
             StatusInfo st = GetStatus();
             if (st.ServiceInstalled && !string.IsNullOrEmpty(st.ServiceStrategy) && File.Exists(BatPath(st.ServiceStrategy)))
-                return InstallService(st.ServiceStrategy);   // re-reads the .bat and game filter
+                return InstallService(st.ServiceStrategy);
             StopBypass();
             Thread.Sleep(500);
             return StartBypass(Settings.Get("LastStrategy", ""));
         }
 
-        // ---------------- game filter operations ----------------
         public static void SetGameMode(string mode)
         {
             GameFilter g = LoadGameFilter();
@@ -959,7 +931,6 @@ namespace ZapretManager
             Log.Write("Порты игрового фильтра: TCP " + tcp + ", UDP " + udp, LogKind.Ok);
         }
 
-        // ---------------- ipset ----------------
         static string IpsetFile { get { return Lists + "ipset-all.txt"; } }
         static string IpsetBackup { get { return Lists + "ipset-all.txt.backup"; } }
 
@@ -991,7 +962,7 @@ namespace ZapretManager
                     }
                     File.WriteAllText(IpsetFile, target == "none" ? DummyIp + "\r\n" : "", Encoding.ASCII);
                 }
-                else // loaded
+                else
                 {
                     if (!File.Exists(IpsetBackup))
                     {
@@ -1011,7 +982,6 @@ namespace ZapretManager
             }
         }
 
-        // ---------------- downloads ----------------
         public static byte[] Download(string url, int timeoutMs)
         {
             using (System.Net.Http.HttpClientHandler handler = new System.Net.Http.HttpClientHandler { UseProxy = false, AllowAutoRedirect = true })
@@ -1043,7 +1013,6 @@ namespace ZapretManager
             }
         }
 
-        // ---------------- hosts ----------------
         public static void UpdateHosts()
         {
             Log.Write("Проверка файла hosts", LogKind.Head);
@@ -1086,8 +1055,6 @@ namespace ZapretManager
             else Log.Write("Файл hosts актуален.", LogKind.Ok);
         }
 
-        // ---------------- updates ----------------
-        // returns -1 error, 0 up to date, 1 newer version available
         public static int CheckUpdates(out string latest)
         {
             latest = null;
@@ -1100,7 +1067,6 @@ namespace ZapretManager
             return string.Equals(latest, LocalVersion, StringComparison.Ordinal) ? 0 : 1;
         }
 
-        // ---------------- auto-update flag ----------------
         static string UpdFlag { get { return Utils + "check_updates.enabled"; } }
         public static bool AutoUpdateEnabled() { return File.Exists(UpdFlag); }
         public static void SetAutoUpdate(bool on)
@@ -1115,7 +1081,6 @@ namespace ZapretManager
             catch (Exception ex) { Log.Write("Ошибка: " + ex.Message, LogKind.Err); }
         }
 
-        // ---------------- active fakes ----------------
         public static List<string> FakeFiles()
         {
             List<string> l = new List<string>();
@@ -1142,7 +1107,6 @@ namespace ZapretManager
             }
         }
 
-        // activeFile: "ACTIVE_DISCORD_UDP.bin" or "ACTIVE_GAME_UDP.bin"
         public static string CurrentFake(string activeFile)
         {
             try
@@ -1175,7 +1139,6 @@ namespace ZapretManager
             }
         }
 
-        // ---------------- tests ----------------
         public static void OpenTests()
         {
             string script = Utils + "test zapret.ps1";
@@ -1192,13 +1155,11 @@ namespace ZapretManager
             catch (Exception ex) { Log.Write("Не удалось запустить тесты: " + ex.Message, LogKind.Err); }
         }
 
-        // Пишет строку в файл журнала logs\zapret-manager.log (в дополнение к событию Log.Message).
         public static void WriteLogFile(string text)
         {
             DiskLog.Append(text);
         }
 
-        // ---------------- autostart of the manager (Task Scheduler) ----------------
         static string XmlEsc(string s)
         {
             return s.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;");
@@ -1265,7 +1226,6 @@ namespace ZapretManager
             }
         }
 
-        // ---------------- diagnostics ----------------
         static List<ServiceInfo> ListServices()
         {
             List<ServiceInfo> l = new List<ServiceInfo>();
@@ -1318,11 +1278,9 @@ namespace ZapretManager
 
             List<ServiceInfo> svc = ListServices();
 
-            // BFE
             if (ServiceState("BFE") == "Running") OkL("Base Filtering Engine: OK");
             else ErrL("[X] Base Filtering Engine не запущена. Эта служба необходима для работы zapret");
 
-            // Proxy
             try
             {
                 object en = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings", "ProxyEnable", 0);
@@ -1336,12 +1294,10 @@ namespace ZapretManager
             }
             catch { OkL("Системный прокси: не используется"); }
 
-            // TCP timestamps
             string nsOut;
             Sys.Run(Sys.Exe("netsh.exe"), "interface tcp set global timestamps=enabled", out nsOut, 15000);
             OkL("TCP timestamps: включены");
 
-            // Adguard
             if (Process.GetProcessesByName("AdguardSvc").Length > 0)
             {
                 ErrL("[X] Найден процесс Adguard. Он может мешать Discord");
@@ -1349,7 +1305,6 @@ namespace ZapretManager
             }
             else OkL("Adguard: не обнаружен");
 
-            // Killer
             bool found = false;
             foreach (ServiceInfo s in svc) if (Contains(s.Name, "Killer") || Contains(s.Display, "Killer")) found = true;
             if (found)
@@ -1359,7 +1314,6 @@ namespace ZapretManager
             }
             else OkL("Killer: не обнаружен");
 
-            // Intel Connectivity
             found = false;
             foreach (ServiceInfo s in svc)
             {
@@ -1373,7 +1327,6 @@ namespace ZapretManager
             }
             else OkL("Intel Connectivity: не обнаружен");
 
-            // Check Point
             found = false;
             foreach (ServiceInfo s in svc)
             {
@@ -1383,13 +1336,11 @@ namespace ZapretManager
             if (found) ErrL("[X] Найдены службы Check Point. Они конфликтуют с zapret — попробуйте удалить Check Point");
             else OkL("Check Point: не обнаружен");
 
-            // SmartByte
             found = false;
             foreach (ServiceInfo s in svc) if (Contains(s.Name, "SmartByte") || Contains(s.Display, "SmartByte")) found = true;
             if (found) ErrL("[X] Найдены службы SmartByte. Они конфликтуют с zapret — удалите или отключите через services.msc");
             else OkL("SmartByte: не обнаружен");
 
-            // Cyrillic path
             if (Regex.IsMatch(Root, "[\u0430-\u044F\u0410-\u042F\u0451\u0401]"))
             {
                 WarnL("[?] Путь установки содержит кириллицу");
@@ -1397,7 +1348,6 @@ namespace ZapretManager
             }
             else OkL("Путь без кириллицы: OK");
 
-            // OneDrive
             string od = Environment.GetEnvironmentVariable("OneDrive");
             if (!string.IsNullOrEmpty(od) && Root.StartsWith(od + "\\", StringComparison.OrdinalIgnoreCase))
             {
@@ -1406,14 +1356,12 @@ namespace ZapretManager
             }
             else OkL("OneDrive: OK");
 
-            // WinDivert64.sys
             try
             {
                 if (Directory.GetFiles(Bin, "*.sys").Length == 0) ErrL("Файл WinDivert64.sys НЕ найден.");
             }
             catch { ErrL("Папка bin недоступна."); }
 
-            // VPN
             List<string> vpn = new List<string>();
             foreach (ServiceInfo s in svc)
             {
@@ -1427,7 +1375,6 @@ namespace ZapretManager
             }
             else OkL("VPN: не обнаружены");
 
-            // Secure DNS
             int doh = 0;
             try
             {
@@ -1444,7 +1391,6 @@ namespace ZapretManager
             }
             else OkL("Защищённый DNS (DoH): настроен");
 
-            // hosts
             try
             {
                 string hosts = File.ReadAllText(Path.Combine(Environment.SystemDirectory, "drivers\\etc\\hosts"));
@@ -1453,7 +1399,6 @@ namespace ZapretManager
             }
             catch { }
 
-            // WinDivert leftovers
             bool winws = IsWinwsRunning();
             string wd = ServiceState("WinDivert");
             if (!winws && (wd == "Running" || wd == "StopPending"))
@@ -1480,7 +1425,6 @@ namespace ZapretManager
                 else OkL("WinDivert успешно удалён");
             }
 
-            // Conflicting bypasses
             string[] conflicts = new string[] { "GoodbyeDPI", "discordfix_zapret", "winws1" };
             List<string> foundC = new List<string>();
             foreach (string c in conflicts) if (ServiceState(c) != null) foundC.Add(c);
@@ -1505,14 +1449,12 @@ namespace ZapretManager
                 }
             }
 
-            // Discord cache
             if (ask != null && ask("Очистить кэш Discord (Stable, PTB, Canary, Development)?\nDiscord будет закрыт, если запущен."))
                 ClearDiscordCache();
 
             Log.Write("Диагностика завершена.", LogKind.Head);
         }
 
-        // Публичная версия очистки кэша Discord (используется кнопкой в интерфейсе).
         public static void ClearDiscordCaches()
         {
             ClearDiscordCache();

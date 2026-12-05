@@ -81,8 +81,8 @@ namespace ZapretManager
             TextPrimary = Color.FromArgb(243, 244, 246),
             TextSecondary = Color.FromArgb(160, 170, 188),
             TextMuted = Color.FromArgb(110, 120, 138),
-            Accent = Color.FromArgb(14, 165, 233),       // Sky-500
-            AccentHover = Color.FromArgb(56, 189, 248),  // Sky-400
+            Accent = Color.FromArgb(14, 165, 233),
+            AccentHover = Color.FromArgb(56, 189, 248),
             AccentText = Color.White,
             Success = Color.FromArgb(34, 197, 94),
             Warning = Color.FromArgb(245, 158, 11),
@@ -105,7 +105,7 @@ namespace ZapretManager
             TextPrimary = Color.FromArgb(17, 24, 39),
             TextSecondary = Color.FromArgb(82, 92, 110),
             TextMuted = Color.FromArgb(130, 140, 158),
-            Accent = Color.FromArgb(2, 132, 199),        // Sky-600
+            Accent = Color.FromArgb(2, 132, 199),
             AccentHover = Color.FromArgb(14, 165, 233),
             AccentText = Color.White,
             Success = Color.FromArgb(22, 163, 74),
@@ -308,7 +308,6 @@ namespace ZapretManager
                 if (DwmSetWindowAttribute(form.Handle, DWMWA_USE_IMMERSIVE_DARK_MODE_20, ref val, sizeof(int)) != 0)
                     DwmSetWindowAttribute(form.Handle, DWMWA_USE_IMMERSIVE_DARK_MODE_19, ref val, sizeof(int));
 
-                // Windows 11: явный цвет заголовка и текста заголовка (0x00BBGGRR)
                 Color cap = p.BgSidebar;
                 int capRef = cap.R | (cap.G << 8) | (cap.B << 16);
                 DwmSetWindowAttribute(form.Handle, DWMWA_CAPTION_COLOR, ref capRef, sizeof(int));
@@ -317,7 +316,6 @@ namespace ZapretManager
                 int txtRef = txt.R | (txt.G << 8) | (txt.B << 16);
                 DwmSetWindowAttribute(form.Handle, DWMWA_TEXT_COLOR, ref txtRef, sizeof(int));
 
-                // Принудительная мгновенная перерисовка системной рамки (без переключения фокуса)
                 SetWindowPos(form.Handle, IntPtr.Zero, 0, 0, 0, 0,
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
                 SendMessage(form.Handle, WM_NCACTIVATE, IntPtr.Zero, IntPtr.Zero);
@@ -384,7 +382,6 @@ namespace ZapretManager
             }
             else if (string.Equals(btn.Tag as string, "nav", StringComparison.Ordinal))
             {
-                // Навигация стилизуется отдельно
             }
             else
             {
@@ -443,7 +440,6 @@ namespace ZapretManager
             };
             lv.DrawItem += delegate(object s, DrawListViewItemEventArgs e)
             {
-                // Делегируем отрисовку в DrawSubItem
                 e.DrawDefault = false;
             };
             lv.DrawSubItem += delegate(object s, DrawListViewSubItemEventArgs e)
@@ -586,7 +582,6 @@ namespace ZapretManager
                 using (SolidBrush b = new SolidBrush(fill))
                     g.FillPath(b, path);
 
-                // Круговая волна (ripple) от точки клика внутри контура кнопки
                 if (Enabled && rippleT < 1f)
                 {
                     Region prevClip = g.Clip;

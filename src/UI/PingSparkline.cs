@@ -18,9 +18,9 @@ namespace ZapretManager
         readonly List<long> discordHistory = new List<long>();
         readonly List<long> youtubeHistory = new List<long>();
 
-        static readonly Color DiscordColor = Color.FromArgb(110, 123, 255); // Discord Blurple (#6E7BFF)
-        static readonly Color YouTubeColor = Color.FromArgb(255, 0, 51);    // YouTube Red (#FF0033)
-        static readonly Color LossColor = Color.FromArgb(239, 68, 68);      // Red-500
+        static readonly Color DiscordColor = Color.FromArgb(110, 123, 255);
+        static readonly Color YouTubeColor = Color.FromArgb(255, 0, 51);
+        static readonly Color LossColor = Color.FromArgb(239, 68, 68);
 
         Point mousePos = new Point(-1000, -1000);
         bool mouseInside;
@@ -75,13 +75,11 @@ namespace ZapretManager
 
         void DrawGraphCard(Graphics g, ThemePalette p, Rectangle card, string title, List<long> data, Color color)
         {
-            // Фон и внешняя рамка карточки
             using (SolidBrush bg = new SolidBrush(p.BgCard))
                 g.FillRectangle(bg, card);
             using (Pen border = new Pen(p.Border))
                 g.DrawRectangle(border, card.X, card.Y, card.Width - 1, card.Height - 1);
 
-            // Шапка карточки: название слева, текущее значение справа
             string legend = FormatCurrent(data);
             using (Font fHead = new Font("Segoe UI Semibold", 8.5f))
             using (Font fVal = new Font("Segoe UI Semibold", 8.2f))
@@ -95,10 +93,8 @@ namespace ZapretManager
                 TextRenderer.DrawText(g, legend, fVal, new Point(card.Right - valSz.Width - 8, card.Y + 5), valCol);
             }
 
-            // Область графика в стиле Диспетчера задач
             Rectangle plot = new Rectangle(card.X + 10, card.Y + 25, Math.Max(40, card.Width - 20), Math.Max(26, card.Height - 35));
 
-            // Сетка (вертикальные и горизонтальные линии)
             using (Pen gridPen = new Pen(Color.FromArgb(p.IsDark ? 34 : 44, color), 1f))
             {
                 int rows = 4;
@@ -115,7 +111,6 @@ namespace ZapretManager
                 }
             }
 
-            // Рамка графика в цвете серии (как в Диспетчере задач)
             using (Pen plotBorder = new Pen(Color.FromArgb(145, color), 1f))
                 g.DrawRectangle(plotBorder, plot.X, plot.Y, plot.Width, plot.Height);
 
@@ -127,7 +122,6 @@ namespace ZapretManager
                 return;
             }
 
-            // Шкала Y: 0 мс внизу, авто-максимум сверху
             long rawMax = 100;
             foreach (long v in data) if (v > rawMax) rawMax = v;
             long maxVal = NiceScaleMax(rawMax);
@@ -140,7 +134,6 @@ namespace ZapretManager
                 TextRenderer.DrawText(g, "0 мс", fAxis, new Point(plot.Left + 3, plot.Bottom - 12), p.TextMuted);
             }
 
-            // Расчёт координат всех точек (справа налево, новые справа)
             float step = (float)plot.Width / (MaxSamples - 1);
             float startX = plot.Right - (data.Count - 1) * step;
 
@@ -155,7 +148,6 @@ namespace ZapretManager
                 pts[i] = new PointF(px, py);
             }
 
-            // 1. Непрерывная линия и заливка под графиком (при потере спускается к 0 мс, как в Диспетчере задач)
             if (pts.Length >= 2)
             {
                 using (Pen linePen = new Pen(color, 1.7f) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round })
@@ -171,19 +163,17 @@ namespace ZapretManager
                 }
             }
 
-            // 2. Точки замеров: старые (слева) — полупрозрачные, свежие (справа) — яркие
             int n = data.Count;
             for (int i = 0; i < n; i++)
             {
                 float ageT = n > 1 ? (float)i / (n - 1) : 1f;
-                int alpha = (int)(58 + 197 * ageT); // ~23% -> 100%
+                int alpha = (int)(58 + 197 * ageT);
                 float r = (i == n - 1) ? 3.2f : (2.1f + 0.7f * ageT);
                 Color dotCol = data[i] < 0 ? Color.FromArgb(alpha, LossColor) : Color.FromArgb(alpha, color);
                 using (SolidBrush br = new SolidBrush(dotCol))
                     g.FillEllipse(br, pts[i].X - r, pts[i].Y - r, r * 2f, r * 2f);
             }
 
-            // 3. Наведение мыши: находим ближайшую точку и показываем точные цифры пинга
             if (mouseInside && plot.Contains(mousePos))
             {
                 int bestIdx = -1;
@@ -204,17 +194,14 @@ namespace ZapretManager
                     long hv = data[bestIdx];
                     Color hc = hv < 0 ? LossColor : color;
 
-                    // Вертикальная направляющая
                     using (Pen guide = new Pen(Color.FromArgb(115, hc), 1f) { DashStyle = DashStyle.Dash })
                         g.DrawLine(guide, hp.X, plot.Top, hp.X, plot.Bottom);
 
-                    // Выделенная точка
                     using (SolidBrush outer = new SolidBrush(hc))
                         g.FillEllipse(outer, hp.X - 4.5f, hp.Y - 4.5f, 9f, 9f);
                     using (SolidBrush inner = new SolidBrush(p.BgCard))
                         g.FillEllipse(inner, hp.X - 2f, hp.Y - 2f, 4f, 4f);
 
-                    // Плашка с точным значением мс
                     string tip = hv >= 0 ? (hv + " мс") : "нет ответа";
                     using (Font ft = new Font("Segoe UI Semibold", 8f))
                     {

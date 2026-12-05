@@ -125,7 +125,6 @@ namespace ZapretManager
             ClientSize = new Size(540, 408);
             try { Icon = AppIcons.GetAppIcon(); } catch { }
 
-            // Шапка с логотипом и заголовком
             PictureBox pbLogo = new PictureBox
             {
                 Location = new Point(22, 18),
@@ -155,7 +154,6 @@ namespace ZapretManager
                 AutoSize = true
             };
 
-            // Карточка со списком изменений
             Panel card = Theme.CreateCard(14);
             card.Location = new Point(20, 74);
             card.Size = new Size(500, 260);
@@ -218,7 +216,6 @@ namespace ZapretManager
                 y += 48;
             }
 
-            // Нижняя панель с кнопкой закрытия
             Panel footer = new Panel
             {
                 Dock = DockStyle.Bottom,
@@ -477,8 +474,8 @@ namespace ZapretManager
         int neuralCount;
         int neuralOpacity;
         int neuralRadius;
-        int draggingSlider = -1; // 0=count, 1=opacity, 2=radius
-        float animProgress; // 0..1
+        int draggingSlider = -1;
+        float animProgress;
         bool closing;
         int hoveredIndex = -1;
         int hoveredSwatch = -1;
@@ -502,14 +499,14 @@ namespace ZapretManager
         readonly Rectangle[] swatchRects = new Rectangle[8];
         static readonly Color[] AccentPresets = new[]
         {
-            Color.FromArgb(14, 165, 233),  // Голубой
-            Color.FromArgb(99, 102, 241),  // Индиго
-            Color.FromArgb(139, 92, 246),  // Фиолетовый
-            Color.FromArgb(236, 72, 153),  // Розовый
-            Color.FromArgb(244, 63, 94),   // Коралловый
-            Color.FromArgb(249, 115, 22),  // Оранжевый
-            Color.FromArgb(16, 185, 129),  // Изумрудный
-            Color.FromArgb(20, 184, 166)   // Бирюзовый
+            Color.FromArgb(14, 165, 233),
+            Color.FromArgb(99, 102, 241),
+            Color.FromArgb(139, 92, 246),
+            Color.FromArgb(236, 72, 153),
+            Color.FromArgb(244, 63, 94),
+            Color.FromArgb(249, 115, 22),
+            Color.FromArgb(16, 185, 129),
+            Color.FromArgb(20, 184, 166)
         };
         static readonly (AppThemeMode Mode, string Title, string Sub)[] Themes = new[]
         {
@@ -572,7 +569,6 @@ namespace ZapretManager
                     cw, ch);
             }
 
-            // Панель палитры акцентного цвета под 4 карточками тем (левая часть)
             int barY = dialogRect.Bottom - 120;
             paletteBarRect = new Rectangle(dialogRect.Left + padX, barY, leftW, 60);
             int swSize = 20, swGap = 6;
@@ -584,7 +580,6 @@ namespace ZapretManager
             resetAccentRect = new Rectangle(paletteBarRect.Right - 66, paletteBarRect.Top + 26, 56, 28);
             paletteBtnRect = new Rectangle(resetAccentRect.Left - 98, paletteBarRect.Top + 26, 92, 28);
 
-            // Правая панель настройки частиц («Сеть»)
             int pLeft = dialogRect.Left + padX + leftW + colGap;
             particlesPanelRect = new Rectangle(pLeft, dialogRect.Top + padTop, rightColW, paletteBarRect.Bottom - (dialogRect.Top + padTop));
             int slX = particlesPanelRect.Left + 14;
@@ -595,7 +590,7 @@ namespace ZapretManager
                 sliderTrackRects[i] = new Rectangle(slX, slBaseY + i * slStep, slW, 6);
             particlesResetRect = new Rectangle(particlesPanelRect.Left + 14, particlesPanelRect.Bottom - 44, particlesPanelRect.Width - 28, 30);
 
-            animTimer = new System.Windows.Forms.Timer { Interval = 8 }; // ~120 FPS
+            animTimer = new System.Windows.Forms.Timer { Interval = 8 };
             animTimer.Tick += delegate { StepAnim(); };
 
             KeyDown += delegate(object s, KeyEventArgs e)
@@ -608,8 +603,6 @@ namespace ZapretManager
             MouseMove += OnOverlayMouseMove;
             MouseClick += OnOverlayMouseClick;
 
-            // Запускаем Fade-In строго после показа формы, чтобы всё окно и превью тем
-            // появлялись синхронно единым кадром без опережения внутреннего контента.
             Shown += delegate
             {
                 animProgress = 0f;
@@ -630,7 +623,6 @@ namespace ZapretManager
                     using (Graphics g = Graphics.FromImage(raw))
                         g.CopyFromScreen(screenOrigin, Point.Empty, size);
 
-                    // Деликатный Blur ~15%: лёгкое уменьшение и возврат с HighQualityBicubic
                     int smallW = Math.Max(32, (int)(size.Width / 2.3));
                     int smallH = Math.Max(32, (int)(size.Height / 2.3));
                     using (Bitmap small = new Bitmap(smallW, smallH, PixelFormat.Format24bppRgb))
@@ -646,7 +638,6 @@ namespace ZapretManager
                         {
                             gb.InterpolationMode = InterpolationMode.HighQualityBicubic;
                             gb.DrawImage(small, 0, 0, size.Width, size.Height);
-                            // Лёгкое затемнение матового стекла (~15%)
                             Color dim = Theme.Current.IsDark
                                 ? Color.FromArgb(62, 8, 11, 18)
                                 : Color.FromArgb(48, 15, 23, 42);
@@ -767,7 +758,7 @@ namespace ZapretManager
 
             if (!closing)
             {
-                animProgress = Math.Min(1f, animProgress + (float)(dt / 0.24)); // 240 мс плавный синхронный fade-in
+                animProgress = Math.Min(1f, animProgress + (float)(dt / 0.24));
                 float ease = 1f - (1f - animProgress) * (1f - animProgress) * (1f - animProgress);
                 Opacity = ease;
                 if (animProgress >= 1f)
@@ -779,7 +770,7 @@ namespace ZapretManager
             }
             else
             {
-                animProgress = Math.Max(0f, animProgress - (float)(dt / 0.18)); // 180 мс плавный синхронный fade-out
+                animProgress = Math.Max(0f, animProgress - (float)(dt / 0.18));
                 Opacity = animProgress * animProgress;
                 if (animProgress <= 0.01f)
                 {
@@ -920,12 +911,10 @@ namespace ZapretManager
             else
                 g.Clear(Color.FromArgb(16, 20, 28));
 
-            // Тень центральной карточки
             using (GraphicsPath shadowPath = RoundedRect(new RectangleF(dialogRect.X - 4, dialogRect.Y + 4, dialogRect.Width + 8, dialogRect.Height + 8), 14f))
             using (SolidBrush sh = new SolidBrush(Color.FromArgb(70, 0, 0, 0)))
                 g.FillPath(sh, shadowPath);
 
-            // Центральная карточка
             using (GraphicsPath panelPath = RoundedRect(dialogRect, 12f))
             {
                 using (SolidBrush bg = new SolidBrush(p.BgMain))
@@ -934,11 +923,9 @@ namespace ZapretManager
                     g.DrawPath(border, panelPath);
             }
 
-            // Заголовок
             using (Font tf = new Font("Segoe UI Semibold", 11.5f))
                 TextRenderer.DrawText(g, "Выбор темы и цвета", tf, new Point(dialogRect.Left + 20, dialogRect.Top + 15), p.TextPrimary);
 
-            // Крестик закрытия
             if (closeHovered)
             {
                 using (SolidBrush hb = new SolidBrush(p.BgHover))
@@ -952,11 +939,9 @@ namespace ZapretManager
                 g.DrawLine(xp, xMid + 4, yMid - 4, xMid - 4, yMid + 4);
             }
 
-            // 4 карточки с мини-предпросмотром тем (учитывают выбранный акцентный цвет в реальном времени)
             for (int i = 0; i < 4; i++)
                 DrawThemePreviewCard(g, cardRects[i], Themes[i].Mode, selectedAccent, Themes[i].Title, Themes[i].Sub, selectedMode == Themes[i].Mode, i == hoveredIndex);
 
-            // Панель настройки акцентного цвета
             using (GraphicsPath barPath = RoundedRect(paletteBarRect, 9f))
             {
                 using (SolidBrush barBg = new SolidBrush(p.BgCard))
@@ -971,7 +956,6 @@ namespace ZapretManager
                     new Rectangle(paletteBarRect.Right - 90, paletteBarRect.Top + 6, 78, 16), p.TextMuted,
                     TextFormatFlags.Right | TextFormatFlags.NoPadding);
 
-            // 8 цветных кружочков-пресетов
             for (int i = 0; i < swatchRects.Length; i++)
             {
                 Rectangle sr = swatchRects[i];
@@ -990,7 +974,6 @@ namespace ZapretManager
                     g.FillEllipse(sb, sr);
             }
 
-            // Кнопка «Палитра…» с радужным индикатором
             using (GraphicsPath pp = RoundedRect(paletteBtnRect, 6f))
             {
                 using (SolidBrush pb = new SolidBrush(paletteHovered ? p.BgHover : p.BgInput))
@@ -1014,7 +997,6 @@ namespace ZapretManager
                     new Rectangle(paletteBtnRect.Left + 24, paletteBtnRect.Top, paletteBtnRect.Width - 28, paletteBtnRect.Height),
                     p.TextPrimary, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
 
-            // Кнопка «Сброс»
             bool canReset = selectedAccent.HasValue;
             using (GraphicsPath rp = RoundedRect(resetAccentRect, 6f))
             {
@@ -1027,10 +1009,8 @@ namespace ZapretManager
                 TextRenderer.DrawText(g, "Сброс", rf, resetAccentRect, canReset ? p.TextPrimary : p.TextMuted,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
 
-            // Правая панель настройки частиц («Сеть»)
             DrawParticlesPanel(g, p, activeAccent);
 
-            // Кнопка «Применить» снизу по центру
             bool canApply = HasChanges();
             Color btnFill = canApply
                 ? (applyHovered ? previewSel.AccentHover : activeAccent)
@@ -1102,7 +1082,6 @@ namespace ZapretManager
                     TextFormatFlags.Right | TextFormatFlags.NoPadding);
             }
 
-            // Подложка трека
             using (GraphicsPath tp = RoundedRect(tr, 3f))
             using (SolidBrush tb = new SolidBrush(p.IsDark ? Color.FromArgb(42, 48, 60) : Color.FromArgb(222, 228, 238)))
                 g.FillPath(tb, tp);
@@ -1115,7 +1094,6 @@ namespace ZapretManager
             using (SolidBrush fb = new SolidBrush(fillCol))
                 g.FillPath(fb, fp);
 
-            // Круглая ручка ползунка
             float kx = tr.Left + tr.Width * t;
             float ky = tr.Top + tr.Height / 2f;
             float r = (draggingSlider == idx || hoveredSlider == idx) ? 7.5f : 6.5f;
@@ -1136,23 +1114,19 @@ namespace ZapretManager
                 using (SolidBrush bg = new SolidBrush(cur.BgCard))
                     g.FillPath(bg, cp);
 
-                // Область мини-предпросмотра интерфейса (верхняя часть карточки)
                 Rectangle prev = new Rectangle(rect.X + 8, rect.Y + 8, rect.Width - 16, rect.Height - 52);
                 using (GraphicsPath pp = RoundedRect(prev, 6f))
                 {
                     Region oldClip = g.Clip;
                     g.SetClip(pp, CombineMode.Intersect);
 
-                    // Фон окна превью
                     using (SolidBrush mbg = new SolidBrush(tp.BgMain))
                         g.FillRectangle(mbg, prev);
 
-                    // Мини-сайдбар слева
                     int sbW = Math.Max(42, prev.Width / 4);
                     using (SolidBrush sbg = new SolidBrush(tp.BgSidebar))
                         g.FillRectangle(sbg, prev.X, prev.Y, sbW, prev.Height);
 
-                    // Активная вкладка в мини-сайдбаре
                     using (SolidBrush selBg = new SolidBrush(tp.BgSelected))
                         g.FillRectangle(selBg, prev.X + 4, prev.Y + 18, sbW - 8, 12);
                     using (SolidBrush acc = new SolidBrush(tp.Accent))
@@ -1164,7 +1138,6 @@ namespace ZapretManager
                         g.FillRectangle(line, prev.X + 8, prev.Y + 56, sbW - 16, 4);
                     }
 
-                    // Мини-шапка и пилл-индикаторы справа
                     int rx = prev.X + sbW + 8;
                     int rw = prev.Right - rx - 8;
                     using (SolidBrush okBr = new SolidBrush(Color.FromArgb(65, tp.Success)))
@@ -1183,7 +1156,6 @@ namespace ZapretManager
                         g.DrawRectangle(cardPen, c2);
                     }
 
-                    // Если тема с частицами («Сеть») — рисуем мини-точки и связи
                     if (tp.HasParticles)
                     {
                         Color ptCol = tp.IsDark ? Color.FromArgb(195, 255, 255, 255) : Color.FromArgb(165, 15, 23, 42);
@@ -1219,7 +1191,6 @@ namespace ZapretManager
                         g.DrawPath(pBorder, pp);
                 }
 
-                // Название и подпись темы внизу карточки
                 using (Font fTitle = new Font("Segoe UI Semibold", 9.3f))
                 using (Font fSub = new Font("Segoe UI", 8f))
                 {
@@ -1227,7 +1198,6 @@ namespace ZapretManager
                     TextRenderer.DrawText(g, sub, fSub, new Point(rect.X + 10, rect.Bottom - 20), cur.TextSecondary);
                 }
 
-                // Галочка у активной темы
                 if (selected)
                 {
                     Rectangle chk = new Rectangle(rect.Right - 26, rect.Bottom - 34, 18, 18);
@@ -1244,7 +1214,6 @@ namespace ZapretManager
                     }
                 }
 
-                // Рамка карточки
                 Color bCol = selected ? hiAccent : (hovered ? Color.FromArgb(180, hiAccent) : cur.Border);
                 using (Pen bp = new Pen(bCol, selected ? 2f : 1.1f))
                     g.DrawPath(bp, cp);
@@ -1282,10 +1251,10 @@ namespace ZapretManager
     /// </summary>
     public sealed class ModernColorPickerDialog : Form
     {
-        float hue; // 0..360
-        float sat; // 0..1
-        float val; // 0..1
-        int dragMode; // 0=none, 1=SV box, 2=Hue bar
+        float hue;
+        float sat;
+        float val;
+        int dragMode;
         bool closeHovered;
         bool cancelHovered;
         bool okHovered;
@@ -1517,7 +1486,6 @@ namespace ZapretManager
             using (Pen border = new Pen(p.Border, 1.5f))
                 g.DrawRectangle(border, 0.5f, 0.5f, ClientSize.Width - 1.5f, ClientSize.Height - 1.5f);
 
-            // Заголовок и крестик
             using (Font tf = new Font("Segoe UI Semibold", 10.5f))
                 TextRenderer.DrawText(g, "Палитра цвета", tf, new Point(18, 14), p.TextPrimary);
 
@@ -1534,7 +1502,6 @@ namespace ZapretManager
                 g.DrawLine(xp, xm + 4, ym - 4, xm - 4, ym + 4);
             }
 
-            // 2D HSV-квадрат
             using (GraphicsPath svPath = RoundedRect(svRect, 7f))
             {
                 Region prevClip = g.Clip;
@@ -1545,7 +1512,6 @@ namespace ZapretManager
                     g.DrawPath(bp, svPath);
             }
 
-            // Прицел на SV-квадрате
             float cx = svRect.Left + sat * svRect.Width;
             float cy = svRect.Top + (1f - val) * svRect.Height;
             using (Pen outer = new Pen(Color.FromArgb(180, 0, 0, 0), 2.2f))
@@ -1555,7 +1521,6 @@ namespace ZapretManager
                 g.DrawEllipse(inner, cx - 5.5f, cy - 5.5f, 11f, 11f);
             }
 
-            // Полоса Hue
             using (GraphicsPath hPath = RoundedRect(hueRect, 7f))
             {
                 Region prevClip = g.Clip;
@@ -1576,7 +1541,6 @@ namespace ZapretManager
                 g.DrawEllipse(hsh, hx - 8f, hy - 8f, 16f, 16f);
             }
 
-            // Предпросмотр выбранного цвета + RGB-подпись справа от HEX
             using (GraphicsPath prPath = RoundedRect(previewRect, 7f))
             {
                 using (SolidBrush prBr = new SolidBrush(cur))
@@ -1590,7 +1554,6 @@ namespace ZapretManager
                     new Rectangle(174, 250, 114, 32), p.TextSecondary,
                     TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
 
-            // Кнопка «Отмена»
             using (GraphicsPath cp = RoundedRect(cancelRect, 7f))
             {
                 using (SolidBrush cb = new SolidBrush(cancelHovered ? p.BgHover : p.BgCard))
@@ -1602,7 +1565,6 @@ namespace ZapretManager
                 TextRenderer.DrawText(g, "Отмена", bf, cancelRect, p.TextPrimary,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
 
-            // Кнопка «Выбрать» в текущем выбранном цвете
             float lum = (0.299f * cur.R + 0.587f * cur.G + 0.114f * cur.B) / 255f;
             Color okText = lum > 0.65f ? Color.FromArgb(15, 23, 42) : Color.White;
             Color okFill = okHovered ? ControlPaint.Light(cur, 0.1f) : cur;

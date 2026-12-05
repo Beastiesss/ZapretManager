@@ -149,7 +149,6 @@ namespace ZapretManager
         {
             List<ConflictItem> found = new List<ConflictItem>();
 
-            // 1. Конфликтующие службы Windows / драйверы
             foreach (var svc in KnownServices)
             {
                 try
@@ -171,7 +170,6 @@ namespace ZapretManager
                 catch { }
             }
 
-            // 2. Конфликтующие процессы
             foreach (var pr in KnownProcesses)
             {
                 try
@@ -207,7 +205,6 @@ namespace ZapretManager
                 catch { }
             }
 
-            // 3. Включённый системный прокси Windows
             try
             {
                 using (RegistryKey key = Registry.CurrentUser.OpenSubKey(ProxyRegSubKey, false))

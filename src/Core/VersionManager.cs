@@ -128,7 +128,6 @@ namespace ZapretManager
             List<ZapretVersionInfo> list = new List<ZapretVersionInfo>();
             HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            // 1. Управляемые версии в %LocalAppData%\ZapretManager\versions\
             try
             {
                 if (Directory.Exists(Zapret.VersionsDir))
@@ -154,7 +153,6 @@ namespace ZapretManager
             }
             catch { }
 
-            // 2. Локальная папка рядом с ZapretManager.exe (обратная совместимость)
             string localNorm = Zapret.NormalizeDir(Zapret.AppBaseDir);
             if (IsValidZapretFolder(localNorm) && seen.Add(localNorm))
             {
@@ -171,7 +169,6 @@ namespace ZapretManager
                 });
             }
 
-            // 3. Внешние подключённые папки
             foreach (string ext in LoadExternalPaths())
             {
                 string norm = Zapret.NormalizeDir(ext);

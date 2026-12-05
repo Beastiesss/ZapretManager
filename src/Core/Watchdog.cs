@@ -81,7 +81,6 @@ namespace ZapretManager
                 }
             }
 
-            // 1. Общий сбой интернета: не отвечают ни Public DNS, ни базовые хосты (Cloudflare/Google)
             bool internetAlive = (dnsOk > 0) || (baseOk > 0) || (dcOk > 0) || (ytOk > 0);
             if (!internetAlive && (dnsTotal > 0 || baseTotal > 0))
             {
@@ -92,7 +91,6 @@ namespace ZapretManager
                 };
             }
 
-            // 2. Проверка свежих логов клиента Discord (за последние 10 минут)
             string discordLogHit = ScanRecentDiscordLogs(TimeSpan.FromMinutes(10));
 
             bool discordDown = dcTotal > 0 && dcOk == 0;
@@ -125,8 +123,6 @@ namespace ZapretManager
                 };
             }
 
-            // Если Discord частично отвечает по HTTP, но в свежих логах самого Discord за последние 3 мин
-            // массовые сетевые обрывы — тоже считаем поводом проверить
             if (dcTotal > 0 && dcOk < dcTotal && !string.IsNullOrEmpty(ScanRecentDiscordLogs(TimeSpan.FromMinutes(3))))
             {
                 return new WatchdogReport

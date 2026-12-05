@@ -73,7 +73,6 @@ namespace ZapretManager
                 BackColor = Color.Transparent
             };
 
-            // Сетка 2×2 из 4 тем
             themeCards.Add(BuildThemeCard("Тёмная", "Спокойный графит", AppThemeMode.Dark, new Point(24, 84)));
             themeCards.Add(BuildThemeCard("Светлая", "Чистая дневная палитра", AppThemeMode.Light, new Point(292, 84)));
             themeCards.Add(BuildThemeCard("Сеть (Тёмная)", "Тёмный фон + белые точки", AppThemeMode.NeuralDark, new Point(24, 240)));
@@ -92,7 +91,6 @@ namespace ZapretManager
                 Font = new Font("Segoe UI", 9.2f)
             };
 
-            // Только круглая кнопка-стрелочка без текста «Начать работу»
             btnNext = new ModernButton
             {
                 Text = "",
@@ -147,7 +145,6 @@ namespace ZapretManager
                 Tag = mode
             };
 
-            // Мини-макет интерфейса (нарисован в OnPaint без вложенных disabled-контролов)
             Panel preview = new Panel
             {
                 Location = new Point(12, 12),
@@ -159,10 +156,8 @@ namespace ZapretManager
             {
                 Graphics g = e.Graphics;
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                // Боковая панель
                 using (SolidBrush sb = new SolidBrush(pal.BgSidebar))
                     g.FillRectangle(sb, 0, 0, 54, preview.Height);
-                // Активная кнопка в сайдбаре
                 using (SolidBrush ab = new SolidBrush(pal.Accent))
                     g.FillRectangle(ab, 8, 12, 38, 8);
                 using (SolidBrush mb = new SolidBrush(pal.Border))
@@ -171,7 +166,6 @@ namespace ZapretManager
                     g.FillRectangle(mb, 8, 38, 34, 6);
                 }
 
-                // Если нейросетевая тема — рисуем мини-созвездие точек и нитей
                 if (pal.HasParticles)
                 {
                     PointF[] pts = new[]
@@ -199,7 +193,6 @@ namespace ZapretManager
                 }
                 else
                 {
-                    // Обычная карточка-макет
                     using (SolidBrush cb = new SolidBrush(pal.BgCard))
                         g.FillRectangle(cb, 64, 12, 144, 50);
                     using (Pen bp = new Pen(pal.Border))
