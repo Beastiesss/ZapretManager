@@ -42,9 +42,18 @@ namespace ZapretManager
             });
 
             btnSmartSelect = RegisterButton(Theme.CreateButton("Автоподбор лучшей стратегии", primary: true));
-            btnSmartSelect.Size = new Size(246, 38);
+            btnSmartSelect.Size = new Size(246, 36);
             btnSmartSelect.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnSmartSelect.Click += delegate { StartSmartAutoSelect(fromWizard: false); };
+
+            btnTuneParamsStub = RegisterButton(Theme.CreateButton("Подбор параметров"));
+            btnTuneParamsStub.Size = new Size(246, 26);
+            btnTuneParamsStub.Font = new Font("Segoe UI", 8.5f);
+            btnTuneParamsStub.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnTuneParamsStub.ForeColor = Theme.Current.TextMuted;
+            btnTuneParamsStub.Click += delegate { Notify("Подбор параметров ещё в разработке.", ToastKind.Info); };
+            if (sidebarTip != null)
+                sidebarTip.SetToolTip(btnTuneParamsStub, "Ещё в разработке");
 
             FlowLayoutPanel actionRow = new FlowLayoutPanel
             {
@@ -95,10 +104,13 @@ namespace ZapretManager
             heroCard.Controls.Add(lblHeroStatus);
             heroCard.Controls.Add(lblHeroDetail);
             heroCard.Controls.Add(btnSmartSelect);
+            heroCard.Controls.Add(btnTuneParamsStub);
             heroCard.Controls.Add(actionRow);
             heroCard.Resize += delegate
             {
-                btnSmartSelect.Location = new Point(heroCard.ClientSize.Width - btnSmartSelect.Width - 16, 18);
+                int rx = heroCard.ClientSize.Width - btnSmartSelect.Width - 16;
+                btnSmartSelect.Location = new Point(rx, 12);
+                btnTuneParamsStub.Location = new Point(rx, 52);
                 actionRow.Width = heroCard.ClientSize.Width - 28;
             };
 
@@ -155,13 +167,14 @@ namespace ZapretManager
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 1,
-                RowCount = 4,
+                RowCount = 5,
                 Margin = new Padding(0)
             };
             rightCol.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            rightCol.RowStyles.Add(new RowStyle(SizeType.Absolute, 118f));
-            rightCol.RowStyles.Add(new RowStyle(SizeType.Absolute, 118f));
-            rightCol.RowStyles.Add(new RowStyle(SizeType.Absolute, 118f));
+            rightCol.RowStyles.Add(new RowStyle(SizeType.Absolute, 110f));
+            rightCol.RowStyles.Add(new RowStyle(SizeType.Absolute, 110f));
+            rightCol.RowStyles.Add(new RowStyle(SizeType.Absolute, 110f));
+            rightCol.RowStyles.Add(new RowStyle(SizeType.Absolute, 110f));
             rightCol.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
             Panel fakeCard = RegisterCard(Theme.CreateCard(12));
@@ -319,7 +332,7 @@ namespace ZapretManager
 
             Panel ytWsCard = RegisterCard(Theme.CreateCard(12));
             ytWsCard.Dock = DockStyle.Fill;
-            ytWsCard.Margin = new Padding(0);
+            ytWsCard.Margin = new Padding(0, 0, 0, 8);
             Label lblYtWsTitle = RegisterPrimary(new Label { Text = "YouTube WS", Font = new Font("Segoe UI Semibold", 9.8f), Location = new Point(12, 8), AutoSize = true });
             ytWsCard.Controls.Add(lblYtWsTitle);
             ytWsCard.Controls.Add(new HelpBadgeControl(
@@ -373,10 +386,59 @@ namespace ZapretManager
                 lblYoutubeWsStatus.Width = cw;
             };
 
+            Panel dnsCard = RegisterCard(Theme.CreateCard(12));
+            dnsCard.Dock = DockStyle.Fill;
+            dnsCard.Margin = new Padding(0);
+            Label lblDnsTitle = RegisterPrimary(new Label { Text = "DNS-сервер", Font = new Font("Segoe UI Semibold", 9.8f), Location = new Point(12, 8), AutoSize = true });
+            dnsCard.Controls.Add(lblDnsTitle);
+            dnsCard.Controls.Add(new HelpBadgeControl(
+                "DNS-сервер",
+                "Переключает DNS-сервер активного сетевого адаптера Windows (Ethernet / Wi-Fi) и очищает кэш DNS.\n\nПомогает, если провайдер блокирует разрешение доменов (ошибка «Этот хост неизвестен»). Выберите провайдера и нажмите «Применить», а «Сбросить» вернёт режим «Авто (DHCP)».")
+            {
+                Location = new Point(lblDnsTitle.Left + lblDnsTitle.PreferredSize.Width + 8, lblDnsTitle.Top - 1)
+            });
+            cmbDnsPreset = new ComboBox { Location = new Point(12, 34), Width = 230, DropDownStyle = ComboBoxStyle.DropDownList };
+            foreach (DnsPreset pr in DnsManager.Presets)
+                cmbDnsPreset.Items.Add(pr.IsAuto ? pr.Name : (pr.Name + " (" + pr.Primary + ")"));
+            if (cmbDnsPreset.Items.Count > 0) cmbDnsPreset.SelectedIndex = 0;
+            cmbDnsPreset.SelectedIndexChanged += delegate { if (!suppressSettingEvents) UpdateFilterApplyButtons(); };
+            inputControls.Add(cmbDnsPreset);
+            dnsCard.Controls.Add(cmbDnsPreset);
+            lblDnsStatus = RegisterSecondary(new Label
+            {
+                Text = "Текущий DNS: …",
+                Location = new Point(12, 70),
+                Size = new Size(240, 20),
+                Font = new Font("Segoe UI", 8.5f),
+                AutoEllipsis = true
+            });
+            dnsCard.Controls.Add(lblDnsStatus);
+            btnDnsApply = RegisterButton(Theme.CreateButton("Применить", primary: true));
+            btnDnsApply.Location = new Point(252, 34);
+            btnDnsApply.Size = new Size(106, 28);
+            btnDnsApply.Enabled = false;
+            btnDnsApply.Click += delegate { ApplyDnsFromCard(); };
+            dnsCard.Controls.Add(btnDnsApply);
+            btnDnsReset = RegisterButton(Theme.CreateButton("Сбросить"));
+            btnDnsReset.Location = new Point(252, 66);
+            btnDnsReset.Size = new Size(106, 28);
+            btnDnsReset.Click += delegate { ResetDnsFromCard(); };
+            dnsCard.Controls.Add(btnDnsReset);
+            dnsCard.Resize += delegate
+            {
+                int btnX = Math.Max(252, dnsCard.ClientSize.Width - btnDnsApply.Width - 14);
+                btnDnsApply.Location = new Point(btnX, 34);
+                btnDnsReset.Location = new Point(btnX, 66);
+                int cw = Math.Max(180, btnX - 12 - 12);
+                cmbDnsPreset.Width = cw;
+                lblDnsStatus.Width = cw;
+            };
+
             rightCol.Controls.Add(fakeCard, 0, 0);
             rightCol.Controls.Add(gameCard, 0, 1);
             rightCol.Controls.Add(ipsetCard, 0, 2);
             rightCol.Controls.Add(ytWsCard, 0, 3);
+            rightCol.Controls.Add(dnsCard, 0, 4);
 
             grid.Controls.Add(stratCard, 0, 0);
             grid.Controls.Add(rightCol, 1, 0);
@@ -468,6 +530,82 @@ namespace ZapretManager
             bool wsDirty = isV2 && curWs >= 0 && curWs != savedYoutubeWsIndex;
             if (btnYoutubeWsApply != null) btnYoutubeWsApply.Enabled = wsDirty;
             if (btnYoutubeWsReset != null) btnYoutubeWsReset.Enabled = isV2;
+
+            int curDns = cmbDnsPreset != null ? cmbDnsPreset.SelectedIndex : 0;
+            bool dnsDirty = curDns >= 0 && curDns != savedDnsIndex;
+            if (btnDnsApply != null) btnDnsApply.Enabled = dnsDirty;
+            if (btnDnsReset != null) btnDnsReset.Enabled = true;
+        }
+
+        void RefreshDnsCardState()
+        {
+            string detectedId;
+            string summary = DnsManager.GetCurrentDnsSummary(out detectedId);
+            int idx = 0;
+            for (int i = 0; i < DnsManager.Presets.Length; i++)
+            {
+                if (string.Equals(DnsManager.Presets[i].Id, detectedId, StringComparison.OrdinalIgnoreCase))
+                {
+                    idx = i;
+                    break;
+                }
+            }
+            savedDnsIndex = idx;
+            bool prevSuppress = suppressSettingEvents;
+            suppressSettingEvents = true;
+            try
+            {
+                if (cmbDnsPreset != null && idx >= 0 && idx < cmbDnsPreset.Items.Count)
+                    cmbDnsPreset.SelectedIndex = idx;
+                if (lblDnsStatus != null)
+                    lblDnsStatus.Text = "Сейчас: " + summary;
+            }
+            finally
+            {
+                suppressSettingEvents = prevSuppress;
+            }
+            UpdateFilterApplyButtons();
+        }
+
+        void ApplyDnsFromCard()
+        {
+            if (cmbDnsPreset == null || cmbDnsPreset.SelectedIndex < 0 || cmbDnsPreset.SelectedIndex >= DnsManager.Presets.Length)
+                return;
+            DnsPreset chosen = DnsManager.Presets[cmbDnsPreset.SelectedIndex];
+            if (btnDnsApply != null) btnDnsApply.Enabled = false;
+            if (btnDnsReset != null) btnDnsReset.Enabled = false;
+            SetStatusText("Применение DNS: " + chosen.Name + "…");
+            Task.Run(delegate
+            {
+                string msg;
+                bool ok = DnsManager.ApplyPreset(chosen, out msg);
+                BeginUi(delegate
+                {
+                    RefreshDnsCardState();
+                    SetStatusText(ok ? "DNS обновлён" : "Ошибка настройки DNS");
+                    if (ok) FlashApplySuccess(btnDnsApply);
+                    Notify(msg, ok ? ToastKind.Success : ToastKind.Warning);
+                });
+            });
+        }
+
+        void ResetDnsFromCard()
+        {
+            DnsPreset autoPreset = DnsManager.Presets[0];
+            if (btnDnsApply != null) btnDnsApply.Enabled = false;
+            if (btnDnsReset != null) btnDnsReset.Enabled = false;
+            SetStatusText("Сброс DNS на Авто (DHCP)…");
+            Task.Run(delegate
+            {
+                string msg;
+                bool ok = DnsManager.ApplyPreset(autoPreset, out msg);
+                BeginUi(delegate
+                {
+                    RefreshDnsCardState();
+                    SetStatusText(ok ? "DNS сброшен на Авто" : "Ошибка сброса DNS");
+                    Notify(msg, ok ? ToastKind.Success : ToastKind.Warning);
+                });
+            });
         }
 
         void FlashApplySuccess(Button btn, string flashText = "✓ Применено", string revertText = "Применить")

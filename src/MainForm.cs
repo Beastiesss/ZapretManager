@@ -95,6 +95,9 @@ namespace ZapretManager
         ComboBox cmbYoutubeWs;
         Button btnYoutubeWsApply, btnYoutubeWsReset;
         Label lblYoutubeWsStatus;
+        ComboBox cmbDnsPreset;
+        Button btnDnsApply, btnDnsReset, btnTuneParamsStub;
+        Label lblDnsStatus;
         string savedFakeDiscord = "";
         string savedFakeGame = "";
         string savedGameMode = "disabled";
@@ -102,6 +105,7 @@ namespace ZapretManager
         string savedGameUdp = "1024-65535";
         int savedIpsetIndex = 1;
         int savedYoutubeWsIndex = 2;
+        int savedDnsIndex = 0;
 
         Panel pageProbe;
         ListView lvProbe;
@@ -149,7 +153,7 @@ namespace ZapretManager
         readonly HashSet<string> selectedConflictKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         readonly HashSet<string> knownConflictKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         bool conflictsIgnoredThisSession;
-        Button btnSvcDiag, btnSvcTests, btnSvcHosts, btnSvcDns, btnSvcRestartDiscord, btnSvcCache;
+        Button btnSvcDiag, btnSvcTests, btnSvcHosts, btnSvcRestartDiscord, btnSvcCache;
         Button btnProfileExport, btnProfileImport;
 
         Panel pageSettings;
@@ -853,6 +857,14 @@ namespace ZapretManager
 
             if (lblCurrentThemeName != null)
                 lblCurrentThemeName.Text = "Текущая: " + ThemeDisplayName(p.Mode);
+            if (btnTuneParamsStub != null)
+            {
+                btnTuneParamsStub.BackColor = p.BgInput;
+                btnTuneParamsStub.ForeColor = p.TextMuted;
+                btnTuneParamsStub.FlatAppearance.BorderColor = p.Border;
+                btnTuneParamsStub.FlatAppearance.MouseOverBackColor = p.BgInput;
+                btnTuneParamsStub.FlatAppearance.MouseDownBackColor = p.BgInput;
+            }
 
             if (p.HasParticles)
             {
@@ -982,6 +994,7 @@ namespace ZapretManager
                     if (lblYoutubeWsStatus != null)
                         lblYoutubeWsStatus.Text = "Версия Zapret не выбрана";
                 }
+                RefreshDnsCardState();
                 UpdateFilterApplyButtons();
 
                 chkProbeAuto.Checked = Settings.GetBool("ProbeEvery5Min", false);
