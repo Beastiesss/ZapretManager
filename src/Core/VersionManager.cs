@@ -38,6 +38,8 @@ namespace ZapretManager
         public string HtmlUrl;
         public string ZipDownloadUrl;
         public string ZipFileName;
+        public string ExpectedSha256;
+        public long ExpectedSize;
         public DateTime PublishedAt;
     }
 
@@ -305,58 +307,61 @@ namespace ZapretManager
 
         public static async Task<GitHubReleaseInfo> GetLatestReleaseAsync(CancellationToken token = default)
         {
-            using (HttpClientHandler handler = new HttpClientHandler { UseProxy = false, AllowAutoRedirect = true })
-            using (HttpClient client = new HttpClient(handler))
+            string json = await GitHubApiHelper.GetCachedJsonAsync(
+                Zapret.LatestReleaseApiUrl,
+                "flowseal_latest",
+                "ZapretManager/" + SelfUpdater.CurrentVersion,
+                token).ConfigureAwait(false);
+
+            using (JsonDocument doc = JsonDocument.Parse(json))
             {
-                client.Timeout = TimeSpan.FromSeconds(15);
-                client.DefaultRequestHeaders.UserAgent.ParseAdd("ZapretManager/2.0");
-                client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+                JsonElement root = doc.RootElement;
+                string tag = root.TryGetProperty("tag_name", out JsonElement tEl) ? (tEl.GetString() ?? "") : "";
+                string htmlUrl = root.TryGetProperty("html_url", out JsonElement hEl) ? (hEl.GetString() ?? Zapret.DownloadUrl) : Zapret.DownloadUrl;
+                string zipball = root.TryGetProperty("zipball_url", out JsonElement zbEl) ? (zbEl.GetString() ?? "") : "";
+                DateTime pub = DateTime.MinValue;
+                if (root.TryGetProperty("published_at", out JsonElement pEl))
+                    DateTime.TryParse(pEl.GetString(), out pub);
 
-                string json = await client.GetStringAsync(Zapret.LatestReleaseApiUrl, token).ConfigureAwait(false);
-                using (JsonDocument doc = JsonDocument.Parse(json))
+                string zipUrl = null;
+                string zipName = null;
+                string sha256 = null;
+                long expectedSize = 0;
+                if (root.TryGetProperty("assets", out JsonElement assets) && assets.ValueKind == JsonValueKind.Array)
                 {
-                    JsonElement root = doc.RootElement;
-                    string tag = root.TryGetProperty("tag_name", out JsonElement tEl) ? (tEl.GetString() ?? "") : "";
-                    string htmlUrl = root.TryGetProperty("html_url", out JsonElement hEl) ? (hEl.GetString() ?? Zapret.DownloadUrl) : Zapret.DownloadUrl;
-                    string zipball = root.TryGetProperty("zipball_url", out JsonElement zbEl) ? (zbEl.GetString() ?? "") : "";
-                    DateTime pub = DateTime.MinValue;
-                    if (root.TryGetProperty("published_at", out JsonElement pEl))
-                        DateTime.TryParse(pEl.GetString(), out pub);
-
-                    string zipUrl = null;
-                    string zipName = null;
-                    if (root.TryGetProperty("assets", out JsonElement assets) && assets.ValueKind == JsonValueKind.Array)
+                    foreach (JsonElement a in assets.EnumerateArray())
                     {
-                        foreach (JsonElement a in assets.EnumerateArray())
+                        string name = a.TryGetProperty("name", out JsonElement nEl) ? (nEl.GetString() ?? "") : "";
+                        string dl = a.TryGetProperty("browser_download_url", out JsonElement dEl) ? (dEl.GetString() ?? "") : "";
+                        if (name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(dl))
                         {
-                            string name = a.TryGetProperty("name", out JsonElement nEl) ? (nEl.GetString() ?? "") : "";
-                            string dl = a.TryGetProperty("browser_download_url", out JsonElement dEl) ? (dEl.GetString() ?? "") : "";
-                            if (name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(dl))
-                            {
-                                zipUrl = dl;
-                                zipName = name;
-                                if (name.IndexOf("zapret", StringComparison.OrdinalIgnoreCase) >= 0)
-                                    break;
-                            }
+                            zipUrl = dl;
+                            zipName = name;
+                            sha256 = GitHubApiHelper.ExtractSha256(a);
+                            expectedSize = GitHubApiHelper.ExtractSize(a);
+                            if (name.IndexOf("zapret", StringComparison.OrdinalIgnoreCase) >= 0)
+                                break;
                         }
                     }
-
-                    if (string.IsNullOrEmpty(zipUrl) && !string.IsNullOrEmpty(zipball))
-                    {
-                        zipUrl = zipball;
-                        zipName = "zapret-" + tag + ".zip";
-                    }
-
-                    return new GitHubReleaseInfo
-                    {
-                        TagName = tag,
-                        CleanVersion = tag.TrimStart('v', 'V').Trim(),
-                        HtmlUrl = htmlUrl,
-                        ZipDownloadUrl = zipUrl,
-                        ZipFileName = zipName ?? ("zapret-" + tag + ".zip"),
-                        PublishedAt = pub
-                    };
                 }
+
+                if (string.IsNullOrEmpty(zipUrl) && !string.IsNullOrEmpty(zipball))
+                {
+                    zipUrl = zipball;
+                    zipName = "zapret-" + tag + ".zip";
+                }
+
+                return new GitHubReleaseInfo
+                {
+                    TagName = tag,
+                    CleanVersion = tag.TrimStart('v', 'V').Trim(),
+                    HtmlUrl = htmlUrl,
+                    ZipDownloadUrl = zipUrl,
+                    ZipFileName = zipName ?? ("zapret-" + tag + ".zip"),
+                    ExpectedSha256 = sha256,
+                    ExpectedSize = expectedSize,
+                    PublishedAt = pub
+                };
             }
         }
 
@@ -405,6 +410,8 @@ namespace ZapretManager
                 }
 
                 if (progress != null) progress.Report(100);
+                if (status != null) status("Проверка целостности и SHA-256…");
+                GitHubApiHelper.VerifyDownloadedZip(tempZip, rel.ExpectedSha256, rel.ExpectedSize, requireManagerBinaries: false);
                 ZapretVersionInfo installed = ImportFromArchive(tempZip, status);
                 SelectVersion(installed);
                 Log.Write("Автообновление завершено: установлена версия " + installed.Version, LogKind.Ok);
