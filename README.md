@@ -1,6 +1,10 @@
 # Zapret Manager v2.2.0
 
-### Независимая графическая оболочка ([.NET 8](https://dotnet.microsoft.com/en-us/download/dotnet/8.0)) для [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube).
+### Независимая графическая оболочка ([.NET Desktop Runtime 8](https://dotnet.microsoft.com/en-us/download/dotnet/8.0)) для [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube).
+
+[![Release](https://img.shields.io/github/v/release/Beastiesss/ZapretManager?style=flat-square&label=Версия&color=6366F1)](https://github.com/Beastiesss/ZapretManager/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/Beastiesss/ZapretManager/total?style=flat-square&label=Скачиваний&color=22C55E)](https://github.com/Beastiesss/ZapretManager/releases)
+![.NET 8](https://img.shields.io/badge/.NET-8.0-512BD4?style=flat-square)
 
 > [!IMPORTANT]
 > Репозиторий и релиз **не содержат** бинарных файлов `zapret` (`winws.exe`, `WinDivert`, списков и `.bat`-стратегий). При первом запуске вы можете скачать актуальный релиз [Flowseal](https://github.com/Flowseal/zapret-discord-youtube/releases) в 1 клик через встроенное **Автообновление с GitHub** либо импортировать заранее скачанный архив `.zip` / `.rar` / `.7z` или папку.
@@ -63,6 +67,7 @@
 
 1. Скачайте **[ZapretManager](https://github.com/Beastiesss/ZapretManager/releases)** и распакуйте в любую папку.
 2. Для работы нужен [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/en-us/download/dotnet/8.0).
+   Прямая ссылка на скачивание: [.NET Desktop Runtime 8.0.34 Win x64](https://dotnet.microsoft.com/en-us/download/dotnet/thank-you/runtime-desktop-8.0.34-windows-x64-installer).
 3. Запустите `ZapretManager.exe` (от имени администратора для запуска `winws.exe` и управления службой Windows).
 4. В разделе «Версии Zapret» нажмите **«Автообновление с GitHub»** или скачайте вручную с [релизов Flowseal](https://github.com/Flowseal/zapret-discord-youtube/releases) и нажмите **«Добавить версию»**.
 
