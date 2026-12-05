@@ -31,6 +31,11 @@ namespace ZapretManager
         public string Detail;
     }
 
+    public sealed class IsolatedPortExhaustedException : IOException
+    {
+        public IsolatedPortExhaustedException(string message) : base(message) { }
+    }
+
     public static class NetworkProbe
     {
         static List<ProbeTarget> LoadAll()
@@ -211,13 +216,127 @@ namespace ZapretManager
             return item;
         }
 
-        // Быстрый изолированный прогон по выбранным целям с привязкой сокетов к локальному диапазону портов
+        static HashSet<int> GetBusyTcpPorts()
+        {
+            HashSet<int> busy = new HashSet<int>();
+            try
+            {
+                IPGlobalProperties props = IPGlobalProperties.GetIPGlobalProperties();
+                foreach (IPEndPoint ep in props.GetActiveTcpListeners())
+                    busy.Add(ep.Port);
+                foreach (TcpConnectionInformation conn in props.GetActiveTcpConnections())
+                    busy.Add(conn.LocalEndPoint.Port);
+            }
+            catch { }
+            return busy;
+        }
+
+        /// <summary>
+        /// Проверяет, действительно ли локальный TCP-порт свободен и доступен для Bind
+        /// (учитывает активные соединения, слушателей и зарезервированные диапазоны Hyper-V / WSL).
+        /// </summary>
+        public static bool IsTcpPortAvailable(int port, HashSet<int> busyPorts = null)
+        {
+            if (port < 1024 || port > 65535) return false;
+            if (busyPorts != null && busyPorts.Contains(port)) return false;
+            try
+            {
+                using (Socket s = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))
+                {
+                    s.ExclusiveAddressUse = true;
+                    s.Bind(new IPEndPoint(IPAddress.Any, port));
+                    return true;
+                }
+            }
+            catch (SocketException) { return false; }
+            catch { return false; }
+        }
+
+        /// <summary>
+        /// Проверяет, что в диапазоне [portStart..portEnd] есть минимум minFreeRequired свободных портов.
+        /// </summary>
+        public static bool HasEnoughFreePorts(int portStart, int portEnd, int minFreeRequired = 16)
+        {
+            if (portStart < 1024 || portEnd > 65535 || portEnd < portStart) return false;
+            HashSet<int> busy = GetBusyTcpPorts();
+            int free = 0;
+            for (int p = portStart; p <= portEnd; p++)
+            {
+                if (IsTcpPortAvailable(p, busy))
+                {
+                    free++;
+                    if (free >= minFreeRequired) return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Ищет свободный непрерывный диапазон локальных TCP-портов длиной blockSize,
+        /// проверяя реальную доступность Bind (включая исключения Hyper-V/WSL).
+        /// В случае занятости preferredStart последовательно ищет следующий свободный диапазон.
+        /// </summary>
+        public static (int Start, int End) FindFreePortRange(
+            int blockSize = 100, int preferredStart = 58200, int minFreeRequired = 24, int excludeStart = -1)
+        {
+            const int MinPort = 49200;
+            const int MaxPort = 65000;
+            blockSize = Math.Max(20, Math.Min(500, blockSize));
+            minFreeRequired = Math.Max(8, Math.Min(blockSize, minFreeRequired));
+
+            HashSet<int> busy = GetBusyTcpPorts();
+            List<int> starts = new List<int>();
+            if (preferredStart >= MinPort && preferredStart + blockSize - 1 <= MaxPort && preferredStart != excludeStart)
+                starts.Add(preferredStart);
+
+            for (int s = 58200; s + blockSize - 1 <= MaxPort; s += blockSize)
+            {
+                if (s != excludeStart && !starts.Contains(s)) starts.Add(s);
+            }
+            for (int s = MinPort; s < 58200; s += blockSize)
+            {
+                if (s != excludeStart && !starts.Contains(s)) starts.Add(s);
+            }
+
+            int bestStart = -1;
+            int bestFree = 0;
+            foreach (int start in starts)
+            {
+                int end = start + blockSize - 1;
+                int free = 0;
+                for (int p = start; p <= end; p++)
+                {
+                    if (IsTcpPortAvailable(p, busy))
+                    {
+                        free++;
+                        if (free >= minFreeRequired)
+                            return (start, end);
+                    }
+                }
+                if (free > bestFree)
+                {
+                    bestFree = free;
+                    bestStart = start;
+                }
+            }
+
+            if (bestStart >= MinPort && bestFree > 0)
+                return (bestStart, bestStart + blockSize - 1);
+
+            throw new IsolatedPortExhaustedException("Не удалось найти свободный диапазон локальных TCP-портов для изолированного тестирования.");
+        }
+
+        // Быстрый изолированный прогон по выбранным целям с привязкой сокетов строго к локальному диапазону портов
         // [portStart..portEnd], чтобы трафик шёл исключительно через тестовый winws.exe и не затрагивал основную сеть.
+        // При исчерпании свободных портов выбрасывает IsolatedPortExhaustedException вместо выбора случайного порта ОС.
         public static async Task<List<ProbeResult>> QuickIsolatedAsync(
             IList<ProbeTarget> targets, int portStart, int portEnd, CancellationToken token)
         {
             List<ProbeResult> results = new List<ProbeResult>();
+            HashSet<int> busySnapshot = GetBusyTcpPorts();
             int nextPort = portStart - 1;
+            int portExhausted = 0;
+
             using (SocketsHttpHandler handler = new SocketsHttpHandler())
             {
                 handler.UseProxy = false;
@@ -234,6 +353,7 @@ namespace ZapretManager
                         for (int attempt = 0; attempt < span; attempt++)
                         {
                             int candidate = portStart + (Interlocked.Increment(ref nextPort) - portStart) % span;
+                            if (busySnapshot.Contains(candidate)) continue;
                             try
                             {
                                 socket.Bind(new IPEndPoint(IPAddress.Any, candidate));
@@ -243,7 +363,26 @@ namespace ZapretManager
                             catch (SocketException) { }
                         }
                         if (!bound)
-                            socket.Bind(new IPEndPoint(IPAddress.Any, 0));
+                        {
+                            // Повторный проход по всему диапазону без фильтрации по снимку (порт мог освободиться)
+                            for (int attempt = 0; attempt < span; attempt++)
+                            {
+                                int candidate = portStart + (Interlocked.Increment(ref nextPort) - portStart) % span;
+                                try
+                                {
+                                    socket.Bind(new IPEndPoint(IPAddress.Any, candidate));
+                                    bound = true;
+                                    break;
+                                }
+                                catch (SocketException) { }
+                            }
+                        }
+                        if (!bound)
+                        {
+                            Interlocked.Exchange(ref portExhausted, 1);
+                            throw new IsolatedPortExhaustedException(
+                                string.Format("Нет свободных локальных портов в диапазоне {0}–{1}.", portStart, portEnd));
+                        }
 
                         IPAddress[] addrs = await Dns.GetHostAddressesAsync(context.DnsEndPoint.Host, ct).ConfigureAwait(false);
                         IPAddress targetIp = null;
@@ -287,6 +426,11 @@ namespace ZapretManager
                     catch (OperationCanceledException) { }
                 }
             }
+
+            if (Volatile.Read(ref portExhausted) != 0)
+                throw new IsolatedPortExhaustedException(
+                    string.Format("Диапазон портов {0}–{1} исчерпан во время изолированного теста.", portStart, portEnd));
+
             return results;
         }
 

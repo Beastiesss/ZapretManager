@@ -3312,8 +3312,7 @@ namespace ZapretManager
                 List<string> candidates = StrategyStats.SortStrategies(Zapret.Strategies());
                 List<ProbeTarget> keyTargets = KeyTargets();
                 string bestFound = null;
-                const int PortStart = 58200;
-                const int PortEnd = 58299;
+                IsolatedPortSlot portSlot = new IsolatedPortSlot();
 
                 try
                 {
@@ -3323,15 +3322,11 @@ namespace ZapretManager
                         if (string.Equals(name, active, StringComparison.OrdinalIgnoreCase)) continue;
                         if (tried++ >= 8) break; // проверяем до 8 лучших кандидатов, чтобы не затягивать
 
-                        Process proc = null;
                         try
                         {
-                            proc = Zapret.StartIsolatedTestProcess(name, PortStart, PortEnd);
-                            if (proc == null) continue;
-                            await Task.Delay(650).ConfigureAwait(false);
-                            if (proc.HasExited) continue;
-
-                            List<ProbeResult> res = await NetworkProbe.QuickIsolatedAsync(keyTargets, PortStart, PortEnd, CancellationToken.None).ConfigureAwait(false);
+                            var probe = await RunIsolatedStrategyProbeAsync(name, keyTargets, portSlot, 650, CancellationToken.None).ConfigureAwait(false);
+                            if (probe.Results == null) continue;
+                            List<ProbeResult> res = probe.Results;
                             int dcOk = 0, dcTot = 0, ytOk = 0, ytTot = 0;
                             long sumMs = 0; int msCnt = 0;
                             foreach (ProbeResult r in res)
@@ -3354,14 +3349,6 @@ namespace ZapretManager
                             }
                         }
                         catch { }
-                        finally
-                        {
-                            if (proc != null)
-                            {
-                                try { if (!proc.HasExited) proc.Kill(); } catch { }
-                                finally { proc.Dispose(); }
-                            }
-                        }
                     }
                 }
                 finally
@@ -3397,6 +3384,83 @@ namespace ZapretManager
         // =================================================================
         // Smart Auto-Select / Изолированное сравнение стратегий (БЕЗ разрыва сети!)
         // =================================================================
+        sealed class IsolatedPortSlot
+        {
+            public int Start;
+            public int End;
+        }
+
+        static async Task<(List<ProbeResult> Results, string FailedState)> RunIsolatedStrategyProbeAsync(
+            string strategy,
+            IList<ProbeTarget> targets,
+            IsolatedPortSlot portSlot,
+            int startupDelayMs,
+            CancellationToken token)
+        {
+            const int BlockSize = 100;
+            const int DefaultStart = 58200;
+            const int MaxPortRetries = 3;
+
+            int minFree = Math.Max(16, targets.Count * 2);
+
+            for (int attempt = 0; attempt < MaxPortRetries; attempt++)
+            {
+                token.ThrowIfCancellationRequested();
+
+                // Проверяем доступность текущего диапазона перед запуском winws;
+                // если не выбран или занят — ищем новый свободный диапазон портов.
+                if (portSlot.Start <= 0 || !NetworkProbe.HasEnoughFreePorts(portSlot.Start, portSlot.End, minFree))
+                {
+                    int prevStart = portSlot.Start;
+                    int preferred = prevStart > 0 ? prevStart + BlockSize : DefaultStart;
+                    var range = NetworkProbe.FindFreePortRange(BlockSize, preferred, minFree, excludeStart: prevStart);
+                    portSlot.Start = range.Start;
+                    portSlot.End = range.End;
+                    if (prevStart > 0 || range.Start != DefaultStart)
+                    {
+                        Log.Write(string.Format("Изолированный тест: выбран свободный диапазон портов {0}–{1}.",
+                            portSlot.Start, portSlot.End), LogKind.Info);
+                    }
+                }
+
+                Process testProc = null;
+                try
+                {
+                    testProc = Zapret.StartIsolatedTestProcess(strategy, portSlot.Start, portSlot.End);
+                    if (testProc == null)
+                        return (null, "не запустился");
+
+                    await Task.Delay(startupDelayMs, token).ConfigureAwait(false);
+                    if (testProc.HasExited)
+                        return (null, "завершился с ошибкой");
+
+                    List<ProbeResult> res = await NetworkProbe.QuickIsolatedAsync(targets, portSlot.Start, portSlot.End, token).ConfigureAwait(false);
+                    return (res, null);
+                }
+                catch (IsolatedPortExhaustedException)
+                {
+                    // Во время теста порты в текущем диапазоне оказались заняты —
+                    // принудительно сбрасываем диапазон и ищем новый свободный на следующей итерации.
+                    int exhaustedStart = portSlot.Start;
+                    var nextRange = NetworkProbe.FindFreePortRange(BlockSize, exhaustedStart + BlockSize, minFree, excludeStart: exhaustedStart);
+                    portSlot.Start = nextRange.Start;
+                    portSlot.End = nextRange.End;
+                    Log.Write(string.Format("Порты {0}–{1} заняты при тесте «{2}» — повтор на новом диапазоне {3}–{4}.",
+                        exhaustedStart, exhaustedStart + BlockSize - 1, strategy, portSlot.Start, portSlot.End), LogKind.Warn);
+                }
+                finally
+                {
+                    if (testProc != null)
+                    {
+                        try { if (!testProc.HasExited) testProc.Kill(); } catch { }
+                        finally { testProc.Dispose(); }
+                    }
+                }
+            }
+
+            return (null, "порты заняты");
+        }
+
         void StartSmartAutoSelect(bool fromWizard)
         {
             if (busy || compareCts != null) return;
@@ -3446,13 +3510,11 @@ namespace ZapretManager
             lvStrategies.EndUpdate();
             SetStatusText("Подбор стратегии…");
 
-            const int PortStart = 58200;
-            const int PortEnd = 58299;
-
             Task.Run(async delegate
             {
                 List<ProbeTarget> keyTargets = KeyTargets();
                 List<CompareRow> rows = new List<CompareRow>();
+                IsolatedPortSlot portSlot = new IsolatedPortSlot();
 
                 try
                 {
@@ -3476,28 +3538,20 @@ namespace ZapretManager
                             }
                         });
 
-                        Process testProc = null;
                         CompareRow finishedRow = null;
                         try
                         {
-                            // Запускаем изолированный winws/winws2 ТОЛЬКО для портов 58200..58299!
+                            // Запускаем изолированный winws/winws2 на проверенном свободном диапазоне портов!
                             // Активный процесс / служба пользователя НЕ останавливаются.
-                            testProc = Zapret.StartIsolatedTestProcess(name, PortStart, PortEnd);
-                            if (testProc == null)
+                            var probe = await RunIsolatedStrategyProbeAsync(name, keyTargets, portSlot, 700, token).ConfigureAwait(false);
+                            if (probe.Results == null)
                             {
-                                finishedRow = new CompareRow { Name = name, State = "не запустился" };
-                                rows.Add(finishedRow);
-                                continue;
-                            }
-                            await Task.Delay(700, token).ConfigureAwait(false);
-                            if (testProc.HasExited)
-                            {
-                                finishedRow = new CompareRow { Name = name, State = "завершился с ошибкой" };
+                                finishedRow = new CompareRow { Name = name, State = probe.FailedState ?? "не запустился" };
                                 rows.Add(finishedRow);
                                 continue;
                             }
 
-                            List<ProbeResult> res = await NetworkProbe.QuickIsolatedAsync(keyTargets, PortStart, PortEnd, token).ConfigureAwait(false);
+                            List<ProbeResult> res = probe.Results;
                             lock (compareRowDetails) compareRowDetails[name] = res;
 
                             int okCount = 0, dcCnt = 0, dcTot = 0, ytCnt = 0, ytTot = 0;
@@ -3541,12 +3595,6 @@ namespace ZapretManager
                         }
                         finally
                         {
-                            // Останавливаем ТОЛЬКО изолированный тестовый PID
-                            if (testProc != null)
-                            {
-                                try { if (!testProc.HasExited) testProc.Kill(); } catch { }
-                                finally { testProc.Dispose(); }
-                            }
                             if (finishedRow != null)
                             {
                                 CompareRow rSnap = finishedRow;
