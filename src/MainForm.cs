@@ -149,8 +149,10 @@ namespace ZapretManager
         Button btnSvcInstall, btnSvcRestart, btnSvcStop, btnSvcRemove, btnSvcRefresh;
         Label lblConflictsStatus;
         FlowLayoutPanel conflictsChipsPanel;
-        Button btnConflictsScan, btnConflictsUnload, btnConflictsIgnore;
+        Button btnConflictsScan, btnConflictsUnloadSelected, btnConflictsUnload, btnConflictsIgnore;
         List<ConflictItem> lastConflicts = new List<ConflictItem>();
+        readonly HashSet<string> selectedConflictKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        readonly HashSet<string> knownConflictKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         bool conflictsIgnoredThisSession;
         Button btnSvcDiag, btnSvcTests, btnSvcHosts, btnSvcRestartDiscord, btnSvcCache;
         Button btnProfileExport, btnProfileImport;
@@ -1617,7 +1619,7 @@ namespace ZapretManager
             Panel spacerConf = new Panel { Dock = DockStyle.Top, Height = 12 };
             Panel cardConf = RegisterCard(Theme.CreateCard(14));
             cardConf.Dock = DockStyle.Top;
-            cardConf.Height = 156;
+            cardConf.Height = 160;
             cardConf.Controls.Add(RegisterPrimary(new Label { Text = "Конфликты и сторонние сервисы (VPN / GoodbyeDPI / Прокси)", Font = new Font("Segoe UI Semibold", 10.2f), Location = new Point(14, 12), AutoSize = true }));
             lblConflictsStatus = RegisterSecondary(new Label
             {
@@ -1629,10 +1631,10 @@ namespace ZapretManager
             conflictsChipsPanel = new FlowLayoutPanel
             {
                 Location = new Point(14, 62),
-                Size = new Size(740, 36),
+                Size = new Size(740, 40),
                 BackColor = Color.Transparent,
                 WrapContents = true,
-                AutoScroll = false,
+                AutoScroll = true,
                 Visible = false
             };
             cardConf.Controls.Add(lblConflictsStatus);
@@ -1645,19 +1647,25 @@ namespace ZapretManager
             };
 
             btnConflictsScan = RegisterButton(Theme.CreateButton("Проверить конфликты"));
-            btnConflictsScan.Location = new Point(14, 108);
-            btnConflictsScan.Size = new Size(176, 32);
+            btnConflictsScan.Location = new Point(14, 112);
+            btnConflictsScan.Size = new Size(166, 32);
             btnConflictsScan.Click += delegate { ScanConflictsAsync(showToast: true); };
 
-            btnConflictsUnload = RegisterButton(Theme.CreateButton("Выгрузить сторонние сервисы", primary: true));
-            btnConflictsUnload.Location = new Point(198, 108);
-            btnConflictsUnload.Size = new Size(226, 32);
+            btnConflictsUnloadSelected = RegisterButton(Theme.CreateButton("Выгрузить выбранные", primary: true));
+            btnConflictsUnloadSelected.Location = new Point(188, 112);
+            btnConflictsUnloadSelected.Size = new Size(192, 32);
+            btnConflictsUnloadSelected.Enabled = false;
+            btnConflictsUnloadSelected.Click += delegate { UnloadSelectedConflictsAsync(); };
+
+            btnConflictsUnload = RegisterButton(Theme.CreateButton("Выгрузить все"));
+            btnConflictsUnload.Location = new Point(388, 112);
+            btnConflictsUnload.Size = new Size(134, 32);
             btnConflictsUnload.Enabled = false;
             btnConflictsUnload.Click += delegate { UnloadConflictsAsync(); };
 
             btnConflictsIgnore = RegisterButton(Theme.CreateButton("Игнорировать"));
-            btnConflictsIgnore.Location = new Point(432, 108);
-            btnConflictsIgnore.Size = new Size(126, 32);
+            btnConflictsIgnore.Location = new Point(530, 112);
+            btnConflictsIgnore.Size = new Size(124, 32);
             btnConflictsIgnore.Enabled = false;
             btnConflictsIgnore.Click += delegate
             {
@@ -1667,6 +1675,7 @@ namespace ZapretManager
             };
 
             cardConf.Controls.Add(btnConflictsScan);
+            cardConf.Controls.Add(btnConflictsUnloadSelected);
             cardConf.Controls.Add(btnConflictsUnload);
             cardConf.Controls.Add(btnConflictsIgnore);
 
@@ -4181,11 +4190,44 @@ namespace ZapretManager
             return AppIcons.RenderGlyph(kind, 16, Theme.Current.Warning);
         }
 
+        void UpdateConflictActionButtons()
+        {
+            int total = lastConflicts.Count;
+            int selected = 0;
+            foreach (ConflictItem it in lastConflicts)
+            {
+                if (selectedConflictKeys.Contains(it.Key)) selected++;
+            }
+
+            if (btnConflictsUnloadSelected != null)
+            {
+                btnConflictsUnloadSelected.Enabled = selected > 0;
+                btnConflictsUnloadSelected.Text = selected > 0
+                    ? "Выгрузить выбранные (" + selected + ")"
+                    : "Выгрузить выбранные";
+            }
+            if (btnConflictsUnload != null) btnConflictsUnload.Enabled = total > 0;
+            if (btnConflictsIgnore != null) btnConflictsIgnore.Enabled = total > 0 && !conflictsIgnoredThisSession;
+        }
+
         void UpdateConflictsUi()
         {
             int count = lastConflicts.Count;
-            if (btnConflictsUnload != null) btnConflictsUnload.Enabled = count > 0;
-            if (btnConflictsIgnore != null) btnConflictsIgnore.Enabled = count > 0 && !conflictsIgnoredThisSession;
+
+            // Синхронизируем набор выбранных ключей: новые конфликты отмечаются по умолчанию,
+            // снятые пользователем галочки сохраняются между обновлениями, исчезнувшие — удаляются.
+            HashSet<string> currentKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (ConflictItem it in lastConflicts)
+            {
+                string key = it.Key;
+                currentKeys.Add(key);
+                if (knownConflictKeys.Add(key))
+                    selectedConflictKeys.Add(key);
+            }
+            knownConflictKeys.IntersectWith(currentKeys);
+            selectedConflictKeys.IntersectWith(currentKeys);
+
+            UpdateConflictActionButtons();
 
             ThemePalette p = Theme.Current;
             if (lblConflictsStatus != null)
@@ -4198,8 +4240,8 @@ namespace ZapretManager
                 else
                 {
                     lblConflictsStatus.Text = conflictsIgnoredThisSession
-                        ? "Обнаружены конфликты (" + count + ")  •  проигнорировано до перезапуска:"
-                        : "Обнаружены конфликты (" + count + "):";
+                        ? "Обнаружены конфликты (" + count + ")  •  проигнорировано до перезапуска (отметьте нужные или нажмите ×):"
+                        : "Обнаружены конфликты (" + count + ")  •  отметьте нужные для выгрузки или нажмите × на чипе:";
                     lblConflictsStatus.ForeColor = conflictsIgnoredThisSession ? p.TextSecondary : p.Warning;
                 }
             }
@@ -4223,50 +4265,105 @@ namespace ZapretManager
                     {
                         foreach (ConflictItem item in lastConflicts)
                         {
+                            ConflictItem capturedItem = item;
+                            string itemKey = item.Key;
+                            bool isSelected = selectedConflictKeys.Contains(itemKey);
                             string text = item.DisplayLabel();
                             Font fChip = new Font("Segoe UI Semibold", 8.6f);
                             Size tSz = TextRenderer.MeasureText(text, fChip);
-                            int chipW = Math.Min(360, 10 + 16 + 7 + tSz.Width + 10);
+                            int chipW = Math.Min(390, 8 + 16 + 5 + 16 + 6 + tSz.Width + 6 + 20 + 6);
 
                             Panel chip = new Panel
                             {
-                                Size = new Size(chipW, 28),
+                                Size = new Size(chipW, 30),
                                 Margin = new Padding(0, 2, 8, 2),
                                 BackColor = p.BgInput
                             };
-                            Color borderCol = conflictsIgnoredThisSession ? p.Border : p.Warning;
                             chip.Paint += delegate(object s, PaintEventArgs e)
                             {
+                                bool sel = selectedConflictKeys.Contains(itemKey);
+                                Color borderCol = conflictsIgnoredThisSession
+                                    ? p.Border
+                                    : (sel ? p.Warning : p.Border);
                                 using (Pen pen = new Pen(borderCol, 1f))
                                     e.Graphics.DrawRectangle(pen, 0, 0, chip.Width - 1, chip.Height - 1);
                             };
 
+                            CheckBox chk = new CheckBox
+                            {
+                                Location = new Point(8, 7),
+                                Size = new Size(16, 16),
+                                Checked = isSelected,
+                                BackColor = Color.Transparent,
+                                Cursor = Cursors.Hand
+                            };
+
                             PictureBox pic = new PictureBox
                             {
-                                Location = new Point(8, 6),
+                                Location = new Point(28, 7),
                                 Size = new Size(16, 16),
                                 SizeMode = PictureBoxSizeMode.Zoom,
                                 BackColor = Color.Transparent,
-                                Image = ExtractConflictIcon(item)
+                                Image = ExtractConflictIcon(item),
+                                Cursor = Cursors.Hand
                             };
                             Label lbl = new Label
                             {
                                 Text = text,
                                 Font = fChip,
-                                ForeColor = conflictsIgnoredThisSession ? p.TextSecondary : p.TextPrimary,
+                                ForeColor = (conflictsIgnoredThisSession || !isSelected) ? p.TextSecondary : p.TextPrimary,
                                 BackColor = Color.Transparent,
-                                Location = new Point(30, 5),
-                                Size = new Size(chipW - 36, 18),
-                                AutoEllipsis = true
+                                Location = new Point(49, 6),
+                                Size = new Size(Math.Max(40, chipW - 77), 18),
+                                AutoEllipsis = true,
+                                Cursor = Cursors.Hand
                             };
+
+                            Label btnClose = new Label
+                            {
+                                Text = "×",
+                                Font = new Font("Segoe UI Semibold", 10.2f),
+                                ForeColor = p.TextSecondary,
+                                BackColor = Color.Transparent,
+                                TextAlign = ContentAlignment.MiddleCenter,
+                                Location = new Point(chipW - 24, 3),
+                                Size = new Size(20, 22),
+                                Cursor = Cursors.Hand
+                            };
+                            btnClose.MouseEnter += delegate { btnClose.ForeColor = Theme.Current.Danger; };
+                            btnClose.MouseLeave += delegate { btnClose.ForeColor = Theme.Current.TextSecondary; };
+                            btnClose.Click += delegate
+                            {
+                                UnloadConflictItemsAsync(new List<ConflictItem> { capturedItem });
+                            };
+
+                            chk.CheckedChanged += delegate
+                            {
+                                if (chk.Checked) selectedConflictKeys.Add(itemKey);
+                                else selectedConflictKeys.Remove(itemKey);
+                                lbl.ForeColor = (conflictsIgnoredThisSession || !chk.Checked)
+                                    ? Theme.Current.TextSecondary
+                                    : Theme.Current.TextPrimary;
+                                chip.Invalidate();
+                                UpdateConflictActionButtons();
+                            };
+                            lbl.Click += delegate { chk.Checked = !chk.Checked; };
+                            pic.Click += delegate { chk.Checked = !chk.Checked; };
+
+                            chip.Controls.Add(chk);
                             chip.Controls.Add(pic);
                             chip.Controls.Add(lbl);
+                            chip.Controls.Add(btnClose);
 
-                            if (sidebarTip != null && !string.IsNullOrWhiteSpace(item.ExecutablePath))
+                            if (sidebarTip != null)
                             {
-                                sidebarTip.SetToolTip(chip, item.ExecutablePath);
-                                sidebarTip.SetToolTip(lbl, item.ExecutablePath);
-                                sidebarTip.SetToolTip(pic, item.ExecutablePath);
+                                if (!string.IsNullOrWhiteSpace(item.ExecutablePath))
+                                {
+                                    sidebarTip.SetToolTip(chip, item.ExecutablePath);
+                                    sidebarTip.SetToolTip(lbl, item.ExecutablePath);
+                                    sidebarTip.SetToolTip(pic, item.ExecutablePath);
+                                }
+                                sidebarTip.SetToolTip(btnClose, "Выгрузить только: " + text);
                             }
 
                             conflictsChipsPanel.Controls.Add(chip);
@@ -4312,11 +4409,27 @@ namespace ZapretManager
                             "Обнаружены сторонние сервисы (" + found.Count + "): " + string.Join(", ", names),
                             ToastKind.Warning,
                             10000,
-                            "Выгрузить сторонние сервисы",
+                            "Выгрузить все",
                             delegate { UnloadConflictsAsync(); });
                     }
                 });
             });
+        }
+
+        void UnloadSelectedConflictsAsync()
+        {
+            List<ConflictItem> selected = new List<ConflictItem>();
+            foreach (ConflictItem it in lastConflicts)
+            {
+                if (selectedConflictKeys.Contains(it.Key))
+                    selected.Add(it);
+            }
+            if (selected.Count == 0)
+            {
+                Notify("Не выбрано ни одного конфликтующего сервиса.", ToastKind.Info);
+                return;
+            }
+            UnloadConflictItemsAsync(selected);
         }
 
         void UnloadConflictsAsync()
@@ -4327,15 +4440,28 @@ namespace ZapretManager
                 Notify("Конфликтующих сервисов для выгрузки нет.", ToastKind.Info);
                 return;
             }
+            UnloadConflictItemsAsync(snapshot);
+        }
+
+        void UnloadConflictItemsAsync(IList<ConflictItem> items)
+        {
+            if (items == null || items.Count == 0) return;
+            List<ConflictItem> snapshot = new List<ConflictItem>(items);
             if (btnConflictsUnload != null) btnConflictsUnload.Enabled = false;
-            SetStatusText("Выгрузка сторонних сервисов…");
+            if (btnConflictsUnloadSelected != null) btnConflictsUnloadSelected.Enabled = false;
+            SetStatusText(snapshot.Count == 1
+                ? "Выгрузка: " + snapshot[0].DisplayLabel() + "…"
+                : "Выгрузка сторонних сервисов (" + snapshot.Count + ")…");
             Task.Run(delegate
             {
-                int done = ConflictDetector.UnloadAll(snapshot);
+                int done = ConflictDetector.UnloadSelected(snapshot);
                 BeginUi(delegate
                 {
-                    SetStatusText("Выгружено сторонних сервисов: " + done);
-                    Notify("Выгружено сторонних сервисов: " + done, done > 0 ? ToastKind.Success : ToastKind.Warning);
+                    string msg = snapshot.Count == 1
+                        ? (done > 0 ? "Выгружен: " + snapshot[0].DisplayLabel() : "Не удалось выгрузить: " + snapshot[0].DisplayLabel())
+                        : "Выгружено сторонних сервисов: " + done + " из " + snapshot.Count;
+                    SetStatusText(msg);
+                    Notify(msg, done > 0 ? ToastKind.Success : ToastKind.Warning);
                     ScanConflictsAsync(showToast: false);
                     RefreshStatus();
                 });

@@ -25,6 +25,11 @@ namespace ZapretManager
         public string ExecutablePath;
         public string AppDisplayName;
 
+        public string Key
+        {
+            get { return Type + ":" + (TargetId ?? Name ?? ""); }
+        }
+
         public string DisplayLabel()
         {
             string app = !string.IsNullOrWhiteSpace(AppDisplayName) ? AppDisplayName : Name;
@@ -230,59 +235,72 @@ namespace ZapretManager
             return found;
         }
 
-        public static int UnloadAll(IList<ConflictItem> items)
+        public static bool UnloadItem(ConflictItem item)
         {
-            if (items == null || items.Count == 0) return 0;
-            Log.Write("Выгрузка сторонних конфликтующих сервисов…", LogKind.Head);
-            int handled = 0;
-
-            foreach (ConflictItem item in items)
+            if (item == null) return false;
+            try
             {
-                try
+                if (item.Type == ConflictType.Service)
                 {
-                    if (item.Type == ConflictType.Service)
-                    {
-                        string o;
-                        int rc = Sys.Run(Sys.Exe("net.exe"), "stop \"" + item.TargetId + "\"", out o, 15000);
-                        if (rc != 0)
-                            Sys.Run(Sys.Exe("sc.exe"), "stop \"" + item.TargetId + "\"", out o, 10000);
-                        Log.Write("Остановлена служба: " + item.Name, LogKind.Ok);
-                        handled++;
-                    }
-                    else if (item.Type == ConflictType.Process)
-                    {
-                        Process[] ps = Process.GetProcessesByName(item.TargetId);
-                        foreach (Process p in ps)
-                        {
-                            try { p.Kill(); p.WaitForExit(3000); } catch { }
-                            finally { p.Dispose(); }
-                        }
-                        if (ps.Length > 0)
-                        {
-                            Log.Write("Завершён процесс: " + item.Name, LogKind.Ok);
-                            handled++;
-                        }
-                    }
-                    else if (item.Type == ConflictType.SystemProxy)
-                    {
-                        using (RegistryKey key = Registry.CurrentUser.OpenSubKey(ProxyRegSubKey, true))
-                        {
-                            if (key != null)
-                            {
-                                key.SetValue("ProxyEnable", 0, RegistryValueKind.DWord);
-                                Log.Write("Системный прокси Windows отключён.", LogKind.Ok);
-                                handled++;
-                            }
-                        }
-                    }
+                    string o;
+                    int rc = Sys.Run(Sys.Exe("net.exe"), "stop \"" + item.TargetId + "\"", out o, 15000);
+                    if (rc != 0)
+                        Sys.Run(Sys.Exe("sc.exe"), "stop \"" + item.TargetId + "\"", out o, 10000);
+                    Log.Write("Остановлена служба: " + item.Name, LogKind.Ok);
+                    return true;
                 }
-                catch (Exception ex)
+                else if (item.Type == ConflictType.Process)
                 {
-                    Log.Write("Не удалось выгрузить " + item.Name + ": " + ex.Message, LogKind.Warn);
+                    Process[] ps = Process.GetProcessesByName(item.TargetId);
+                    foreach (Process p in ps)
+                    {
+                        try { p.Kill(); p.WaitForExit(3000); } catch { }
+                        finally { p.Dispose(); }
+                    }
+                    if (ps.Length > 0)
+                    {
+                        Log.Write("Завершён процесс: " + item.Name, LogKind.Ok);
+                        return true;
+                    }
+                    return false;
+                }
+                else if (item.Type == ConflictType.SystemProxy)
+                {
+                    using (RegistryKey key = Registry.CurrentUser.OpenSubKey(ProxyRegSubKey, true))
+                    {
+                        if (key != null)
+                        {
+                            key.SetValue("ProxyEnable", 0, RegistryValueKind.DWord);
+                            Log.Write("Системный прокси Windows отключён.", LogKind.Ok);
+                            return true;
+                        }
+                    }
                 }
             }
+            catch (Exception ex)
+            {
+                Log.Write("Не удалось выгрузить " + item.Name + ": " + ex.Message, LogKind.Warn);
+            }
+            return false;
+        }
 
+        public static int UnloadSelected(IList<ConflictItem> items)
+        {
+            if (items == null || items.Count == 0) return 0;
+            Log.Write(items.Count == 1
+                ? "Выгрузка конфликтующего сервиса: " + items[0].DisplayLabel() + "…"
+                : "Выгрузка выбранных конфликтующих сервисов (" + items.Count + ")…", LogKind.Head);
+            int handled = 0;
+            foreach (ConflictItem item in items)
+            {
+                if (UnloadItem(item)) handled++;
+            }
             return handled;
+        }
+
+        public static int UnloadAll(IList<ConflictItem> items)
+        {
+            return UnloadSelected(items);
         }
     }
 }
