@@ -70,7 +70,7 @@ namespace ZapretManager
             btnCompareStability.Enabled = false;
             btnCompareStability.Click += delegate { StartSelectedStabilityTest(); };
             if (sidebarTip != null)
-                sidebarTip.SetToolTip(btnCompareStability, "Проверить стабильность выбранной стратегии (6 раундов подряд)");
+                sidebarTip.SetToolTip(btnCompareStability, "Проверить стабильность выбранной стратегии (6 раундов; раунд успешен, если доступны Discord и YouTube)");
 
             cmbCompareVersion = new ComboBox
             {
@@ -872,9 +872,10 @@ namespace ZapretManager
                 res.AvgMs = avg;
                 if (roundLatencies.Count >= 2)
                 {
-                    long devSum = 0;
-                    foreach (long v in roundLatencies) devSum += Math.Abs(v - avg);
-                    res.JitterMs = devSum / roundLatencies.Count;
+                    long diffSum = 0;
+                    for (int idx = 1; idx < roundLatencies.Count; idx++)
+                        diffSum += Math.Abs(roundLatencies[idx] - roundLatencies[idx - 1]);
+                    res.JitterMs = diffSum / (roundLatencies.Count - 1);
                 }
                 else
                 {

@@ -137,7 +137,8 @@ namespace ZapretManager
                         if (addr.AddressFamily == AddressFamily.InterNetwork)
                             v4.Add(addr.ToString());
                     }
-                    if (v4.Count == 0) return ni.Name + ": авто";
+                    string extra = adapters.Count > 1 ? (" (+" + (adapters.Count - 1) + " адапт.)") : "";
+                    if (v4.Count == 0) return ni.Name + ": авто" + extra;
 
                     foreach (DnsPreset p in Presets)
                     {
@@ -147,7 +148,7 @@ namespace ZapretManager
                             break;
                         }
                     }
-                    return ni.Name + ": " + string.Join(", ", v4);
+                    return ni.Name + ": " + string.Join(", ", v4) + extra;
                 }
             }
             catch { }
@@ -169,6 +170,7 @@ namespace ZapretManager
 
             string netsh = Sys.Exe("netsh.exe");
             int updated = 0;
+            bool secondaryWarn = false;
             string lastErr = "";
 
             foreach (string iface in adapters)
@@ -186,7 +188,15 @@ namespace ZapretManager
                     if (rc1 == 0)
                     {
                         if (!string.IsNullOrEmpty(preset.Secondary))
-                            Sys.Run(netsh, "interface ipv4 add dnsservers name=\"" + iface + "\" " + preset.Secondary + " index=2", out o, 15000);
+                        {
+                            string o2;
+                            int rc2 = Sys.Run(netsh, "interface ipv4 add dnsservers name=\"" + iface + "\" " + preset.Secondary + " index=2", out o2, 15000);
+                            if (rc2 != 0)
+                            {
+                                secondaryWarn = true;
+                                Log.Write("DNS: не удалось добавить резервный " + preset.Secondary + " для " + iface + ": " + (o2 ?? "").Trim(), LogKind.Warn);
+                            }
+                        }
                         updated++;
                     }
                     else
@@ -203,8 +213,9 @@ namespace ZapretManager
             {
                 message = preset.IsAuto
                     ? "DNS сброшен на «Авто (DHCP)» для адаптера: " + string.Join(", ", adapters)
-                    : "Установлен " + preset.Name + " (" + preset.Primary + " / " + preset.Secondary + ") для: " + string.Join(", ", adapters);
-                Log.Write(message, LogKind.Ok);
+                    : "Установлен " + preset.Name + " (" + preset.Primary + " / " + preset.Secondary + ") для: " + string.Join(", ", adapters)
+                      + (secondaryWarn ? " (резервный DNS не применился)" : "");
+                Log.Write(message, secondaryWarn ? LogKind.Warn : LogKind.Ok);
                 return true;
             }
 

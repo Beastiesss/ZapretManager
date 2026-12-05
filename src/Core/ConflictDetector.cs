@@ -238,23 +238,41 @@ namespace ZapretManager
                     string o;
                     int rc = Sys.Run(Sys.Exe("net.exe"), "stop \"" + item.TargetId + "\"", out o, 15000);
                     if (rc != 0)
-                        Sys.Run(Sys.Exe("sc.exe"), "stop \"" + item.TargetId + "\"", out o, 10000);
-                    Log.Write("Остановлена служба: " + item.Name, LogKind.Ok);
-                    return true;
+                        rc = Sys.Run(Sys.Exe("sc.exe"), "stop \"" + item.TargetId + "\"", out o, 10000);
+
+                    string state = Zapret.ServiceState(item.TargetId);
+                    if (string.Equals(state, "StopPending", StringComparison.OrdinalIgnoreCase))
+                    {
+                        System.Threading.Thread.Sleep(1500);
+                        state = Zapret.ServiceState(item.TargetId);
+                    }
+                    bool stopped = state == null || string.Equals(state, "Stopped", StringComparison.OrdinalIgnoreCase);
+                    if (stopped)
+                    {
+                        Log.Write("Остановлена служба: " + item.Name, LogKind.Ok);
+                        return true;
+                    }
+                    Log.Write("Не удалось остановить службу " + item.Name + " (состояние: " + (state ?? "?") + ").", LogKind.Warn);
+                    return false;
                 }
                 else if (item.Type == ConflictType.Process)
                 {
                     Process[] ps = Process.GetProcessesByName(item.TargetId);
+                    if (ps.Length == 0) return true;
                     foreach (Process p in ps)
                     {
                         try { p.Kill(); p.WaitForExit(3000); } catch { }
                         finally { p.Dispose(); }
                     }
-                    if (ps.Length > 0)
+                    Process[] remaining = Process.GetProcessesByName(item.TargetId);
+                    int left = remaining.Length;
+                    foreach (Process r in remaining) { try { r.Dispose(); } catch { } }
+                    if (left == 0)
                     {
                         Log.Write("Завершён процесс: " + item.Name, LogKind.Ok);
                         return true;
                     }
+                    Log.Write("Процесс " + item.Name + " не завершился (осталось: " + left + ").", LogKind.Warn);
                     return false;
                 }
                 else if (item.Type == ConflictType.SystemProxy)

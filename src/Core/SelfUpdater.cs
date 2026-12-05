@@ -290,10 +290,12 @@ namespace ZapretManager
             }
 
             string exeDir = FindExeDir(extractDir);
-            if (exeDir == null)
-                throw new InvalidOperationException("В скачанном архиве не найден ZapretManager.exe.");
+            if (exeDir == null || !File.Exists(Path.Combine(exeDir, "ZapretManager.dll")))
+                throw new InvalidOperationException("В скачанном архиве не найдены ZapretManager.exe и ZapretManager.dll.");
 
             string appDir = Zapret.AppBaseDir.TrimEnd('\\');
+            string backupDir = Path.Combine(Path.GetTempPath(), "zm_bak_" + id);
+            string rollbackLog = Path.Combine(Zapret.LogsDir, "update_rollback.log");
             int pid = Process.GetCurrentProcess().Id;
             string scriptPath = Path.Combine(Path.GetTempPath(), "zm_apply_" + id + ".cmd");
 
@@ -301,19 +303,42 @@ namespace ZapretManager
             sb.AppendLine("@echo off");
             sb.AppendLine("chcp 65001 >nul");
             sb.AppendLine("setlocal");
+            sb.AppendLine("set /a tries=0");
             sb.AppendLine(":waitloop");
             sb.AppendLine("tasklist /FI \"PID eq " + pid + "\" 2>nul | find \"" + pid + "\" >nul");
             sb.AppendLine("if not errorlevel 1 (");
+            sb.AppendLine("  set /a tries+=1");
+            sb.AppendLine("  if !tries! geq 30 goto cleanup_only");
             sb.AppendLine("  timeout /t 1 /nobreak >nul");
             sb.AppendLine("  goto waitloop");
             sb.AppendLine(")");
             sb.AppendLine("timeout /t 1 /nobreak >nul");
+            sb.AppendLine("mkdir \"" + backupDir + "\" >nul 2>nul");
+            sb.AppendLine("for %%F in (ZapretManager.exe ZapretManager.dll ZapretManager.deps.json ZapretManager.runtimeconfig.json) do (");
+            sb.AppendLine("  if exist \"" + appDir + "\\%%F\" copy /Y \"" + appDir + "\\%%F\" \"" + backupDir + "\\%%F\" >nul");
+            sb.AppendLine(")");
+            sb.AppendLine("if not exist \"" + backupDir + "\\ZapretManager.exe\" goto cleanup_only");
             sb.AppendLine("xcopy /E /Y /Q \"" + exeDir.TrimEnd('\\') + "\\*\" \"" + appDir + "\\\" >nul");
-            sb.AppendLine("start \"\" \"" + Path.Combine(appDir, "ZapretManager.exe") + "\"");
+            sb.AppendLine("if errorlevel 1 goto rollback");
+            sb.AppendLine("if not exist \"" + appDir + "\\ZapretManager.exe\" goto rollback");
+            sb.AppendLine("if not exist \"" + appDir + "\\ZapretManager.dll\" goto rollback");
+            sb.AppendLine("rmdir /S /Q \"" + backupDir + "\" >nul 2>nul");
             sb.AppendLine("rmdir /S /Q \"" + extractDir + "\" >nul 2>nul");
+            sb.AppendLine("start \"\" \"" + Path.Combine(appDir, "ZapretManager.exe") + "\"");
+            sb.AppendLine("del \"%~f0\" >nul 2>nul");
+            sb.AppendLine("exit /b 0");
+            sb.AppendLine(":rollback");
+            sb.AppendLine("xcopy /E /Y /Q \"" + backupDir + "\\*\" \"" + appDir + "\\\" >nul");
+            sb.AppendLine("mkdir \"" + Zapret.LogsDir.TrimEnd('\\') + "\" >nul 2>nul");
+            sb.AppendLine("echo [%DATE% %TIME%] Update failed, rolled back to previous version.>>\"" + rollbackLog + "\"");
+            sb.AppendLine(":cleanup_only");
+            sb.AppendLine("rmdir /S /Q \"" + backupDir + "\" >nul 2>nul");
+            sb.AppendLine("rmdir /S /Q \"" + extractDir + "\" >nul 2>nul");
+            sb.AppendLine("if exist \"" + Path.Combine(appDir, "ZapretManager.exe") + "\" start \"\" \"" + Path.Combine(appDir, "ZapretManager.exe") + "\"");
             sb.AppendLine("del \"%~f0\" >nul 2>nul");
 
-            File.WriteAllText(scriptPath, sb.ToString(), new UTF8Encoding(false));
+            string scriptText = sb.ToString().Replace("setlocal", "setlocal enabledelayedexpansion");
+            File.WriteAllText(scriptPath, scriptText, new UTF8Encoding(false));
             Log.Write("Обновление Zapret Manager " + rel.TagName + " подготовлено, перезапуск…", LogKind.Ok);
 
             Process.Start(new ProcessStartInfo

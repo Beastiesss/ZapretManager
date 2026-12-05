@@ -102,6 +102,8 @@ namespace ZapretManager
             lock (gate)
             {
                 Dictionary<string, StrategyStatEntry> map = EnsureLoaded();
+                StrategyStatEntry prev;
+                map.TryGetValue(strategyName, out prev);
                 map[strategyName] = new StrategyStatEntry
                 {
                     Name = strategyName,
@@ -110,6 +112,8 @@ namespace ZapretManager
                     DiscordOk = dcOk,
                     DiscordTotal = dcTotal,
                     AvgPingMs = avgPingMs,
+                    StabilityPct = prev != null ? prev.StabilityPct : -1,
+                    JitterMs = prev != null ? prev.JitterMs : -1,
                     TestedAt = DateTime.Now
                 };
                 SaveLocked(map);
