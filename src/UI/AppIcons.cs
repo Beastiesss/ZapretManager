@@ -34,12 +34,6 @@ namespace ZapretManager
         Info
     }
 
-    /// <summary>
-    /// Минималистичная низкополигональная / flat-векторная система иконок (3–4 чистых цвета):
-    /// - идеально читается в трее (16x16 / 32x32) и в окне (48x48 / 256x256);
-    /// - фирменный знак: геометрический шеврон «>» + открытый щит на простом скруглённом квадрате;
-    /// - 2x supersampling для чётких краёв на любых DPI.
-    /// </summary>
     public static class AppIcons
     {
         [DllImport("user32.dll", SetLastError = true)]
@@ -52,9 +46,6 @@ namespace ZapretManager
         static readonly Dictionary<TrayIconState, Icon> trayCache = new Dictionary<TrayIconState, Icon>();
         static Icon appIconCache;
 
-        /// <summary>
-        /// Рисует чистую 3-цветную геометрическую эмблему (скруглённый квадрат + шеврон «>» + щит).
-        /// </summary>
         public static Bitmap GetBrandBitmap(int size, Color? statusDot = null)
         {
             int hi = Math.Max(64, size * 2);
@@ -163,9 +154,6 @@ namespace ZapretManager
             }
         }
 
-        /// <summary>
-        /// Сохраняет многоразмерный .ico (16–256 px) из 3-цветной векторной эмблемы.
-        /// </summary>
         public static void ExportMultiSizeIco(string filePath)
         {
             int[] sizes = new[] { 16, 24, 32, 48, 64, 128, 256 };
@@ -205,9 +193,6 @@ namespace ZapretManager
             }
         }
 
-        /// <summary>
-        /// Современный статусный бейдж (мягкая подложка + аккуратное кольцо + 2x-supersampled символ).
-        /// </summary>
         public static Bitmap RenderStatusBadge(TrayIconState state, int size = 48)
         {
             Color accent;
@@ -266,9 +251,6 @@ namespace ZapretManager
             }
         }
 
-        /// <summary>
-        /// Рисует чёткий UI-глиф с 2x supersampling (без «лесенок» на любых DPI).
-        /// </summary>
         public static Bitmap RenderGlyph(GlyphKind kind, int size, Color color)
         {
             int hi = size * 2;

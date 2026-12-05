@@ -9,13 +9,6 @@ using System.Windows.Forms;
 
 namespace ZapretManager
 {
-    /// <summary>
-    /// 120 FPS интерактивное поле частиц (нейросеть):
-    /// - Zero-lag привязка нитей к курсору (субпиксельный float-рендер);
-    /// - компактный радиус взаимодействия (115 px) + мягкое отталкивание вблизи курсора (< 44 px),
-    ///   чтобы точки не слипались в комок и не липли к курсору;
-    /// - плавный fade-in от 0 до максимума за 60 секунд с вылетом от краёв окна.
-    /// </summary>
     public sealed class ParticleField : IDisposable
     {
         struct Particle
@@ -180,9 +173,6 @@ namespace ZapretManager
             }
         }
 
-        /// <summary>
-        /// Ищет ближайшую видимую точку в заданной области (используется котиком-охотником).
-        /// </summary>
         public bool TryFindNearestParticle(float x, float y, float minY, float maxY, float maxDist, out int bestIndex, out float px, out float py)
         {
             bestIndex = -1;
@@ -210,10 +200,6 @@ namespace ZapretManager
             return bestIndex >= 0;
         }
 
-        /// <summary>
-        /// Лопает точку по индексу со взрывом на множество разлетающихся и исчезающих частиц,
-        /// а саму точку мягко перерождает у края окна.
-        /// </summary>
         public bool PopParticle(int index, Color accentColor)
         {
             if (!Enabled || index < 0 || index >= activeCount || width < 10 || height < 10) return false;
@@ -266,9 +252,6 @@ namespace ZapretManager
             return true;
         }
 
-        /// <summary>
-        /// Взрыв лопнувшего котика на множество белых частиц.
-        /// </summary>
         public void SpawnCatExplosion(float cx, float cy)
         {
             if (width < 10 || height < 10) return;
@@ -529,12 +512,6 @@ namespace ZapretManager
         }
     }
 
-    /// <summary>
-    /// Прозрачный click-through DWM-оверлей (WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE),
-    /// рисующий ParticleField поверх всей клиентской области главного окна при 120 FPS через UpdateLayeredWindow.
-    /// Проходит бесшовно сквозь текст, карточки, кнопки Discord/YouTube, списки и статус-бар,
-    /// не перехватывая ни одного клика мыши и не вызывая перерисовку WinForms-контролов.
-    /// </summary>
     public sealed class ParticleOverlayForm : Form
     {
         const int WS_EX_LAYERED = 0x80000;

@@ -43,11 +43,6 @@ namespace ZapretManager
         public DateTime PublishedAt;
     }
 
-    /// <summary>
-    /// Независимый менеджер версий zapret-discord-youtube (Flowseal):
-    /// хранение версий в %LocalAppData%\ZapretManager\versions\, импорт из архивов (.zip/.rar/.7z) и папок,
-    /// переключение активной версии и автообновление напрямую с GitHub Releases.
-    /// </summary>
     public static class VersionManager
     {
         const string ExternalVersionsKey = "ExternalVersions";

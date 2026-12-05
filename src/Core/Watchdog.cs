@@ -20,11 +20,6 @@ namespace ZapretManager
         public string Reason;
     }
 
-    /// <summary>
-    /// Умный анализатор сбоев (Watchdog):
-    /// отличает общий сбой интернета (не беспокоит пользователя) от сбоя обхода Zapret,
-    /// дополнительно анализируя свежие логи клиента Discord.
-    /// </summary>
     public static class SmartWatchdog
     {
         static readonly string[] DiscordErrorTokens = new[]
@@ -135,9 +130,6 @@ namespace ZapretManager
             return new WatchdogReport { Verdict = WatchdogVerdict.AllHealthy };
         }
 
-        /// <summary>
-        /// Сканирует хвосты свежих лог-файлов Discord (Stable/PTB/Canary) на предмет сетевых ошибок.
-        /// </summary>
         static string ScanRecentDiscordLogs(TimeSpan maxAge)
         {
             DateTime cutoff = DateTime.Now - maxAge;

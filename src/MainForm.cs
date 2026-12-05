@@ -3401,11 +3401,6 @@ namespace ZapretManager
             public string FailedState;
         }
 
-        /// <summary>
-        /// Прогоняет несколько последовательных раундов на одном изолированном процессе winws
-        /// (с автоматическим переподбором свободного диапазона портов при необходимости)
-        /// и вычисляет процент стабильности и джиттер задержки (±мс).
-        /// </summary>
         static async Task<StabilityCheckResult> RunStabilityCheckAsync(
             string strategy,
             IList<ProbeTarget> targets,

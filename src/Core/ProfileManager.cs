@@ -23,10 +23,6 @@ namespace ZapretManager
         public string ListExcludeUser { get; set; }
     }
 
-    /// <summary>
-    /// Управление пользовательскими списками доменов, экспортом/импортом профиля настроек,
-    /// переносом списков при обновлении Zapret и перезапуском клиента Discord.
-    /// </summary>
     public static class ProfileManager
     {
         public const string GeneralUserList = "list-general-user.txt";
@@ -95,9 +91,6 @@ namespace ZapretManager
             }
         }
 
-        /// <summary>
-        /// Переносит пользовательские списки доменов и исключений из старой версии Zapret в новую.
-        /// </summary>
         public static int MigrateUserLists(string fromRoot, string toRoot)
         {
             if (string.IsNullOrWhiteSpace(fromRoot) || string.IsNullOrWhiteSpace(toRoot)) return 0;
@@ -196,9 +189,6 @@ namespace ZapretManager
             return data;
         }
 
-        /// <summary>
-        /// Закрывает запущенный клиент Discord (Stable/PTB/Canary) и запускает его заново.
-        /// </summary>
         public static bool RestartDiscord()
         {
             Log.Write("Перезапуск Discord…", LogKind.Head);

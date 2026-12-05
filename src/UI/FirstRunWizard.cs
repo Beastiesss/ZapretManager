@@ -6,10 +6,6 @@ using System.Windows.Forms;
 
 namespace ZapretManager
 {
-    /// <summary>
-    /// Мастер первого запуска: выбор одной из 4 тем (Тёмная, Светлая, Нейросеть Тёмная,
-    /// Нейросеть Светлая) с живым превью и кнопкой-стрелочкой «→».
-    /// </summary>
     public sealed class FirstRunWizard : Form
     {
         public AppThemeMode SelectedTheme { get; private set; } = AppThemeMode.Dark;

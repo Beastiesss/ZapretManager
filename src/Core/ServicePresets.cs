@@ -36,9 +36,6 @@ namespace ZapretManager
         }
     }
 
-    /// <summary>
-    /// База пресетов популярных сервисов с RU/EN поиском и локализованными синонимами.
-    /// </summary>
     public static class ServicePresets
     {
         public static readonly ServicePreset[] All = new[]
@@ -221,9 +218,6 @@ namespace ZapretManager
         }
     }
 
-    /// <summary>
-    /// Выпадающий список сервисов с встроенным поиском (RU / EN) в стиле текущей темы.
-    /// </summary>
     public sealed class ServicePresetPopup : ToolStripDropDown
     {
         readonly TextBox txtSearch;

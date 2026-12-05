@@ -12,10 +12,6 @@ using System.Windows.Forms;
 
 namespace ZapretManager
 {
-    /// <summary>
-    /// Воспроизведение встроенных MP3-звуков (pat_pat.mp3, pop_bubble.mp3, cat_boom.mp3)
-    /// через нативный WinMM MCI без внешних библиотек.
-    /// </summary>
     static class CatSoundPlayer
     {
         [DllImport("winmm.dll", CharSet = CharSet.Unicode)]
@@ -113,10 +109,6 @@ namespace ZapretManager
         }
     }
 
-    /// <summary>
-    /// Небольшая кнопка с милой кошачьей лапкой во вкладке «О программе».
-    /// После 3 нажатий открывает пасхальную коробочку рядом в карточке.
-    /// </summary>
     public sealed class CatPawButton : Control
     {
         readonly System.Windows.Forms.Timer animTimer;
@@ -269,11 +261,6 @@ namespace ZapretManager
         }
     }
 
-    /// <summary>
-    /// Уютная пасхальная коробочка во вкладке «О программе» (появляется после кликов по лапке).
-    /// В любой теме после серии кликов приоткрывает ушки/глазки, затем выпускает котика.
-    /// При перетаскивании котика за шкирку подсвечивается как зона возврата.
-    /// </summary>
     public sealed class CatBoxControl : Control
     {
         readonly Random rng = new Random();
@@ -629,15 +616,6 @@ namespace ZapretManager
         }
     }
 
-    /// <summary>
-    /// Интерактивный 120 FPS котик в отдельном DWM layered-окне поверх приложения:
-    /// - выпрыгивает из коробочки на вкладке «О программе» в любой теме;
-    /// - в теме «Сеть» бегает, приседает и прыгает за летающими точками;
-    /// - в стандартной теме без точек после небольшой прогулки понимает, что ловить нечего, и грустно садится;
-    /// - останавливается при поглаживании (клик ЛКМ → сердечки + звук pat-pat-pat-pat);
-    /// - при 100 кликах смотрит прямо в экран 2 секунды, мелко дрожит и взрывается со звуком и облаком частиц;
-    /// - при перетаскивании за шкирку возвращается в коробочку, а если выкинуть за границы окна — убегает до перезапуска программы.
-    /// </summary>
     public sealed class CatOverlayWindow : Form
     {
         const int WS_EX_LAYERED = 0x80000;
@@ -1427,9 +1405,6 @@ namespace ZapretManager
             }
         }
 
-        /// <summary>
-        /// Грустящий сидящий котёнок, когда в стандартной теме нет точек для охоты.
-        /// </summary>
         void DrawCatSad(Graphics g, ThemePalette p)
         {
             Color fur = p.IsDark ? Color.FromArgb(245, 247, 250) : Color.FromArgb(46, 52, 66);
@@ -1535,9 +1510,6 @@ namespace ZapretManager
             }
         }
 
-        /// <summary>
-        /// Котик анфас — жалобный взгляд прямо в экран перед взрывом (без изменения цвета).
-        /// </summary>
         void DrawCatFrontStare(Graphics g, ThemePalette p)
         {
             Color fur = p.IsDark ? Color.FromArgb(245, 247, 250) : Color.FromArgb(46, 52, 66);

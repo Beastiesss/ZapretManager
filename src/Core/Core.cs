@@ -542,10 +542,6 @@ namespace ZapretManager
             return args.Trim();
         }
 
-        /// <summary>
-        /// Запускает изолированный тестовый экземпляр winws.exe / winws2.exe, перехватывающий ТОЛЬКО локальные порты
-        /// [portStart..portEnd], чтобы тестирование стратегий НЕ затрагивало текущие подключения пользователя.
-        /// </summary>
         public static Process StartIsolatedTestProcess(string strategy, int portStart, int portEnd)
         {
             LoadUserLists();

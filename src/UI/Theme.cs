@@ -324,10 +324,6 @@ namespace ZapretManager
             catch { }
         }
 
-        /// <summary>
-        /// Применяет нативную тёмную/светлую тему Windows 10/11 к скроллбарам и системным контролам
-        /// (Panel, ListView, ListBox, TextBox, RichTextBox, ComboBox).
-        /// </summary>
         public static void ApplyNativeScrollbars(Control root, ThemePalette p)
         {
             if (root == null || root.IsDisposed) return;
@@ -404,10 +400,6 @@ namespace ZapretManager
             };
         }
 
-        /// <summary>
-        /// Включает кастомную отрисовку шапки и строк ListView и растягивает последнюю колонку
-        /// на всю ширину, чтобы справа в шапке никогда не появлялась белая системная полоса.
-        /// </summary>
         public static void ConfigureThemedListView(ListView lv)
         {
             lv.OwnerDraw = true;
@@ -481,10 +473,6 @@ namespace ZapretManager
         }
     }
 
-    /// <summary>
-    /// Современная кнопка со скруглением, плавным hover-переливом,
-    /// круговой волной при клике (ripple) и читаемым текстом в состоянии disabled.
-    /// </summary>
     public sealed class ModernButton : Button
     {
         readonly System.Windows.Forms.Timer animTimer;
@@ -636,10 +624,6 @@ namespace ZapretManager
         }
     }
 
-    /// <summary>
-    /// Карточка с тонкой рамкой и полупрозрачным отображением фоновых точек (чтобы точки
-    /// плавно проходили сквозь карточки, не мешая чтению текста).
-    /// </summary>
     public sealed class CardPanel : Panel
     {
         public ParticleField Particles { get; set; }
@@ -671,9 +655,6 @@ namespace ZapretManager
         }
     }
 
-    /// <summary>
-    /// DoubleBuffered панель-контейнер, рисующая глобальный ParticleField в координатах главного окна.
-    /// </summary>
     public sealed class ParticleHostPanel : Panel
     {
         public ParticleField Particles { get; set; }

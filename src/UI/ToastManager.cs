@@ -17,11 +17,6 @@ namespace ZapretManager
         Error
     }
 
-    /// <summary>
-    /// Ультра-плавные 120 FPS всплывающие уведомления (Toast) на базе аппаратного DWM-композитора
-    /// (WS_EX_LAYERED + UpdateLayeredWindow). Нулевое дёрганье WinForms-контролов под тостом,
-    /// настоящая аппаратная прозрачность (SourceConstantAlpha) и плавный выезд EaseOutQuint.
-    /// </summary>
     public sealed class ToastManager : IDisposable
     {
         sealed class ToastWindow : Form

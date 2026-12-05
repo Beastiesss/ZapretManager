@@ -49,10 +49,6 @@ namespace ZapretManager
         }
     }
 
-    /// <summary>
-    /// Обнаружение и безопасная выгрузка сторонних DPI-обходов, VPN/прокси-клиентов
-    /// и системного прокси Windows, которые могут конфликтовать с Zapret / WinDivert.
-    /// </summary>
     public static class ConflictDetector
     {
         [DllImport("kernel32.dll", SetLastError = true)]

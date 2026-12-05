@@ -222,10 +222,6 @@ namespace ZapretManager
             return busy;
         }
 
-        /// <summary>
-        /// Проверяет, действительно ли локальный TCP-порт свободен и доступен для Bind
-        /// (учитывает активные соединения, слушателей и зарезервированные диапазоны Hyper-V / WSL).
-        /// </summary>
         public static bool IsTcpPortAvailable(int port, HashSet<int> busyPorts = null)
         {
             if (port < 1024 || port > 65535) return false;
@@ -243,9 +239,6 @@ namespace ZapretManager
             catch { return false; }
         }
 
-        /// <summary>
-        /// Проверяет, что в диапазоне [portStart..portEnd] есть минимум minFreeRequired свободных портов.
-        /// </summary>
         public static bool HasEnoughFreePorts(int portStart, int portEnd, int minFreeRequired = 16)
         {
             if (portStart < 1024 || portEnd > 65535 || portEnd < portStart) return false;
@@ -262,11 +255,6 @@ namespace ZapretManager
             return false;
         }
 
-        /// <summary>
-        /// Ищет свободный непрерывный диапазон локальных TCP-портов длиной blockSize,
-        /// проверяя реальную доступность Bind (включая исключения Hyper-V/WSL).
-        /// В случае занятости preferredStart последовательно ищет следующий свободный диапазон.
-        /// </summary>
         public static (int Start, int End) FindFreePortRange(
             int blockSize = 100, int preferredStart = 58200, int minFreeRequired = 24, int excludeStart = -1)
         {

@@ -6,12 +6,6 @@ using System.Windows.Forms;
 
 namespace ZapretManager
 {
-    /// <summary>
-    /// Два раздельных живых графика пинга (Discord и YouTube) в стиле Диспетчера задач Windows:
-    /// - ось Y от 0 мс внизу до авто-масштаба сверху;
-    /// - старые точки плавно затухают (полупрозрачные слева -> яркие справа);
-    /// - при наведении на любую точку показывается точная задержка в мс.
-    /// </summary>
     public sealed class PingSparklineControl : Control
     {
         const int MaxSamples = 30;

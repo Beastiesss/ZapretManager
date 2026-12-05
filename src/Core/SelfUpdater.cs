@@ -13,11 +13,6 @@ using System.Threading.Tasks;
 
 namespace ZapretManager
 {
-    /// <summary>
-    /// Общий помощник для GitHub Releases API:
-    /// - HTTP-кэширование по ETag / If-None-Match (304 Not Modified не тратит лимит 60 req/час);
-    /// - Проверка размера, контрольной суммы SHA-256 (asset.digest) и структуры .zip архива до установки.
-    /// </summary>
     internal static class GitHubApiHelper
     {
         static string CacheDir
@@ -166,10 +161,6 @@ namespace ZapretManager
         }
     }
 
-    /// <summary>
-    /// Автообновление самого приложения Zapret Manager напрямую из GitHub Releases
-    /// (https://github.com/Beastiesss/ZapretManager/releases).
-    /// </summary>
     public static class SelfUpdater
     {
         public const string RepoUrl = "https://github.com/Beastiesss/ZapretManager";
@@ -238,10 +229,6 @@ namespace ZapretManager
             }
         }
 
-        /// <summary>
-        /// Скачивает .zip релиза Zapret Manager, распаковывает во временную папку и запускает
-        /// скрипт безопасной замены файлов после закрытия текущего процесса с автоперезапуском.
-        /// </summary>
         public static async Task DownloadAndStageUpdateAsync(
             GitHubReleaseInfo rel,
             IProgress<int> progress = null,

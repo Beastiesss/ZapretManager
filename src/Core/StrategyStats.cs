@@ -31,9 +31,6 @@ namespace ZapretManager
             get { return YouTubeOk + DiscordOk; }
         }
 
-        /// <summary>
-        /// Краткая сводка доступности в формате: 8/8 • 218 мс (или 0/8 • —)
-        /// </summary>
         public string FormatSummary(int fallbackTotal = 8)
         {
             int total = YouTubeTotal + DiscordTotal;
@@ -44,10 +41,6 @@ namespace ZapretManager
         }
     }
 
-    /// <summary>
-    /// Хранилище результатов тестирования стратегий (%LocalAppData%\ZapretManager\strategy_stats.json)
-    /// и сортировка стратегий от самой рабочей к худшим.
-    /// </summary>
     public static class StrategyStats
     {
         static readonly object gate = new object();
@@ -112,9 +105,6 @@ namespace ZapretManager
             }
         }
 
-        /// <summary>
-        /// Возвращает список стратегий, отсортированный от самой рабочей и быстрой к худшим/непроверенным.
-        /// </summary>
         public static List<string> SortStrategies(IList<string> strategies)
         {
             List<string> sorted = new List<string>(strategies);

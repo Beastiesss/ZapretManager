@@ -8,10 +8,6 @@ using System.Windows.Forms;
 
 namespace ZapretManager
 {
-    /// <summary>
-    /// Кастомный диалог подтверждения («Да / Отмена») в стиле текущей темы приложения,
-    /// полностью заменяющий стандартный системный Windows MessageBox.
-    /// </summary>
     public sealed class ModernConfirmDialog : Form
     {
         public ModernConfirmDialog(string message, string title = "Zapret Manager", string yesText = "Да", string noText = "Отмена")
@@ -102,9 +98,6 @@ namespace ZapretManager
         }
     }
 
-    /// <summary>
-    /// Окно «Что нового» поверх главного окна при первом запуске новой версии Zapret Manager.
-    /// </summary>
     public sealed class WhatsNewDialog : Form
     {
         public WhatsNewDialog()
@@ -261,10 +254,6 @@ namespace ZapretManager
         }
     }
 
-    /// <summary>
-    /// Всплывающее окно с подробным пояснением функции при наведении на значок «?».
-    /// Показывается через WinAPI SW_SHOWNOACTIVATE, чтобы главное окно не теряло фокус и не меняло цвет заголовка.
-    /// </summary>
     public sealed class HelpTooltipPopup : Form
     {
         const int WS_EX_NOACTIVATE = 0x08000000;
@@ -360,9 +349,6 @@ namespace ZapretManager
         }
     }
 
-    /// <summary>
-    /// Компактный значок «?» — при наведении показывает всплывающую подсказку с пояснением.
-    /// </summary>
     public sealed class HelpBadgeControl : Control
     {
         readonly string helpTitle;
@@ -451,10 +437,6 @@ namespace ZapretManager
         }
     }
 
-    /// <summary>
-    /// Встроенное центральное окно выбора темы с плавным Fade-In и эффектом Blur 40% поверх окна программы,
-    /// содержащее 4 интерактивные карточки с мини-предпросмотром каждой темы.
-    /// </summary>
     public sealed class ThemePickerOverlay : Form
     {
         readonly Form ownerForm;
@@ -1245,10 +1227,6 @@ namespace ZapretManager
         }
     }
 
-    /// <summary>
-    /// Современная темизируемая палитра выбора цвета (HSV-квадрат + полоса оттенка + HEX/RGB)
-    /// в едином стиле Zapret Manager, заменяющая системный Win32 ColorDialog.
-    /// </summary>
     public sealed class ModernColorPickerDialog : Form
     {
         float hue;
