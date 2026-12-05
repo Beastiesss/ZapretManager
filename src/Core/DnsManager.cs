@@ -1,0 +1,216 @@
+using System;
+using System.Collections.Generic;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+
+namespace ZapretManager
+{
+    public sealed class DnsPreset
+    {
+        public string Id;
+        public string Name;
+        public string Primary;
+        public string Secondary;
+        public string Description;
+        public bool IsAuto;
+
+        public string ServersLabel
+        {
+            get { return IsAuto ? "DHCP / провайдер" : (Primary + "  /  " + Secondary); }
+        }
+    }
+
+    public static class DnsManager
+    {
+        public static readonly DnsPreset[] Presets = new[]
+        {
+            new DnsPreset
+            {
+                Id = "auto",
+                Name = "Авто (провайдер / DHCP)",
+                Primary = "",
+                Secondary = "",
+                Description = "Сбросить DNS на стандартные настройки сети",
+                IsAuto = true
+            },
+            new DnsPreset
+            {
+                Id = "cloudflare",
+                Name = "Cloudflare DNS",
+                Primary = "1.1.1.1",
+                Secondary = "1.0.0.1",
+                Description = "Быстрый и популярный публичный DNS"
+            },
+            new DnsPreset
+            {
+                Id = "google",
+                Name = "Google Public DNS",
+                Primary = "8.8.8.8",
+                Secondary = "8.8.4.4",
+                Description = "Надёжный резервный DNS от Google"
+            },
+            new DnsPreset
+            {
+                Id = "quad9",
+                Name = "Quad9 DNS",
+                Primary = "9.9.9.9",
+                Secondary = "149.112.112.112",
+                Description = "Публичный DNS с защитой от вредоносных доменов"
+            },
+            new DnsPreset
+            {
+                Id = "adguard",
+                Name = "AdGuard DNS",
+                Primary = "94.140.14.14",
+                Secondary = "94.140.15.15",
+                Description = "DNS с базовой блокировкой рекламы и трекеров"
+            }
+        };
+
+        static bool IsVirtualOrTunnelAdapter(NetworkInterface ni)
+        {
+            if (ni.NetworkInterfaceType == NetworkInterfaceType.Loopback ||
+                ni.NetworkInterfaceType == NetworkInterfaceType.Tunnel)
+                return true;
+
+            string text = ((ni.Name ?? "") + " " + (ni.Description ?? "")).ToLowerInvariant();
+            string[] skip = new[]
+            {
+                "virtual", "vmware", "vbox", "hyper-v", "vethernet", "wsl",
+                "wireguard", "wintun", "tap-", "tun", "zerotier", "tailscale",
+                "radmin", "hamachi", "nordlynx", "amnezia", "sing-box", "xray", "outline", "loopback"
+            };
+            foreach (string s in skip)
+            {
+                if (text.Contains(s)) return true;
+            }
+            return false;
+        }
+
+        public static List<string> GetActiveAdapterNames()
+        {
+            List<string> result = new List<string>();
+            try
+            {
+                foreach (NetworkInterface ni in NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    if (ni.OperationalStatus != OperationalStatus.Up) continue;
+                    if (IsVirtualOrTunnelAdapter(ni)) continue;
+                    if (ni.NetworkInterfaceType != NetworkInterfaceType.Ethernet &&
+                        ni.NetworkInterfaceType != NetworkInterfaceType.Wireless80211 &&
+                        ni.NetworkInterfaceType != NetworkInterfaceType.GigabitEthernet)
+                        continue;
+
+                    IPInterfaceProperties ip = ni.GetIPProperties();
+                    bool hasGateway = false;
+                    foreach (GatewayIPAddressInformation gw in ip.GatewayAddresses)
+                    {
+                        if (gw.Address != null && gw.Address.AddressFamily == AddressFamily.InterNetwork && !gw.Address.ToString().Equals("0.0.0.0"))
+                        {
+                            hasGateway = true;
+                            break;
+                        }
+                    }
+                    if (!hasGateway) continue;
+                    result.Add(ni.Name);
+                }
+            }
+            catch { }
+            return result;
+        }
+
+        public static string GetCurrentDnsSummary(out string detectedPresetId)
+        {
+            detectedPresetId = "auto";
+            try
+            {
+                List<string> adapters = GetActiveAdapterNames();
+                if (adapters.Count == 0) return "Активный сетевой адаптер не найден";
+
+                foreach (NetworkInterface ni in NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    if (!string.Equals(ni.Name, adapters[0], StringComparison.OrdinalIgnoreCase)) continue;
+                    IPInterfaceProperties ip = ni.GetIPProperties();
+                    List<string> v4 = new List<string>();
+                    foreach (var addr in ip.DnsAddresses)
+                    {
+                        if (addr.AddressFamily == AddressFamily.InterNetwork)
+                            v4.Add(addr.ToString());
+                    }
+                    if (v4.Count == 0) return ni.Name + ": авто";
+
+                    foreach (DnsPreset p in Presets)
+                    {
+                        if (!p.IsAuto && string.Equals(v4[0], p.Primary, StringComparison.OrdinalIgnoreCase))
+                        {
+                            detectedPresetId = p.Id;
+                            break;
+                        }
+                    }
+                    return ni.Name + ": " + string.Join(", ", v4);
+                }
+            }
+            catch { }
+            return "Не удалось определить текущий DNS";
+        }
+
+        public static bool ApplyPreset(DnsPreset preset, out string message)
+        {
+            message = "";
+            if (preset == null) { message = "DNS-провайдер не выбран."; return false; }
+
+            List<string> adapters = GetActiveAdapterNames();
+            if (adapters.Count == 0)
+            {
+                message = "Не найдено активных сетевых адаптеров (Ethernet / Wi-Fi).";
+                Log.Write("DNS: " + message, LogKind.Warn);
+                return false;
+            }
+
+            string netsh = Sys.Exe("netsh.exe");
+            int updated = 0;
+            string lastErr = "";
+
+            foreach (string iface in adapters)
+            {
+                string o;
+                if (preset.IsAuto)
+                {
+                    int rc = Sys.Run(netsh, "interface ipv4 set dnsservers name=\"" + iface + "\" source=dhcp", out o, 15000);
+                    if (rc == 0) updated++;
+                    else lastErr = (o ?? "").Trim();
+                }
+                else
+                {
+                    int rc1 = Sys.Run(netsh, "interface ipv4 set dnsservers name=\"" + iface + "\" static " + preset.Primary + " primary", out o, 15000);
+                    if (rc1 == 0)
+                    {
+                        if (!string.IsNullOrEmpty(preset.Secondary))
+                            Sys.Run(netsh, "interface ipv4 add dnsservers name=\"" + iface + "\" " + preset.Secondary + " index=2", out o, 15000);
+                        updated++;
+                    }
+                    else
+                    {
+                        lastErr = (o ?? "").Trim();
+                    }
+                }
+            }
+
+            string flushOut;
+            Sys.Run(Sys.Exe("ipconfig.exe"), "/flushdns", out flushOut, 10000);
+
+            if (updated > 0)
+            {
+                message = preset.IsAuto
+                    ? "DNS сброшен на «Авто (DHCP)» для адаптера: " + string.Join(", ", adapters)
+                    : "Установлен " + preset.Name + " (" + preset.Primary + " / " + preset.Secondary + ") для: " + string.Join(", ", adapters);
+                Log.Write(message, LogKind.Ok);
+                return true;
+            }
+
+            message = "Не удалось изменить DNS" + (string.IsNullOrEmpty(lastErr) ? "." : ": " + lastErr);
+            Log.Write(message, LogKind.Err);
+            return false;
+        }
+    }
+}

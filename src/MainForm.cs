@@ -144,7 +144,7 @@ namespace ZapretManager
         readonly HashSet<string> selectedConflictKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         readonly HashSet<string> knownConflictKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         bool conflictsIgnoredThisSession;
-        Button btnSvcDiag, btnSvcTests, btnSvcHosts, btnSvcRestartDiscord, btnSvcCache;
+        Button btnSvcDiag, btnSvcTests, btnSvcHosts, btnSvcDns, btnSvcRestartDiscord, btnSvcCache;
         Button btnProfileExport, btnProfileImport;
 
         Panel pageSettings;

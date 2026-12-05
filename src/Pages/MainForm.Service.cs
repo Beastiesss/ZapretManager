@@ -141,37 +141,46 @@ namespace ZapretManager
             Panel spacer1 = new Panel { Dock = DockStyle.Top, Height = 12 };
             Panel cardTools = RegisterCard(Theme.CreateCard(14));
             cardTools.Dock = DockStyle.Top;
-            cardTools.Height = 102;
+            cardTools.Height = 136;
             cardTools.Controls.Add(RegisterPrimary(new Label { Text = "Инструменты", Font = new Font("Segoe UI Semibold", 10.2f), Location = new Point(14, 12), AutoSize = true }));
 
-            FlowLayoutPanel toolsFlow = new FlowLayoutPanel { Location = new Point(14, 44), Size = new Size(760, 44), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
+            FlowLayoutPanel toolsFlow = new FlowLayoutPanel { Location = new Point(14, 44), Size = new Size(760, 80), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right, WrapContents = true };
             btnSvcDiag = RegisterButton(Theme.CreateButton("Диагностика"));
             btnSvcDiag.Width = 124;
-            btnSvcDiag.Margin = new Padding(0, 0, 8, 0);
+            btnSvcDiag.Margin = new Padding(0, 0, 8, 6);
             btnSvcDiag.Click += delegate { RunDiagnostics(); };
 
             btnSvcTests = RegisterButton(Theme.CreateButton("Тесты (PowerShell)"));
             btnSvcTests.Width = 152;
-            btnSvcTests.Margin = new Padding(0, 0, 8, 0);
+            btnSvcTests.Margin = new Padding(0, 0, 8, 6);
             btnSvcTests.Click += delegate { RunTask(() => { Zapret.OpenTests(); return true; }, "Тесты"); };
 
             btnSvcHosts = RegisterButton(Theme.CreateButton("Обновить hosts"));
             btnSvcHosts.Width = 136;
-            btnSvcHosts.Margin = new Padding(0, 0, 8, 0);
+            btnSvcHosts.Margin = new Padding(0, 0, 8, 6);
             btnSvcHosts.Click += delegate { RunTask(() => { Zapret.UpdateHosts(); return true; }, "Обновление hosts"); };
+
+            btnSvcDns = RegisterButton(Theme.CreateButton("DNS"));
+            btnSvcDns.Width = 88;
+            btnSvcDns.Margin = new Padding(0, 0, 8, 6);
+            btnSvcDns.Click += delegate { ShowDnsPickerDialog(); };
+            if (sidebarTip != null)
+                sidebarTip.SetToolTip(btnSvcDns, "Выбрать DNS-провайдера (Cloudflare, Google, Quad9, AdGuard или Авто)");
 
             btnSvcRestartDiscord = RegisterButton(Theme.CreateButton("Перезапустить Discord", primary: true));
             btnSvcRestartDiscord.Width = 178;
-            btnSvcRestartDiscord.Margin = new Padding(0, 0, 8, 0);
+            btnSvcRestartDiscord.Margin = new Padding(0, 0, 8, 6);
             btnSvcRestartDiscord.Click += delegate { RunTask(ProfileManager.RestartDiscord, "Перезапуск Discord"); };
 
             btnSvcCache = RegisterButton(Theme.CreateButton("Очистить кэш Discord"));
             btnSvcCache.Width = 166;
+            btnSvcCache.Margin = new Padding(0, 0, 8, 6);
             btnSvcCache.Click += delegate { ClearCache(); };
 
             toolsFlow.Controls.Add(btnSvcDiag);
             toolsFlow.Controls.Add(btnSvcTests);
             toolsFlow.Controls.Add(btnSvcHosts);
+            toolsFlow.Controls.Add(btnSvcDns);
             toolsFlow.Controls.Add(btnSvcRestartDiscord);
             toolsFlow.Controls.Add(btnSvcCache);
             cardTools.Controls.Add(toolsFlow);
@@ -572,6 +581,30 @@ namespace ZapretManager
                     Notify("Профиль настроек успешно импортирован.", ToastKind.Success);
                 }
                 catch (Exception ex) { Warn("Ошибка импорта: " + ex.Message); }
+            }
+        }
+
+        void ShowDnsPickerDialog()
+        {
+            using (DnsPickerDialog dlg = new DnsPickerDialog())
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK || dlg.SelectedPreset == null)
+                    return;
+
+                DnsPreset chosen = dlg.SelectedPreset;
+                if (btnSvcDns != null) btnSvcDns.Enabled = false;
+                SetStatusText("Применение DNS: " + chosen.Name + "…");
+                Task.Run(delegate
+                {
+                    string msg;
+                    bool ok = DnsManager.ApplyPreset(chosen, out msg);
+                    BeginUi(delegate
+                    {
+                        if (btnSvcDns != null) btnSvcDns.Enabled = true;
+                        SetStatusText(ok ? "DNS обновлён" : "Ошибка настройки DNS");
+                        Notify(msg, ok ? ToastKind.Success : ToastKind.Warning);
+                    });
+                });
             }
         }
 

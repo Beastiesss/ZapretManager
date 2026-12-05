@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -1608,6 +1609,183 @@ namespace ZapretManager
                 if (hueBitmap != null) hueBitmap.Dispose();
             }
             base.Dispose(disposing);
+        }
+    }
+
+    public sealed class DnsPickerDialog : Form
+    {
+        public DnsPreset SelectedPreset { get; private set; }
+        readonly List<(DnsPreset Preset, Panel Card, RadioButton Radio)> cards = new List<(DnsPreset, Panel, RadioButton)>();
+
+        public DnsPickerDialog()
+        {
+            ThemePalette p = Theme.Current;
+
+            Text = "Настройка DNS";
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            StartPosition = FormStartPosition.CenterParent;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            ShowInTaskbar = false;
+            ClientSize = new Size(470, 444);
+            BackColor = p.BgMain;
+            ForeColor = p.TextPrimary;
+            Font = new Font("Segoe UI", 9.2f);
+            DoubleBuffered = true;
+            HandleCreated += delegate { Theme.ApplyTitleBar(this, Theme.Current); };
+
+            Label lblTitle = new Label
+            {
+                Text = "Выбор DNS-провайдера",
+                Font = new Font("Segoe UI Semibold", 13f),
+                ForeColor = p.TextPrimary,
+                BackColor = Color.Transparent,
+                Location = new Point(20, 16),
+                AutoSize = true
+            };
+
+            string detectedId;
+            string currentSummary = DnsManager.GetCurrentDnsSummary(out detectedId);
+            Label lblCurrent = new Label
+            {
+                Text = "Сейчас: " + currentSummary,
+                Font = new Font("Segoe UI", 8.6f),
+                ForeColor = p.TextSecondary,
+                BackColor = Color.Transparent,
+                Location = new Point(20, 46),
+                Size = new Size(430, 20),
+                AutoEllipsis = true
+            };
+
+            Controls.Add(lblTitle);
+            Controls.Add(lblCurrent);
+
+            int y = 76;
+            foreach (DnsPreset preset in DnsManager.Presets)
+            {
+                DnsPreset captured = preset;
+                bool isSel = string.Equals(preset.Id, detectedId, StringComparison.OrdinalIgnoreCase);
+
+                Panel card = new Panel
+                {
+                    Location = new Point(20, y),
+                    Size = new Size(430, 56),
+                    BackColor = p.BgCard,
+                    Cursor = Cursors.Hand
+                };
+                card.Paint += delegate(object s, PaintEventArgs e)
+                {
+                    bool active = SelectedPreset == captured;
+                    Color border = active ? p.Accent : p.Border;
+                    using (Pen pen = new Pen(border, active ? 1.8f : 1f))
+                        e.Graphics.DrawRectangle(pen, 0, 0, card.Width - 1, card.Height - 1);
+                };
+
+                RadioButton rb = new RadioButton
+                {
+                    Location = new Point(12, 19),
+                    Size = new Size(18, 18),
+                    Checked = isSel,
+                    BackColor = Color.Transparent,
+                    Cursor = Cursors.Hand
+                };
+
+                Label lName = new Label
+                {
+                    Text = preset.Name,
+                    Font = new Font("Segoe UI Semibold", 9.5f),
+                    ForeColor = p.TextPrimary,
+                    BackColor = Color.Transparent,
+                    Location = new Point(36, 8),
+                    AutoSize = true,
+                    Cursor = Cursors.Hand
+                };
+
+                Label lIps = new Label
+                {
+                    Text = preset.ServersLabel,
+                    Font = new Font("Consolas", 8.5f),
+                    ForeColor = p.Accent,
+                    BackColor = Color.Transparent,
+                    TextAlign = ContentAlignment.MiddleRight,
+                    Location = new Point(240, 8),
+                    Size = new Size(178, 18),
+                    Cursor = Cursors.Hand
+                };
+
+                Label lDesc = new Label
+                {
+                    Text = preset.Description,
+                    Font = new Font("Segoe UI", 8.4f),
+                    ForeColor = p.TextSecondary,
+                    BackColor = Color.Transparent,
+                    Location = new Point(36, 30),
+                    Size = new Size(382, 18),
+                    AutoEllipsis = true,
+                    Cursor = Cursors.Hand
+                };
+
+                Action selectThis = delegate
+                {
+                    SelectedPreset = captured;
+                    foreach (var entry in cards)
+                    {
+                        entry.Radio.Checked = entry.Preset == captured;
+                        entry.Card.Invalidate();
+                    }
+                };
+
+                rb.Click += delegate { selectThis(); };
+                card.Click += delegate { selectThis(); };
+                lName.Click += delegate { selectThis(); };
+                lIps.Click += delegate { selectThis(); };
+                lDesc.Click += delegate { selectThis(); };
+
+                card.Controls.Add(rb);
+                card.Controls.Add(lName);
+                card.Controls.Add(lIps);
+                card.Controls.Add(lDesc);
+                Controls.Add(card);
+                cards.Add((captured, card, rb));
+
+                if (isSel) SelectedPreset = captured;
+                y += 62;
+            }
+
+            if (SelectedPreset == null && cards.Count > 0)
+            {
+                SelectedPreset = cards[0].Preset;
+                cards[0].Radio.Checked = true;
+            }
+
+            Panel footer = new Panel
+            {
+                Dock = DockStyle.Bottom,
+                Height = 56,
+                BackColor = p.BgSidebar
+            };
+            footer.Paint += delegate(object s, PaintEventArgs e)
+            {
+                using (Pen pen = new Pen(p.Border, 1f))
+                    e.Graphics.DrawLine(pen, 0, 0, footer.Width, 0);
+            };
+
+            Button btnCancel = Theme.CreateButton("Отмена");
+            btnCancel.Size = new Size(104, 34);
+            btnCancel.Location = new Point(216, 11);
+            btnCancel.Click += delegate { DialogResult = DialogResult.Cancel; Close(); };
+
+            Button btnApply = Theme.CreateButton("Применить", primary: true);
+            btnApply.Size = new Size(124, 34);
+            btnApply.Location = new Point(326, 11);
+            btnApply.Click += delegate { DialogResult = DialogResult.OK; Close(); };
+
+            footer.Controls.Add(btnCancel);
+            footer.Controls.Add(btnApply);
+            Controls.Add(footer);
+
+            AcceptButton = btnApply;
+            CancelButton = btnCancel;
         }
     }
 }

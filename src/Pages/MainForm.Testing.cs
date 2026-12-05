@@ -269,7 +269,10 @@ namespace ZapretManager
             else if (low.Contains("tls") || low.Contains("ssl") || low.Contains("reset") || low.Contains("сброш") || low.Contains("eof") || low.Contains("closed"))
                 body = "Соединение разорвано на этапе HTTPS/TLS-рукопожатия — типичный признак DPI-блокировки.\n\nЗапустите «Протестировать стратегии» или выберите другой конфиг.";
             else if (low.Contains("dns") || low.Contains("host") || low.Contains("неизвест"))
-                body = "Не удалось разрешить доменное имя через DNS. Проверьте интернет-соединение или настройки DNS.";
+            {
+                title = "Ошибка DNS — сайт не найден";
+                body = "Провайдер не выдал IP-адрес для этого сайта (или мешает старая запись в файле hosts).\n\nНажмите «DNS» в разделе «Служба и система», чтобы переключить DNS на Cloudflare (1.1.1.1) или Google (8.8.8.8), либо включите «Безопасный DNS» в настройках браузера.";
+            }
             else if (low.Contains("ping") || low.Contains("пинг"))
                 body = "Проверка доступности узла по протоколу ICMP (Ping).";
             else
@@ -527,6 +530,31 @@ namespace ZapretManager
             }
             lastProbeOk = ok;
             lastProbeTotal = all.Count;
+
+            List<string> dnsFailed = new List<string>();
+            foreach (ProbeResult r in all)
+            {
+                if (ProbeReachable(r)) continue;
+                string det = (r.Detail ?? "").ToLowerInvariant();
+                if (det.Contains("неизвест") || det.Contains("no such host") || det.Contains("name or service not known"))
+                {
+                    if (r.Target != null && !string.IsNullOrEmpty(r.Target.Name))
+                        dnsFailed.Add(r.Target.Name);
+                }
+            }
+            if (dnsFailed.Count > 0 && toasts != null)
+            {
+                string sample = dnsFailed.Count <= 2
+                    ? string.Join(", ", dnsFailed)
+                    : dnsFailed[0] + ", " + dnsFailed[1] + " и др.";
+                toasts.Show(
+                    "Проблема с DNS (" + sample + "): провайдер не отдал IP сайта. Переключите DNS на 1.1.1.1 или 8.8.8.8.",
+                    ToastKind.Warning,
+                    11000,
+                    "Настроить DNS",
+                    delegate { ShowDnsPickerDialog(); });
+            }
+
             EvaluateWatchdog(all);
             RefreshStatus();
         }
