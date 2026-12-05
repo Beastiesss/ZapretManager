@@ -111,7 +111,7 @@ namespace ZapretManager
         Button btnProbeRun, btnProbeCancel;
         Label lblProbeSummary;
         ListView lvStrategies;
-        Button btnCompareRun, btnCompareCancel, btnCompareApply;
+        Button btnCompareRun, btnCompareCancel, btnCompareApply, btnCompareStability;
         ComboBox cmbCompareVersion;
         List<ZapretVersionInfo> compareVersionItems = new List<ZapretVersionInfo>();
         bool suppressCompareVersionEvent;
@@ -279,7 +279,20 @@ namespace ZapretManager
             public bool YouTubeOk;
             public int OkCount;
             public long AvgMs = -1;
+            public int StabilityPct = -1;
+            public long JitterMs = -1;
             public string State;
+
+            public string StabilityText
+            {
+                get
+                {
+                    if (StabilityPct < 0) return "—";
+                    return JitterMs >= 0
+                        ? string.Format("{0}% (±{1} мс)", StabilityPct, JitterMs)
+                        : StabilityPct + "%";
+                }
+            }
         }
 
         public MainForm(string[] args, bool runAutoSelectOnStart = false)
@@ -1179,20 +1192,28 @@ namespace ZapretManager
 
             btnCompareRun = RegisterButton(Theme.CreateButton("Протестировать стратегии", primary: true));
             btnCompareRun.Location = new Point(12, 10);
-            btnCompareRun.Size = new Size(204, 32);
+            btnCompareRun.Size = new Size(194, 32);
             btnCompareRun.Click += delegate { StartSmartAutoSelect(fromWizard: false); };
 
             btnCompareCancel = RegisterButton(Theme.CreateButton("Остановить"));
-            btnCompareCancel.Location = new Point(224, 10);
-            btnCompareCancel.Size = new Size(106, 32);
+            btnCompareCancel.Location = new Point(212, 10);
+            btnCompareCancel.Size = new Size(96, 32);
             btnCompareCancel.Enabled = false;
             btnCompareCancel.Click += delegate { if (compareCts != null) compareCts.Cancel(); };
 
             btnCompareApply = RegisterButton(Theme.CreateButton("Применить выбранную", primary: true));
-            btnCompareApply.Location = new Point(338, 10);
-            btnCompareApply.Size = new Size(176, 32);
+            btnCompareApply.Location = new Point(314, 10);
+            btnCompareApply.Size = new Size(164, 32);
             btnCompareApply.Enabled = false;
             btnCompareApply.Click += delegate { ApplySelectedBenchmarkedStrategy(); };
+
+            btnCompareStability = RegisterButton(Theme.CreateButton("Стабильность"));
+            btnCompareStability.Location = new Point(484, 10);
+            btnCompareStability.Size = new Size(122, 32);
+            btnCompareStability.Enabled = false;
+            btnCompareStability.Click += delegate { StartSelectedStabilityTest(); };
+            if (sidebarTip != null)
+                sidebarTip.SetToolTip(btnCompareStability, "Проверить стабильность выбранной стратегии (6 раундов подряд)");
 
             cmbCompareVersion = new ComboBox
             {
@@ -1215,13 +1236,19 @@ namespace ZapretManager
                 BorderStyle = BorderStyle.FixedSingle,
                 HeaderStyle = ColumnHeaderStyle.Nonclickable
             };
-            lvStrategies.Columns.Add("#", 36);
-            lvStrategies.Columns.Add("Стратегия", 210);
-            lvStrategies.Columns.Add("Discord", 72);
-            lvStrategies.Columns.Add("YouTube", 76);
-            lvStrategies.Columns.Add("Средняя задержка", 116);
-            lvStrategies.Columns.Add("Состояние", 156);
-            lvStrategies.SelectedIndexChanged += delegate { btnCompareApply.Enabled = lvStrategies.SelectedItems.Count > 0 && !busy; };
+            lvStrategies.Columns.Add("#", 34);
+            lvStrategies.Columns.Add("Стратегия", 196);
+            lvStrategies.Columns.Add("Discord", 66);
+            lvStrategies.Columns.Add("YouTube", 70);
+            lvStrategies.Columns.Add("Задержка", 104);
+            lvStrategies.Columns.Add("Стабильность", 122);
+            lvStrategies.Columns.Add("Состояние", 146);
+            lvStrategies.SelectedIndexChanged += delegate
+            {
+                bool hasSel = lvStrategies.SelectedItems.Count > 0 && !busy;
+                btnCompareApply.Enabled = hasSel;
+                if (btnCompareStability != null) btnCompareStability.Enabled = hasSel;
+            };
             lvStrategies.DoubleClick += delegate { ApplySelectedBenchmarkedStrategy(); };
             lvStrategies.MouseMove += OnCompareListMouseMove;
             lvStrategies.MouseLeave += delegate { CloseCompareDetailPopup(); };
@@ -1230,12 +1257,13 @@ namespace ZapretManager
 
             compareCard.Resize += delegate
             {
-                cmbCompareVersion.Location = new Point(Math.Max(496, compareCard.ClientSize.Width - cmbCompareVersion.Width - 12), 12);
+                cmbCompareVersion.Location = new Point(Math.Max(614, compareCard.ClientSize.Width - cmbCompareVersion.Width - 12), 12);
             };
 
             compareCard.Controls.Add(btnCompareRun);
             compareCard.Controls.Add(btnCompareCancel);
             compareCard.Controls.Add(btnCompareApply);
+            compareCard.Controls.Add(btnCompareStability);
             compareCard.Controls.Add(cmbCompareVersion);
             compareCard.Controls.Add(lvStrategies);
 
@@ -3470,6 +3498,286 @@ namespace ZapretManager
             return (null, "порты заняты");
         }
 
+        sealed class StabilityCheckResult
+        {
+            public int StabilityPct = -1;
+            public long JitterMs = -1;
+            public long AvgMs = -1;
+            public int OkRounds;
+            public int TotalRounds;
+            public int LastOkCount;
+            public bool LastDcOk;
+            public bool LastYtOk;
+            public List<ProbeResult> LastResults;
+            public string FailedState;
+        }
+
+        /// <summary>
+        /// Прогоняет несколько последовательных раундов на одном изолированном процессе winws
+        /// (с автоматическим переподбором свободного диапазона портов при необходимости)
+        /// и вычисляет процент стабильности и джиттер задержки (±мс).
+        /// </summary>
+        static async Task<StabilityCheckResult> RunStabilityCheckAsync(
+            string strategy,
+            IList<ProbeTarget> targets,
+            IsolatedPortSlot portSlot,
+            int rounds,
+            int delayBetweenRoundsMs,
+            Action<int, int> onRoundProgress,
+            CancellationToken token)
+        {
+            const int BlockSize = 100;
+            const int DefaultStart = 58200;
+            int minFree = Math.Max(16, targets.Count * 2);
+
+            StabilityCheckResult res = new StabilityCheckResult { TotalRounds = rounds };
+            List<long> roundLatencies = new List<long>(rounds);
+            int okRounds = 0;
+
+            if (portSlot.Start <= 0 || !NetworkProbe.HasEnoughFreePorts(portSlot.Start, portSlot.End, minFree))
+            {
+                var range = NetworkProbe.FindFreePortRange(BlockSize, portSlot.Start > 0 ? portSlot.Start + BlockSize : DefaultStart, minFree, excludeStart: portSlot.Start);
+                portSlot.Start = range.Start;
+                portSlot.End = range.End;
+            }
+
+            Process testProc = null;
+            try
+            {
+                testProc = Zapret.StartIsolatedTestProcess(strategy, portSlot.Start, portSlot.End);
+                if (testProc == null) { res.FailedState = "не запустился"; return res; }
+                await Task.Delay(700, token).ConfigureAwait(false);
+                if (testProc.HasExited) { res.FailedState = "завершился с ошибкой"; return res; }
+
+                for (int r = 0; r < rounds; r++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (onRoundProgress != null) onRoundProgress(r + 1, rounds);
+
+                    List<ProbeResult> probe = null;
+                    for (int portTry = 0; portTry < 2; portTry++)
+                    {
+                        try
+                        {
+                            probe = await NetworkProbe.QuickIsolatedAsync(targets, portSlot.Start, portSlot.End, token).ConfigureAwait(false);
+                            break;
+                        }
+                        catch (IsolatedPortExhaustedException)
+                        {
+                            if (testProc != null)
+                            {
+                                try { if (!testProc.HasExited) testProc.Kill(); } catch { }
+                                finally { testProc.Dispose(); testProc = null; }
+                            }
+                            int oldStart = portSlot.Start;
+                            var next = NetworkProbe.FindFreePortRange(BlockSize, oldStart + BlockSize, minFree, excludeStart: oldStart);
+                            portSlot.Start = next.Start;
+                            portSlot.End = next.End;
+                            Log.Write(string.Format("Тест стабильности «{0}»: переключение портов {1}–{2} -> {3}–{4}.",
+                                strategy, oldStart, oldStart + BlockSize - 1, portSlot.Start, portSlot.End), LogKind.Warn);
+
+                            testProc = Zapret.StartIsolatedTestProcess(strategy, portSlot.Start, portSlot.End);
+                            if (testProc == null) { res.FailedState = "не запустился"; return res; }
+                            await Task.Delay(700, token).ConfigureAwait(false);
+                            if (testProc.HasExited) { res.FailedState = "завершился с ошибкой"; return res; }
+                        }
+                    }
+
+                    if (probe == null)
+                    {
+                        res.FailedState = "порты заняты";
+                        return res;
+                    }
+
+                    res.LastResults = probe;
+                    int okCount = 0, dcCnt = 0, ytCnt = 0;
+                    long sumMs = 0;
+                    int msCount = 0;
+                    foreach (ProbeResult pr in probe)
+                    {
+                        bool good = ProbeReachable(pr);
+                        string grp = pr.Target.Group ?? "";
+                        if (grp.StartsWith("Discord", StringComparison.OrdinalIgnoreCase)) { if (good) dcCnt++; }
+                        else if (grp.StartsWith("YouTube", StringComparison.OrdinalIgnoreCase)) { if (good) ytCnt++; }
+                        if (good)
+                        {
+                            okCount++;
+                            long m = EffectivePingMs(pr);
+                            if (m >= 0) { sumMs += m; msCount++; }
+                        }
+                    }
+
+                    res.LastOkCount = okCount;
+                    res.LastDcOk = dcCnt > 0;
+                    res.LastYtOk = ytCnt > 0;
+                    if (dcCnt > 0 && ytCnt > 0)
+                    {
+                        okRounds++;
+                        if (msCount > 0) roundLatencies.Add(sumMs / msCount);
+                    }
+
+                    if (r + 1 < rounds && delayBetweenRoundsMs > 0)
+                        await Task.Delay(delayBetweenRoundsMs, token).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                if (testProc != null)
+                {
+                    try { if (!testProc.HasExited) testProc.Kill(); } catch { }
+                    finally { testProc.Dispose(); }
+                }
+            }
+
+            res.OkRounds = okRounds;
+            res.StabilityPct = rounds > 0 ? (int)Math.Round(100.0 * okRounds / rounds) : 0;
+            if (roundLatencies.Count > 0)
+            {
+                long totalMs = 0;
+                foreach (long v in roundLatencies) totalMs += v;
+                long avg = totalMs / roundLatencies.Count;
+                res.AvgMs = avg;
+                if (roundLatencies.Count >= 2)
+                {
+                    long devSum = 0;
+                    foreach (long v in roundLatencies) devSum += Math.Abs(v - avg);
+                    res.JitterMs = devSum / roundLatencies.Count;
+                }
+                else
+                {
+                    res.JitterMs = 0;
+                }
+            }
+            return res;
+        }
+
+        void StartSelectedStabilityTest()
+        {
+            if (busy || compareCts != null) return;
+            if (!Zapret.HasActiveVersion)
+            {
+                Warn("Сначала добавьте или скачайте версию Zapret на вкладке «Версии Zapret».");
+                SwitchPage(3);
+                return;
+            }
+            if (lvStrategies == null || lvStrategies.SelectedItems.Count == 0)
+            {
+                Notify("Выберите стратегию в таблице для проверки стабильности.", ToastKind.Info);
+                return;
+            }
+
+            ListViewItem selItem = lvStrategies.SelectedItems[0];
+            string strategy = selItem.Tag as string;
+            if (string.IsNullOrEmpty(strategy)) return;
+
+            const int Rounds = 6;
+            busy = true;
+            compareCts = new CancellationTokenSource();
+            CancellationToken token = compareCts.Token;
+            btnCompareRun.Enabled = false;
+            btnSmartSelect.Enabled = false;
+            btnCompareCancel.Enabled = true;
+            btnCompareApply.Enabled = false;
+            if (btnCompareStability != null) btnCompareStability.Enabled = false;
+            if (cmbCompareVersion != null) cmbCompareVersion.Enabled = false;
+            CloseCompareDetailPopup();
+
+            Task.Run(async delegate
+            {
+                List<ProbeTarget> keyTargets = KeyTargets();
+                IsolatedPortSlot portSlot = new IsolatedPortSlot();
+                StabilityCheckResult stab = null;
+                try
+                {
+                    stab = await RunStabilityCheckAsync(
+                        strategy,
+                        keyTargets,
+                        portSlot,
+                        Rounds,
+                        800,
+                        delegate(int cur, int tot)
+                        {
+                            BeginUi(delegate
+                            {
+                                SetStatusText(string.Format("Проверка стабильности «{0}»: раунд {1}/{2}…", strategy, cur, tot));
+                                if (!selItem.ListView.IsDisposed && selItem.Index >= 0 && selItem.SubItems.Count > 6)
+                                {
+                                    selItem.SubItems[5].Text = string.Format("раунд {0}/{1}…", cur, tot);
+                                    selItem.ForeColor = Theme.Current.TextMuted;
+                                }
+                            });
+                        },
+                        token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) { }
+                catch (Exception ex)
+                {
+                    stab = new StabilityCheckResult { TotalRounds = Rounds, FailedState = "ошибка: " + ex.Message };
+                }
+                finally
+                {
+                    BeginUi(delegate
+                    {
+                        if (compareCts != null) { compareCts.Dispose(); compareCts = null; }
+                        busy = false;
+                        btnCompareRun.Enabled = true;
+                        btnSmartSelect.Enabled = Zapret.HasActiveVersion;
+                        btnCompareCancel.Enabled = false;
+                        bool hasSel = lvStrategies.SelectedItems.Count > 0;
+                        btnCompareApply.Enabled = hasSel;
+                        if (btnCompareStability != null) btnCompareStability.Enabled = hasSel;
+                        if (cmbCompareVersion != null) cmbCompareVersion.Enabled = compareVersionItems.Count > 0;
+
+                        if (token.IsCancellationRequested)
+                        {
+                            SetStatusText("Проверка стабильности остановлена.");
+                            return;
+                        }
+                        if (stab == null) return;
+
+                        if (stab.LastResults != null)
+                        {
+                            lock (compareRowDetails) compareRowDetails[strategy] = stab.LastResults;
+                        }
+
+                        if (!string.IsNullOrEmpty(stab.FailedState))
+                        {
+                            if (selItem.ListView != null && selItem.Index >= 0 && selItem.SubItems.Count > 6)
+                            {
+                                selItem.SubItems[5].Text = "—";
+                                selItem.SubItems[6].Text = stab.FailedState;
+                                selItem.ForeColor = Theme.Current.Danger;
+                            }
+                            SetStatusText("Стабильность «" + strategy + "»: " + stab.FailedState);
+                            Notify("Не удалось проверить стабильность «" + strategy + "»: " + stab.FailedState, ToastKind.Warning);
+                            return;
+                        }
+
+                        string stabText = stab.JitterMs >= 0
+                            ? string.Format("{0}% (±{1} мс)", stab.StabilityPct, stab.JitterMs)
+                            : stab.StabilityPct + "%";
+                        bool isGood = stab.StabilityPct >= 67;
+                        if (selItem.ListView != null && selItem.Index >= 0 && selItem.SubItems.Count > 6)
+                        {
+                            selItem.SubItems[2].Text = stab.LastDcOk ? "OK" : "нет";
+                            selItem.SubItems[3].Text = stab.LastYtOk ? "OK" : "нет";
+                            selItem.SubItems[4].Text = stab.AvgMs >= 0 ? stab.AvgMs + " мс" : "—";
+                            selItem.SubItems[5].Text = stabText;
+                            selItem.SubItems[6].Text = string.Format("{0}/{1} раундов", stab.OkRounds, stab.TotalRounds);
+                            selItem.ForeColor = isGood ? Theme.Current.Success : (stab.OkRounds > 0 ? Theme.Current.Warning : Theme.Current.Danger);
+                        }
+
+                        string summary = string.Format(
+                            "«{0}»: стабильность {1} ({2}/{3} раундов{4})",
+                            strategy, stabText, stab.OkRounds, stab.TotalRounds,
+                            stab.AvgMs >= 0 ? ", ср. " + stab.AvgMs + " мс" : "");
+                        SetStatusText(summary);
+                        Notify(summary, isGood ? ToastKind.Success : ToastKind.Warning);
+                    });
+                }
+            });
+        }
+
         void StartSmartAutoSelect(bool fromWizard)
         {
             if (busy || compareCts != null) return;
@@ -3494,6 +3802,7 @@ namespace ZapretManager
             btnSmartSelect.Enabled = false;
             btnCompareCancel.Enabled = true;
             btnCompareApply.Enabled = false;
+            if (btnCompareStability != null) btnCompareStability.Enabled = false;
             if (cmbCompareVersion != null) cmbCompareVersion.Enabled = false;
             lock (compareRowDetails) compareRowDetails.Clear();
             CloseCompareDetailPopup();
@@ -3507,6 +3816,7 @@ namespace ZapretManager
                 {
                     (k + 1) + ".",
                     all[k],
+                    "—",
                     "—",
                     "—",
                     "—",
@@ -3541,7 +3851,8 @@ namespace ZapretManager
                                 live.SubItems[2].Text = "…";
                                 live.SubItems[3].Text = "…";
                                 live.SubItems[4].Text = "…";
-                                live.SubItems[5].Text = "проверка…";
+                                live.SubItems[5].Text = "—";
+                                live.SubItems[6].Text = "проверка…";
                                 live.ForeColor = Theme.Current.TextMuted;
                                 live.EnsureVisible();
                             }
@@ -3615,7 +3926,8 @@ namespace ZapretManager
                                         it.SubItems[2].Text = rSnap.DiscordOk ? "OK" : "нет";
                                         it.SubItems[3].Text = rSnap.YouTubeOk ? "OK" : "нет";
                                         it.SubItems[4].Text = rSnap.AvgMs >= 0 ? rSnap.AvgMs + " мс" : "—";
-                                        it.SubItems[5].Text = rSnap.State;
+                                        it.SubItems[5].Text = rSnap.StabilityText;
+                                        it.SubItems[6].Text = rSnap.State;
                                         it.ForeColor = rSnap.Ok ? Theme.Current.Success : (rSnap.OkCount > 0 ? Theme.Current.Warning : Theme.Current.Danger);
                                     }
                                 });
@@ -3623,15 +3935,97 @@ namespace ZapretManager
                         }
                     }
 
+                    // Фаза 2: проверка стабильности (3 раунда) для топ-3 рабочих стратегий
+                    if (!token.IsCancellationRequested)
+                    {
+                        List<CompareRow> topCandidates = new List<CompareRow>();
+                        foreach (CompareRow r in rows)
+                        {
+                            if (r.Ok) topCandidates.Add(r);
+                        }
+                        topCandidates.Sort(delegate(CompareRow a, CompareRow b)
+                        {
+                            int cnt = b.OkCount.CompareTo(a.OkCount);
+                            if (cnt != 0) return cnt;
+                            long pa = a.AvgMs < 0 ? long.MaxValue : a.AvgMs;
+                            long pb = b.AvgMs < 0 ? long.MaxValue : b.AvgMs;
+                            return pa.CompareTo(pb);
+                        });
+                        if (topCandidates.Count > 3)
+                            topCandidates.RemoveRange(3, topCandidates.Count - 3);
+
+                        const int TopStabilityRounds = 3;
+                        for (int tIdx = 0; tIdx < topCandidates.Count; tIdx++)
+                        {
+                            if (token.IsCancellationRequested) break;
+                            CompareRow cand = topCandidates[tIdx];
+                            int candNo = tIdx + 1;
+                            int candTotal = topCandidates.Count;
+                            int listIdx = all.IndexOf(cand.Name);
+
+                            try
+                            {
+                                StabilityCheckResult stab = await RunStabilityCheckAsync(
+                                    cand.Name,
+                                    keyTargets,
+                                    portSlot,
+                                    TopStabilityRounds,
+                                    700,
+                                    delegate(int cur, int tot)
+                                    {
+                                        BeginUi(delegate
+                                        {
+                                            SetStatusText(string.Format("Проверка стабильности ({0}/{1}): {2} — раунд {3}/{4}",
+                                                candNo, candTotal, cand.Name, cur, tot));
+                                            if (listIdx >= 0 && listIdx < lvStrategies.Items.Count)
+                                                lvStrategies.Items[listIdx].SubItems[5].Text = string.Format("раунд {0}/{1}…", cur, tot);
+                                        });
+                                    },
+                                    token).ConfigureAwait(false);
+
+                                if (string.IsNullOrEmpty(stab.FailedState))
+                                {
+                                    cand.StabilityPct = stab.StabilityPct;
+                                    cand.JitterMs = stab.JitterMs;
+                                    if (stab.AvgMs >= 0) cand.AvgMs = stab.AvgMs;
+                                    if (stab.LastResults != null)
+                                    {
+                                        lock (compareRowDetails) compareRowDetails[cand.Name] = stab.LastResults;
+                                    }
+                                    if (stab.StabilityPct < 50) cand.Ok = false;
+
+                                    BeginUi(delegate
+                                    {
+                                        if (listIdx >= 0 && listIdx < lvStrategies.Items.Count)
+                                        {
+                                            ListViewItem it = lvStrategies.Items[listIdx];
+                                            it.SubItems[4].Text = cand.AvgMs >= 0 ? cand.AvgMs + " мс" : "—";
+                                            it.SubItems[5].Text = cand.StabilityText;
+                                            it.ForeColor = cand.Ok ? Theme.Current.Success : Theme.Current.Warning;
+                                        }
+                                    });
+                                }
+                            }
+                            catch (OperationCanceledException) { break; }
+                            catch { }
+                        }
+                    }
+
                     rows.Sort(delegate(CompareRow a, CompareRow b)
                     {
                         int both = b.Ok.CompareTo(a.Ok);
                         if (both != 0) return both;
+                        int stabCmp = b.StabilityPct.CompareTo(a.StabilityPct);
+                        if (stabCmp != 0) return stabCmp;
                         int cnt = b.OkCount.CompareTo(a.OkCount);
                         if (cnt != 0) return cnt;
                         long pa = a.AvgMs < 0 ? long.MaxValue : a.AvgMs;
                         long pb = b.AvgMs < 0 ? long.MaxValue : b.AvgMs;
-                        return pa.CompareTo(pb);
+                        int pingCmp = pa.CompareTo(pb);
+                        if (pingCmp != 0) return pingCmp;
+                        long ja = a.JitterMs < 0 ? long.MaxValue : a.JitterMs;
+                        long jb = b.JitterMs < 0 ? long.MaxValue : b.JitterMs;
+                        return ja.CompareTo(jb);
                     });
                 }
                 finally
@@ -3659,6 +4053,7 @@ namespace ZapretManager
                                 r.DiscordOk ? "OK" : "нет",
                                 r.YouTubeOk ? "OK" : "нет",
                                 r.AvgMs >= 0 ? r.AvgMs + " мс" : "—",
+                                r.StabilityText,
                                 r.State
                             });
                             it.Tag = r.Name;
@@ -3675,6 +4070,7 @@ namespace ZapretManager
                                 "—",
                                 "—",
                                 "—",
+                                "—",
                                 string.Format("0/{0} серверов", keyTargets.Count)
                             });
                             it.Tag = rem;
@@ -3687,6 +4083,7 @@ namespace ZapretManager
                         {
                             lvStrategies.Items[0].Selected = true;
                             btnCompareApply.Enabled = true;
+                            if (btnCompareStability != null) btnCompareStability.Enabled = true;
                         }
 
                         RefreshStrategies();
@@ -3694,7 +4091,10 @@ namespace ZapretManager
                         CompareRow best = rows.Count > 0 ? rows[0] : null;
                         if (best != null && (best.Ok || best.OkCount > 0) && !token.IsCancellationRequested)
                         {
-                            SetStatusText("Лучшая стратегия: " + best.Name + (best.AvgMs >= 0 ? " (" + best.AvgMs + " мс)" : ""));
+                            string bestInfo = best.AvgMs >= 0 ? best.AvgMs + " мс" : "";
+                            if (best.StabilityPct >= 0)
+                                bestInfo += (bestInfo.Length > 0 ? " • " : "") + "стабильность " + best.StabilityText;
+                            SetStatusText("Лучшая стратегия: " + best.Name + (bestInfo.Length > 0 ? " (" + bestInfo + ")" : ""));
                             if (Confirm("Лучшая стратегия: " + best.Name +
                                 "\nDiscord: " + (best.DiscordOk ? "доступен" : "нет") +
                                 "   •   YouTube: " + (best.YouTubeOk ? "доступен" : "нет") +
@@ -3858,6 +4258,7 @@ namespace ZapretManager
                         st.DiscordOk > 0 ? "OK" : "нет",
                         st.YouTubeOk > 0 ? "OK" : "нет",
                         st.AvgPingMs >= 0 ? st.AvgPingMs + " мс" : "—",
+                        "—",
                         string.Format("{0}/{1} серверов", st.TotalOk, tot)
                     });
                     it.ForeColor = st.BothWorking ? p.Success : (st.TotalOk > 0 ? p.Warning : p.Danger);
@@ -3871,6 +4272,7 @@ namespace ZapretManager
                         "—",
                         "—",
                         "—",
+                        "—",
                         string.Format("0/{0} серверов", totalServers)
                     });
                     it.ForeColor = p.TextSecondary;
@@ -3881,7 +4283,9 @@ namespace ZapretManager
                 lvStrategies.Items.Add(it);
             }
             lvStrategies.EndUpdate();
-            btnCompareApply.Enabled = lvStrategies.SelectedItems.Count > 0 && !busy;
+            bool hasSelected = lvStrategies.SelectedItems.Count > 0 && !busy;
+            btnCompareApply.Enabled = hasSelected;
+            if (btnCompareStability != null) btnCompareStability.Enabled = hasSelected;
         }
 
         void CloseCompareDetailPopup()
