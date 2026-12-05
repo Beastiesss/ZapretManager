@@ -150,7 +150,7 @@ namespace ZapretManager
         Panel pageSettings;
         Button btnOpenThemePicker;
         Label lblCurrentThemeName;
-        CheckBox chkAutostart, chkSelfAutoUpdate, chkAutoUpdate, chkProbeAuto, chkWatchdog;
+        CheckBox chkAutostart, chkSelfAutoUpdate, chkAutoUpdate, chkProbeAuto, chkWatchdog, chkLivePing;
         Button btnSelfUpdate, btnOpenAppDir, btnOpenDataDir, btnOpenLogsDir, btnAbout;
         GitHubReleaseInfo pendingSelfUpdate;
         System.Windows.Forms.Timer updateBadgeTimer;
@@ -342,9 +342,9 @@ namespace ZapretManager
             statusTimer.Tick += delegate { RefreshStatus(); };
             statusTimer.Start();
 
-            livePingTimer = new System.Windows.Forms.Timer { Interval = 5000 };
+            livePingTimer = new System.Windows.Forms.Timer { Interval = 25000 };
             livePingTimer.Tick += delegate { TickLivePing(); };
-            livePingTimer.Start();
+            UpdateLivePingSchedule();
 
             HandleCreated += delegate { Theme.ApplyTitleBar(this, Theme.Current); };
             Load += OnFormLoad;
@@ -689,9 +689,26 @@ namespace ZapretManager
                 }
             }
             UpdateNavStyles();
+            UpdateLivePingSchedule();
             if (index == 2) LoadUserListsIntoUi();
             if (index == 3) RefreshVersionsList();
             if (index == 4) { RefreshServiceDetails(); ScanConflictsAsync(showToast: false); }
+        }
+
+        void UpdateLivePingSchedule()
+        {
+            if (livePingTimer == null) return;
+            bool enabled = Settings.GetBool("LivePingEnabled", true);
+            if (!enabled)
+            {
+                livePingTimer.Stop();
+                return;
+            }
+            int desired = (currentPageIndex == 1) ? 5000 : 25000;
+            if (livePingTimer.Interval != desired)
+                livePingTimer.Interval = desired;
+            if (!livePingTimer.Enabled)
+                livePingTimer.Start();
         }
 
         void UpdateNavStyles()
@@ -947,6 +964,8 @@ namespace ZapretManager
                 chkProbeAuto.Checked = Settings.GetBool("ProbeEvery5Min", false);
                 if (chkSelfAutoUpdate != null) chkSelfAutoUpdate.Checked = Settings.GetBool("SelfAutoUpdate", true);
                 if (chkWatchdog != null) chkWatchdog.Checked = Settings.GetBool("SmartWatchdog", true);
+                if (chkLivePing != null) chkLivePing.Checked = Settings.GetBool("LivePingEnabled", true);
+                UpdateLivePingSchedule();
                 ApplyNeuralSettingsFromStore();
                 BuildProbeList();
             }

@@ -360,6 +360,7 @@ namespace ZapretManager
         void TickLivePing()
         {
             if (IsDisposed || !Visible || WindowState == FormWindowState.Minimized) return;
+            if (!Settings.GetBool("LivePingEnabled", true)) return;
             if (livePingBusy || probeCts != null || compareCts != null || busy) return;
 
             List<ProbeTarget> all = NetworkProbe.AllTargets();
@@ -376,7 +377,7 @@ namespace ZapretManager
             {
                 try
                 {
-                    List<ProbeResult> res = await NetworkProbe.RunAsync(pair, null, CancellationToken.None).ConfigureAwait(false);
+                    List<ProbeResult> res = await NetworkProbe.QuickLivePingAsync(pair, CancellationToken.None).ConfigureAwait(false);
                     long dcMs = -1, ytMs = -1;
                     bool dcOk = false, ytOk = false;
                     foreach (ProbeResult r in res)

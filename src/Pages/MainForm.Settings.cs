@@ -44,7 +44,7 @@ namespace ZapretManager
             Panel spacer1 = new Panel { Dock = DockStyle.Top, Height = 12 };
             Panel cardBehavior = RegisterCard(Theme.CreateCard(14));
             cardBehavior.Dock = DockStyle.Top;
-            cardBehavior.Height = 208;
+            cardBehavior.Height = 238;
             cardBehavior.Controls.Add(RegisterPrimary(new Label { Text = "Автозапуск, автообновление и мониторинг", Font = new Font("Segoe UI Semibold", 10.2f), Location = new Point(14, 12), AutoSize = true }));
 
             chkAutostart = RegisterCheck(new CheckBox
@@ -108,11 +108,25 @@ namespace ZapretManager
                 Settings.SetBool("SmartWatchdog", chkWatchdog.Checked);
             };
 
+            chkLivePing = RegisterCheck(new CheckBox
+            {
+                Text = "Фоновый пинг Discord / YouTube (5 сек на «Тестировании», 25 сек на остальных)",
+                Location = new Point(14, 194),
+                AutoSize = true
+            });
+            chkLivePing.CheckedChanged += delegate
+            {
+                if (suppressSettingEvents) return;
+                Settings.SetBool("LivePingEnabled", chkLivePing.Checked);
+                UpdateLivePingSchedule();
+            };
+
             cardBehavior.Controls.Add(chkAutostart);
             cardBehavior.Controls.Add(chkSelfAutoUpdate);
             cardBehavior.Controls.Add(chkAutoUpdate);
             cardBehavior.Controls.Add(chkProbeAuto);
             cardBehavior.Controls.Add(chkWatchdog);
+            cardBehavior.Controls.Add(chkLivePing);
 
             Panel spacer2 = new Panel { Dock = DockStyle.Top, Height = 12 };
             Panel cardDirs = RegisterCard(Theme.CreateCard(14));

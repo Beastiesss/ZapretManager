@@ -105,7 +105,25 @@ namespace ZapretManager
             return g;
         }
 
-        static async Task<ProbeResult> RunOne(ProbeTarget target, HttpClient client, CancellationToken token)
+        static readonly HttpClient LivePingClient = CreateLivePingClient();
+
+        static HttpClient CreateLivePingClient()
+        {
+            SocketsHttpHandler handler = new SocketsHttpHandler
+            {
+                UseProxy = false,
+                AllowAutoRedirect = true,
+                PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+                PooledConnectionIdleTimeout = TimeSpan.FromMinutes(1),
+                MaxConnectionsPerServer = 4
+            };
+            HttpClient client = new HttpClient(handler);
+            client.Timeout = TimeSpan.FromSeconds(5);
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) ZapretManager");
+            return client;
+        }
+
+        static async Task<ProbeResult> RunOne(ProbeTarget target, HttpClient client, CancellationToken token, bool useHead = false)
         {
             ProbeResult item = new ProbeResult { Target = target, Detail = "" };
             string host;
@@ -179,7 +197,8 @@ namespace ZapretManager
             System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
             try
             {
-                using (HttpResponseMessage resp = await client.GetAsync(target.Address, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false))
+                using (HttpRequestMessage req = new HttpRequestMessage(useHead ? HttpMethod.Head : HttpMethod.Get, target.Address))
+                using (HttpResponseMessage resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false))
                 {
                     sw.Stop();
                     item.HttpMs = sw.ElapsedMilliseconds;
@@ -205,6 +224,29 @@ namespace ZapretManager
             catch (Exception ex) { item.Detail = "HTTP: " + Shortest(ex); }
 
             return item;
+        }
+
+        public static async Task<List<ProbeResult>> QuickLivePingAsync(IList<ProbeTarget> targets, CancellationToken token)
+        {
+            List<ProbeResult> results = new List<ProbeResult>(targets.Count);
+            List<Task<ProbeResult>> tasks = new List<Task<ProbeResult>>(targets.Count);
+            foreach (ProbeTarget t in targets)
+            {
+                ProbeTarget target = t;
+                tasks.Add(Task.Run(async () =>
+                {
+                    try { return await RunOne(target, LivePingClient, token, useHead: true).ConfigureAwait(false); }
+                    catch (OperationCanceledException) { return new ProbeResult { Target = target, Detail = "Отменено" }; }
+                    catch (Exception ex) { return new ProbeResult { Target = target, Detail = ex.Message }; }
+                }, token));
+            }
+            try
+            {
+                ProbeResult[] arr = await Task.WhenAll(tasks).ConfigureAwait(false);
+                results.AddRange(arr);
+            }
+            catch (OperationCanceledException) { }
+            return results;
         }
 
         static HashSet<int> GetBusyTcpPorts()
