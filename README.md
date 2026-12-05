@@ -1,67 +1,73 @@
+# Zapret Manager v2.1.0
+
+### Независимая графическая оболочка ([.NET 8](https://dotnet.microsoft.com/en-us/download/dotnet/8.0)) для [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube).
+
+> [!IMPORTANT]
+> Репозиторий и релиз **не содержат** бинарных файлов `zapret` (`winws.exe`, `WinDivert`, списков и `.bat`-стратегий). При первом запуске вы можете скачать актуальный релиз [Flowseal](https://github.com/Flowseal/zapret-discord-youtube/releases) в 1 клик через встроенное **Автообновление с GitHub** либо импортировать заранее скачанный архив `.zip` / `.rar` / `.7z` или папку.
+
+> [!NOTE]
+> Разработано с помощью ИИ-ассистента, дизайн и логика определены мной, код проверяется и тестируется вручную, исходники открыты.
+
+> [!CAUTION]
+> Скачивайте ТОЛЬКО релизы [Flowseal](https://github.com/Flowseal/zapret-discord-youtube/releases) во избежание кражи личных данных. При поиске через Яндекс большой шанс перейти на фишинговую версию, а сам репозиторий [Flowseal](https://github.com/Flowseal/zapret-discord-youtube/releases) скрыт.
+
+---
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="assets/banner.png">
-    <img src="assets/banner.png" alt="ZapretManager" width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/1a9f32a3-e54e-4c93-8feb-bcbb8d2ed2b2">
+    <source media="(prefers-color-scheme: light)" srcset="https://github.com/user-attachments/assets/bc361c2e-4c77-48ef-a0cb-bc1deae3f56e">
+    <img src="https://github.com/user-attachments/assets/bc361c2e-4c77-48ef-a0cb-bc1deae3f56e" alt="ZapretManager" width="100%">
   </picture>
 </p>
 
-# Zapret Manager v2.1.0
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/44f90d37-26db-4569-a0a6-b5b7f1bb7d5b">
+    <source media="(prefers-color-scheme: light)" srcset="https://github.com/user-attachments/assets/948b1d39-382e-47d4-b532-afef2c53aa08">
+    <img src="https://github.com/user-attachments/assets/948b1d39-382e-47d4-b532-afef2c53aa08" alt="Главная страница — Обход" width="100%">
+  </picture>
+</p>
 
-Независимая современная графическая оболочка (WinForms / .NET 8) для [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube).
-
-> [!IMPORTANT]
-> Репозиторий и релиз **не содержат** бинарных файлов `zapret` (`winws2.exe` / `winws.exe`, `WinDivert`, списков и `.bat`-стратегий). При первом запуске вы можете скачать актуальный релиз Flowseal в 1 клик через встроенное **Автообновление с GitHub** либо импортировать заранее скачанный архив `.zip` / `.rar` / `.7z` или папку.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/8e5f9618-d9c9-4c08-8427-e123491acf92">
+    <source media="(prefers-color-scheme: light)" srcset="https://github.com/user-attachments/assets/330ee68e-c9e4-4b74-a5e7-cf5291bf4995">
+    <img src="https://github.com/user-attachments/assets/330ee68e-c9e4-4b74-a5e7-cf5291bf4995" alt="Тестирование стратегий и график пинга" width="100%">
+  </picture>
+</p>
 
 ---
-
 ## Возможности
 
-- **Полная независимость от папки Zapret** — хранение версий, настроек и логов в `%LocalAppData%\ZapretManager`, поддержка нескольких версий и автоперенос пользовательских списков доменов при обновлении.
-- **Автообновление с GitHub** — автоматическое обновление [Beastiesss/ZapretManager](https://github.com/Beastiesss/ZapretManager) при запуске (с уведомлением и автоперезапуском; при отключении приходит уведомление с кнопкой «Обновить сейчас» и прыгающим значком в «Настройках»), а также загрузка последних релизов [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube).
-- **Изолированный подбор лучшей стратегии (Smart Auto-Select)** — тестирует стратегии через отдельный `winws.exe` на выделенных портах (`58200–58299`), не разрывая текущие подключения.
-- **Быстрая смена стратегии из трея** — меню «Стратегия» с автоматической сортировкой и краткой сводкой (`Y:4/4 D:4/4 P:42ms`).
-- **Мониторинг пинга в реальном времени** — живые индикаторы Discord / YouTube в шапке и трее + **живой график Sparkline** (последние 30 замеров и процент потерь).
-- **Умный мониторинг (Watchdog)** — отличает общий сбой интернета от сбоя обхода, анализирует свежие логи клиента Discord и при сбое предлагает рабочую стратегию через уведомление Windows (отключается в настройках).
-- **Детектор конфликтов** — автоматическая проверка сторонних конфликтующих сервисов при запуске и во вкладке «Служба и система», индикатор предупреждения (`⚠`) в боковом меню и выгрузка сторонних сервисов в 1 клик.
-- **Плавные встроенные уведомления** — всплывающие уведомления в правом нижнем углу окна вместо стандартных окон Windows.
-- **Редактор списков доменов + пресеты с RU/EN поиском** — `list-general-user.txt` и `list-exclude-user.txt`, 22 популярных сервиса с русским и английским поиском (`твиттер`, `инста`, `чатгпт`, `твич` и др.).
-- **Инструменты, служба и профиль** — умное управление службой Windows, «Перезапустить Discord», очистка кэша Discord, диагностика, обновление `hosts`, экспорт/импорт профиля настроек (`.json`), вкладка «О программе» с обратной связью.
+- **Независимость** — файлы, настройки и логи в `%LocalAppData%\ZapretManager`
+- **Автообновление** — [Beastiesss/ZapretManager](https://github.com/Beastiesss/ZapretManager) при запуске, встроенный загрузчик [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube).
+- **Подбор стратегий** — проверка стратегий на выделенных портах (`58200–58299`), не прерывая текущее подключение.
+- **График пинга** — индикаторы Discord / YouTube.
+- **Детектор падений** — анализирует свежие логи клиента Discord и при сбое предлагает другую стратегию (отличает общее падение сети от сбоя Discord).
+- **Детектор конфликтов** — проверка сторонних сервисов при запуске (`⚠`) в боковом меню и кнопка выгрузки.
+- **Редактор доменов** — `list-general-user.txt` и `list-exclude-user.txt` внутри интерфейса.
+- **Инструменты** — управление службой Windows, Discord, диагностика, экспорт/импорт профиля настроек (`.json`).
+
+---
+## v2.1.0
+
+- **YouTube WS (`zapret 2.0+`)** — выбор режима обхода видеопотока YouTube (`disabled`, `ws-fake`, `ws-disorder`, `ws-disorder2`) со встроенной справкой и исправлением запуска `winws2.exe`.
+- **Раздел «Тестирование» и графики пинга** — раздельные графики Discord и YouTube в стиле Диспетчера задач, объединённый столбец `Ping (ICMP / HTTP)` и предзаполненная таблица тестирования стратегий с выбором версии Zapret.
+- **Окно выбора темы и палитра цветов** — встроенное окно тем с плавной анимацией, кастомной HSV-палитрой акцентного цвета и настройкой частиц фона.
+- **Обновлённый интерфейс и детали** — компактная боковая панель, кнопки сброса в карточках фильтров, отображение иконок конфликтующих процессов, раздел FAQ во вкладке «О программе» и обновлённая пасхалка с котиком во всех темах.
 
 ---
 
-## Что нового в v2.1.0
+## Начало работы
 
-- **Выбор режима `YouTube WS` (`zapret 2.0+`)** — переключение режимов `disabled`, `ws-fake`, `ws-disorder` и `ws-disorder2` прямо из вкладки **«Обход»** со встроенной справкой, а также исправление путей и WinDivert-фильтра для корректной работы YouTube в `winws2.exe`.
-- **Кнопки «Сбросить» в фильтрах** — быстрый возврат стандартных настроек для active fake-пакетов, игрового фильтра портов, IPSet и YouTube WS.
-- **Компактная боковая панель и иконка «Тестирование»** — выровненная панель 64 px со значком уровня сигнала и оптимизированными минимальными размерами окна.
-- **Обновлённая пасхалка во вкладке «О программе»** — перенесена в карточку «Обратная связь», работает в любой теме с улучшенной анимацией лапок, мягкой громкостью и монохромной коробочкой.
-
----
-
-## Быстрый старт
-
-1. Скачайте `ZapretManager-v2.1.0-win-x64.zip` со страницы **[Releases](https://github.com/Beastiesss/ZapretManager/releases)** и распакуйте в любую папку.
-2. Убедитесь, что установлен [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/en-us/download/dotnet/8.0).
-3. Запустите `ZapretManager.exe` (от имени администратора для запуска `winws2.exe` / `winws.exe` и управления службой Windows).
-4. В разделе **«Версии Zapret»** нажмите **«Автообновление с GitHub»** или скачайте архив с [релизов Flowseal](https://github.com/Flowseal/zapret-discord-youtube/releases) и нажмите **«Добавить версию»**.
-
-> [!CAUTION]
-> Скачивайте ТОЛЬКО релизы [Flowseal](https://github.com/Flowseal/zapret-discord-youtube/releases) во избежание кражи личных данных.
+1. Скачайте **[ZapretManager](https://github.com/Beastiesss/ZapretManager/releases)** и распакуйте в любую папку.
+2. Для работы нужен [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/en-us/download/dotnet/8.0).
+3. Запустите `ZapretManager.exe` (от имени администратора для запуска `winws.exe` и управления службой Windows).
+4. В разделе «Версии Zapret» нажмите **«Автообновление с GitHub»** или скачайте вручную с [релизов Flowseal](https://github.com/Flowseal/zapret-discord-youtube/releases) и нажмите **«Добавить версию»**.
 
 ---
-
-## Сборка из исходников
-
-Требуется [.NET 8 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/8.0) (Windows):
-
-```bat
-build.cmd
-```
-
----
-
-## Благодарности
-
-- Оригинальные стратегии и сборка обхода: [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube)
-- Ядро DPI-обхода `zapret` / `winws`: [bol-van/zapret](https://github.com/bol-van/zapret)
+> [!TIP]
+> ## Благодарности
+>
+> - Оригинальные стратегии и сборка обхода: [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube)
+> - Ядро DPI-обхода `zapret` / `winws`: [bol-van/zapret](https://github.com/bol-van/zapret)
