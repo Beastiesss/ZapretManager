@@ -123,6 +123,17 @@ namespace ZapretManager
             return client;
         }
 
+        static string GetTechnicalEndpointKind(string host, string targetName)
+        {
+            string h = (host ?? "").ToLowerInvariant();
+            string n = (targetName ?? "").ToLowerInvariant();
+            if (h.StartsWith("cdn.") || h == "i.ytimg.com" || h.Contains("googlevideo.com") || n.Contains("cdn") || n.Contains("image") || n.Contains("redirect"))
+                return "CDN";
+            if (h.StartsWith("gateway.") || h.StartsWith("updates.") || h.StartsWith("api.") || n.Contains("gateway") || n.Contains("updates") || n.Contains("api"))
+                return "API";
+            return null;
+        }
+
         static async Task<ProbeResult> RunOne(ProbeTarget target, HttpClient client, CancellationToken token, bool useHead = false)
         {
             ProbeResult item = new ProbeResult { Target = target, Detail = "" };
@@ -202,16 +213,27 @@ namespace ZapretManager
                 {
                     sw.Stop();
                     item.HttpMs = sw.ElapsedMilliseconds;
-                    item.HttpOk = (int)resp.StatusCode < 500;
+                    int code = (int)resp.StatusCode;
+                    string techKind = GetTechnicalEndpointKind(host, target.Name);
+                    bool isTechnical = !string.IsNullOrEmpty(techKind);
+                    item.HttpOk = isTechnical
+                        ? (code >= 200 && code < 500)
+                        : ((code >= 200 && code < 400) || (useHead && code == 405));
+
                     if (item.HttpOk)
                     {
+                        string baseText = (isTechnical && code >= 400)
+                            ? ("Доступен (" + techKind + " " + code + ")")
+                            : ("HTTP " + code);
                         item.Detail = item.PingOk
-                            ? "HTTP " + (int)resp.StatusCode
-                            : "HTTP " + (int)resp.StatusCode + " (ICMP закрыт)";
+                            ? baseText
+                            : baseText + " (ICMP закрыт)";
                     }
                     else
                     {
-                        item.Detail = "HTTP " + (int)resp.StatusCode;
+                        item.Detail = code == 403
+                            ? "HTTP 403 (отказ / блокировка)"
+                            : ("HTTP " + code);
                     }
                 }
             }
