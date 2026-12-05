@@ -5,7 +5,7 @@
 [![Downloads](https://img.shields.io/github/downloads/Beastiesss/ZapretManager/total?style=flat-square&label=Скачиваний&color=22C55E)](https://github.com/Beastiesss/ZapretManager/releases)
 ![.NET 8](https://img.shields.io/badge/.NET-8.0-512BD4?style=flat-square)
 > [!IMPORTANT]
-> Репозиторий и релиз **не содержат** бинарных файлов `zapret` (`winws.exe`, `WinDivert`, списков и `.bat`-стратегий). При первом запуске вы можете скачать актуальный релиз [Flowseal](https://github.com/Flowseal/zapret-discord-youtube/releases) в 1 клик через встроенное **Автообновление с GitHub** либо импортировать заранее скачанный архив `.zip` / `.rar` / `.7z` или папку.
+> Репозиторий и релиз не содержит бинарных файлов `zapret` (`winws.exe`, `WinDivert`, списков и `.bat`-файлов). При первом запуске вы можете скачать актуальный релиз [Flowseal](https://github.com/Flowseal/zapret-discord-youtube/releases) в 1 клик через встроенное **Обновление с GitHub** либо импортировать заранее скачанный архив `.zip` или папку.
 
 > [!NOTE]
 > Разработано с помощью ИИ-ассистента, дизайн и логика определены мной, код проверяется и тестируется вручную, исходники открыты.
