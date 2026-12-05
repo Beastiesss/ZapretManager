@@ -7,7 +7,7 @@
     <Nullable>disable</Nullable>
     <AssemblyName>ZapretManager</AssemblyName>
     <RootNamespace>ZapretManager</RootNamespace>
-    <ApplicationIcon>app.ico</ApplicationIcon>
+    <ApplicationIcon>Resources\app.ico</ApplicationIcon>
     <Platforms>AnyCPU</Platforms>
     <Version>2.1.0</Version>
     <AssemblyVersion>2.1.0.0</AssemblyVersion>
@@ -20,10 +20,10 @@
     <Description>Standalone modern GUI manager for Flowseal/zapret-discord-youtube</Description>
   </PropertyGroup>
   <ItemGroup>
-    <None Include="app.ico" />
-    <EmbeddedResource Include="pat_pat.mp3" />
-    <EmbeddedResource Include="pop_bubble.mp3" />
-    <EmbeddedResource Include="cat_sad.mp3" />
-    <EmbeddedResource Include="cat_boom.mp3" />
+    <None Include="Resources\app.ico" />
+    <EmbeddedResource Include="Resources\pat_pat.mp3" LogicalName="ZapretManager.pat_pat.mp3" />
+    <EmbeddedResource Include="Resources\pop_bubble.mp3" LogicalName="ZapretManager.pop_bubble.mp3" />
+    <EmbeddedResource Include="Resources\cat_sad.mp3" LogicalName="ZapretManager.cat_sad.mp3" />
+    <EmbeddedResource Include="Resources\cat_boom.mp3" LogicalName="ZapretManager.cat_boom.mp3" />
   </ItemGroup>
 </Project>

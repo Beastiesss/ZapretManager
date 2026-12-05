@@ -11,7 +11,7 @@ if errorlevel 1 (
     exit /b 1
 )
 
-dotnet build ZapretManager.csproj -c Release
+dotnet build src\ZapretManager.csproj -c Release
 if errorlevel 1 (
     echo.
     echo [ERROR] Build failed. See messages above.
@@ -20,6 +20,6 @@ if errorlevel 1 (
 )
 
 echo.
-echo Done: %~dp0bin\Release\net8.0-windows\ZapretManager.exe
-echo Copy the exe into the zapret folder (next to general*.bat, bin\, lists\) and run it as Administrator.
+echo Done: %~dp0src\bin\Release\net8.0-windows\ZapretManager.exe
+echo Run ZapretManager.exe as Administrator.
 pause
