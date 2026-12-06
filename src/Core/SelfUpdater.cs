@@ -177,13 +177,9 @@ namespace ZapretManager
             }
         }
 
-        public static async Task<GitHubReleaseInfo> CheckLatestAsync(CancellationToken token = default)
+        public static GitHubReleaseInfo ParseReleaseJson(string json)
         {
-            string json = await GitHubApiHelper.GetCachedJsonAsync(
-                LatestApiUrl,
-                "self_latest",
-                "ZapretManager/" + CurrentVersion,
-                token).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(json)) return null;
 
             using (JsonDocument doc = JsonDocument.Parse(json))
             {
@@ -229,6 +225,49 @@ namespace ZapretManager
                     ReleaseNotes = body
                 };
             }
+        }
+
+        public static string TryGetCachedReleaseNotes(string version)
+        {
+            if (string.IsNullOrWhiteSpace(version)) return null;
+            string clean = version.TrimStart('v', 'V').Trim();
+            string cacheDir = Path.Combine(Zapret.ManagerDataDir, "cache");
+            string[] candidates = new[]
+            {
+                Path.Combine(cacheDir, "self_tag_v" + clean + ".json"),
+                Path.Combine(cacheDir, "self_latest.json")
+            };
+
+            foreach (string path in candidates)
+            {
+                try
+                {
+                    if (!File.Exists(path)) continue;
+                    string raw = File.ReadAllText(path, Encoding.UTF8);
+                    GitHubReleaseInfo rel = ParseReleaseJson(raw);
+                    if (rel != null &&
+                        !string.IsNullOrWhiteSpace(rel.ReleaseNotes) &&
+                        !string.IsNullOrWhiteSpace(rel.CleanVersion) &&
+                        VersionManager.CompareVersions(rel.CleanVersion, clean) == 0)
+                    {
+                        return rel.ReleaseNotes;
+                    }
+                }
+                catch { }
+            }
+
+            return null;
+        }
+
+        public static async Task<GitHubReleaseInfo> CheckLatestAsync(CancellationToken token = default)
+        {
+            string json = await GitHubApiHelper.GetCachedJsonAsync(
+                LatestApiUrl,
+                "self_latest",
+                "ZapretManager/" + CurrentVersion,
+                token).ConfigureAwait(false);
+
+            return ParseReleaseJson(json);
         }
 
         public static async Task DownloadAndStageUpdateAsync(

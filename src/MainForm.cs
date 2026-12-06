@@ -180,6 +180,7 @@ namespace ZapretManager
         CheckBox chkAutostart, chkSelfAutoUpdate, chkAutoUpdate, chkProbeAuto, chkWatchdog, chkLivePing;
         Button btnSelfUpdate, btnOpenAppDir, btnOpenDataDir, btnOpenLogsDir, btnAbout;
         GitHubReleaseInfo pendingSelfUpdate;
+        string currentVersionReleaseNotes;
         System.Windows.Forms.Timer updateBadgeTimer;
         double updateBadgePhase;
         bool selfUpdateRunning;
@@ -1583,7 +1584,8 @@ namespace ZapretManager
                     updateDropdownClosedAt = Environment.TickCount64;
                     if (btnHeaderUpdate != null && !btnHeaderUpdate.IsDisposed)
                         btnHeaderUpdate.Invalidate();
-                });
+                },
+                currentVersionNotes: currentVersionReleaseNotes);
 
             updateDropdown = dlg;
             Control anchorCtrl = (lblPillYouTube != null && !lblPillYouTube.IsDisposed)
@@ -1649,6 +1651,8 @@ namespace ZapretManager
                 {
                     GitHubReleaseInfo rel = await SelfUpdater.CheckLatestAsync().ConfigureAwait(false);
                     if (rel == null || string.IsNullOrEmpty(rel.CleanVersion)) return;
+                    if (VersionManager.CompareVersions(rel.CleanVersion, SelfUpdater.CurrentVersion) == 0 && !string.IsNullOrWhiteSpace(rel.ReleaseNotes))
+                        currentVersionReleaseNotes = rel.ReleaseNotes;
                     bool newer = VersionManager.IsNewerVersion(rel.CleanVersion, SelfUpdater.CurrentVersion);
                     if (!newer) return;
 
@@ -1713,6 +1717,8 @@ namespace ZapretManager
                 try
                 {
                     GitHubReleaseInfo rel = preloadedRelease ?? await SelfUpdater.CheckLatestAsync().ConfigureAwait(false);
+                    if (rel != null && VersionManager.CompareVersions(rel.CleanVersion, SelfUpdater.CurrentVersion) == 0 && !string.IsNullOrWhiteSpace(rel.ReleaseNotes))
+                        currentVersionReleaseNotes = rel.ReleaseNotes;
                     bool newer = VersionManager.IsNewerVersion(rel.CleanVersion, SelfUpdater.CurrentVersion);
                     if (!newer)
                     {

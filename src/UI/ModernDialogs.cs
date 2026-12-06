@@ -114,7 +114,171 @@ namespace ZapretManager
              "Детектор сам проверяет стабильность активного конфига при сбоях Discord; исправлен баг с выгрузкой ядра Winws и Winws2.")
         };
 
-        public WhatsNewDialog()
+        public const string BuiltInReleaseNotes =
+            "## Масштабное обновление\n" +
+            "---\n" +
+            "- На главное меню с основными настройками добавлена информация по каждой конфигурации после тестирования.\n" +
+            "- Обновлен интерфейс: переработано окно тестов, выделилось больше пространства под полезную информацию проверенных конфигов.\n" +
+            "- Базовые DNS: уменьшены и добавлено цветовое обозначение работоспособности (по-прежнему можно развернуть чтобы посмотреть состояние отдельного сервиса).\n" +
+            "- Доработан \"Автоподбор лучшей стратегии\" и реализован тест с подбором параметров Fake-пакетов, IPSet-фильтров и YouTube WS.\n" +
+            "- Добавлен параметр стабильности: тестирует подключение в 4 прогона и проверяет на потерю пакетов среди лучших конфигураций обхода, добавлена возможность тестировать вручную выбранный конфиг.\n" +
+            "- Исправлен баг с выгрузкой ядра Winws и Winws2, из-за которого не применялись некоторые параметры ZapretManager.\n" +
+            "- Улучшена сортировка после тестирования.\n" +
+            "- Раздел обновлений переехал в верхнюю часть интерфейса.\n" +
+            "- Улучшен детектор падений: теперь различает когда у Discord плохое соединение и сам прогоняет активную конфигурацию на стабильность.\n" +
+            "- В тестирование добавлены новые сервера DiscordMedia, DiscordVoiceUDP, DiscordUpdates.";
+
+        public static string ResolveCurrentReleaseNotes(string explicitNotes = null)
+        {
+            if (!string.IsNullOrWhiteSpace(explicitNotes))
+                return explicitNotes;
+            string cached = SelfUpdater.TryGetCachedReleaseNotes(SelfUpdater.CurrentVersion);
+            if (!string.IsNullOrWhiteSpace(cached))
+                return cached;
+            return BuiltInReleaseNotes;
+        }
+
+        internal static Panel BuildReleaseNotesPanel(string rawMarkdown, int width, int height, ThemePalette p, Color accentCol)
+        {
+            string formatted = UpdateDropdownPopup.FormatReleaseNotes(rawMarkdown);
+            if (string.IsNullOrWhiteSpace(formatted))
+                formatted = "Описание изменений доступно на странице релиза GitHub.";
+
+            Panel listPanel = new Panel
+            {
+                Size = new Size(width, height),
+                BackColor = p.BgCard,
+                AutoScroll = true
+            };
+            listPanel.HorizontalScroll.Maximum = 0;
+            listPanel.HorizontalScroll.Visible = false;
+
+            Font fHead = new Font("Segoe UI Semibold", 9.3f);
+            Font fBody = new Font("Segoe UI", 8.5f);
+            listPanel.Disposed += delegate
+            {
+                fHead.Dispose();
+                fBody.Dispose();
+            };
+
+            int contentW = Math.Max(140, width - SystemInformation.VerticalScrollBarWidth - 10);
+            int cy = 4;
+            bool firstNonEmpty = true;
+            string[] lines = formatted.Split('\n');
+
+            foreach (string rawLine in lines)
+            {
+                string trimmed = rawLine.Trim();
+                if (trimmed.Length == 0) continue;
+
+                if (trimmed.StartsWith("• "))
+                {
+                    string itemText = trimmed.Substring(2).Trim();
+                    Panel dot = new Panel
+                    {
+                        Location = new Point(2, cy + 5),
+                        Size = new Size(6, 6),
+                        BackColor = accentCol
+                    };
+                    dot.Paint += delegate(object s, PaintEventArgs e)
+                    {
+                        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                        e.Graphics.Clear(p.BgCard);
+                        using (SolidBrush br = new SolidBrush(accentCol))
+                            e.Graphics.FillEllipse(br, 0, 0, 5, 5);
+                    };
+
+                    Size sz = TextRenderer.MeasureText(
+                        itemText,
+                        fBody,
+                        new Size(contentW - 16, 0),
+                        TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl);
+                    int h = Math.Max(18, sz.Height + 2);
+
+                    Label lb = new Label
+                    {
+                        Text = itemText,
+                        Font = fBody,
+                        ForeColor = p.TextSecondary,
+                        BackColor = Color.Transparent,
+                        Location = new Point(16, cy),
+                        Size = new Size(contentW - 16, h)
+                    };
+                    lb.Click += delegate { listPanel.Focus(); };
+
+                    listPanel.Controls.Add(dot);
+                    listPanel.Controls.Add(lb);
+                    cy += h + 7;
+                }
+                else if (firstNonEmpty || (trimmed.Length <= 64 && !trimmed.EndsWith(".")))
+                {
+                    Size sz = TextRenderer.MeasureText(
+                        trimmed,
+                        fHead,
+                        new Size(contentW - 4, 0),
+                        TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl);
+                    int h = Math.Max(20, sz.Height + 2);
+
+                    Label lh = new Label
+                    {
+                        Text = trimmed,
+                        Font = fHead,
+                        ForeColor = p.TextPrimary,
+                        BackColor = Color.Transparent,
+                        Location = new Point(2, cy),
+                        Size = new Size(contentW - 4, h)
+                    };
+                    lh.Click += delegate { listPanel.Focus(); };
+
+                    Panel sep = new Panel
+                    {
+                        Location = new Point(2, cy + h + 4),
+                        Size = new Size(contentW - 4, 1),
+                        BackColor = p.Border
+                    };
+
+                    listPanel.Controls.Add(lh);
+                    listPanel.Controls.Add(sep);
+                    cy += h + 12;
+                }
+                else
+                {
+                    Size sz = TextRenderer.MeasureText(
+                        trimmed,
+                        fBody,
+                        new Size(contentW - 4, 0),
+                        TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl);
+                    int h = Math.Max(18, sz.Height + 2);
+
+                    Label lb = new Label
+                    {
+                        Text = trimmed,
+                        Font = fBody,
+                        ForeColor = p.TextSecondary,
+                        BackColor = Color.Transparent,
+                        Location = new Point(2, cy),
+                        Size = new Size(contentW - 4, h)
+                    };
+                    lb.Click += delegate { listPanel.Focus(); };
+
+                    listPanel.Controls.Add(lb);
+                    cy += h + 7;
+                }
+
+                firstNonEmpty = false;
+            }
+
+            listPanel.Controls.Add(new Panel
+            {
+                Location = new Point(0, cy),
+                Size = new Size(1, 8),
+                BackColor = Color.Transparent
+            });
+            listPanel.Click += delegate { listPanel.Focus(); };
+            return listPanel;
+        }
+
+        public WhatsNewDialog(string releaseNotesOverride = null)
         {
             ThemePalette p = Theme.Current;
             string ver = SelfUpdater.CurrentVersion;
@@ -166,48 +330,14 @@ namespace ZapretManager
             card.Size = new Size(520, 286);
             card.BackColor = p.BgCard;
 
-            int y = 12;
-            foreach (var it in CurrentChanges)
-            {
-                Panel dot = new Panel
-                {
-                    Location = new Point(14, y + 6),
-                    Size = new Size(7, 7),
-                    BackColor = p.Accent
-                };
-                dot.Paint += delegate(object s, PaintEventArgs e)
-                {
-                    e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                    e.Graphics.Clear(p.BgCard);
-                    using (SolidBrush b = new SolidBrush(p.Accent))
-                        e.Graphics.FillEllipse(b, 0, 0, 6, 6);
-                };
-
-                Label lHead = new Label
-                {
-                    Text = it.Title,
-                    Font = new Font("Segoe UI Semibold", 9.3f),
-                    ForeColor = p.TextPrimary,
-                    BackColor = Color.Transparent,
-                    Location = new Point(28, y),
-                    Size = new Size(476, 18)
-                };
-
-                Label lBody = new Label
-                {
-                    Text = it.Body,
-                    Font = new Font("Segoe UI", 8.6f),
-                    ForeColor = p.TextSecondary,
-                    BackColor = Color.Transparent,
-                    Location = new Point(28, y + 19),
-                    Size = new Size(476, 36)
-                };
-
-                card.Controls.Add(dot);
-                card.Controls.Add(lHead);
-                card.Controls.Add(lBody);
-                y += 62;
-            }
+            Panel notesPanel = BuildReleaseNotesPanel(
+                ResolveCurrentReleaseNotes(releaseNotesOverride),
+                card.Width - 20,
+                card.Height - 16,
+                p,
+                p.Accent);
+            notesPanel.Location = new Point(10, 8);
+            card.Controls.Add(notesPanel);
 
             Panel footer = new Panel
             {
@@ -239,7 +369,7 @@ namespace ZapretManager
             HandleCreated += delegate { Theme.ApplyTitleBar(this, p); };
         }
 
-        public static void ShowIfNeeded(Form owner)
+        public static void ShowIfNeeded(Form owner, string releaseNotesOverride = null)
         {
             string curVer = SelfUpdater.CurrentVersion;
             string seenVer = Settings.Get("LastSeenWhatsNewVersion", "");
@@ -247,7 +377,7 @@ namespace ZapretManager
                 return;
 
             Settings.Set("LastSeenWhatsNewVersion", curVer);
-            using (WhatsNewDialog dlg = new WhatsNewDialog())
+            using (WhatsNewDialog dlg = new WhatsNewDialog(releaseNotesOverride))
             {
                 dlg.ShowDialog(owner);
             }
@@ -274,6 +404,7 @@ namespace ZapretManager
             if (string.IsNullOrWhiteSpace(raw)) return "";
             string s = raw.Replace("\r\n", "\n").Replace("\r", "\n");
             s = Regex.Replace(s, @"(?m)^[ \t]*#{1,6}[ \t]*", "");
+            s = Regex.Replace(s, @"(?m)^[ \t]*([-*_]){3,}[ \t]*$", "");
             s = Regex.Replace(s, @"(?m)^[ \t]*[-*+][ \t]+", "• ");
             s = s.Replace("**", "").Replace("__", "").Replace("`", "");
             s = Regex.Replace(s, @"\n{3,}", "\n\n");
@@ -284,13 +415,12 @@ namespace ZapretManager
             GitHubReleaseInfo pendingUpdate,
             Action onInstallOrCheck,
             Action<string> onOpenUrl,
-            Action onClosedCallback)
+            Action onClosedCallback,
+            string currentVersionNotes = null)
         {
             ThemePalette p = Theme.Current;
             onClosedCb = onClosedCallback;
             bool hasUpdate = pendingUpdate != null;
-            string formattedNotes = hasUpdate ? FormatReleaseNotes(pendingUpdate.ReleaseNotes) : "";
-            bool showCustomNotes = hasUpdate && formattedNotes.Length > 0;
 
             Color accentCol = hasUpdate ? p.Success : p.Accent;
             Color outerBorder = hasUpdate
@@ -363,90 +493,18 @@ namespace ZapretManager
             };
             contentRoot.Controls.Add(lblSub);
 
-            if (showCustomNotes)
-            {
-                TextBox txtNotes = new TextBox
-                {
-                    Location = new Point(14, 62),
-                    Size = new Size(PopupWidth - 30, 196),
-                    Multiline = true,
-                    ReadOnly = true,
-                    TabStop = false,
-                    BorderStyle = BorderStyle.None,
-                    ScrollBars = ScrollBars.Vertical,
-                    BackColor = p.BgCard,
-                    ForeColor = p.TextSecondary,
-                    Font = new Font("Segoe UI", 8.8f),
-                    Text = formattedNotes.Replace("\n", "\r\n")
-                };
-                contentRoot.Controls.Add(txtNotes);
-                bodyBottom = 62 + 196;
-            }
-            else
-            {
-                Panel listPanel = new Panel
-                {
-                    Location = new Point(14, 62),
-                    Size = new Size(PopupWidth - 30, 226),
-                    AutoScroll = true,
-                    BackColor = p.BgCard
-                };
-
-                int cy = 4;
-                int itemW = PopupWidth - 52;
-                foreach (var item in WhatsNewDialog.CurrentChanges)
-                {
-                    Panel dot = new Panel
-                    {
-                        Location = new Point(2, cy + 6),
-                        Size = new Size(6, 6),
-                        BackColor = accentCol
-                    };
-                    dot.Paint += delegate(object s, PaintEventArgs e)
-                    {
-                        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                        e.Graphics.Clear(p.BgCard);
-                        using (SolidBrush br = new SolidBrush(accentCol))
-                            e.Graphics.FillEllipse(br, 0, 0, 5, 5);
-                    };
-
-                    Label lh = new Label
-                    {
-                        Text = item.Title,
-                        Font = new Font("Segoe UI Semibold", 8.8f),
-                        ForeColor = p.TextPrimary,
-                        BackColor = Color.Transparent,
-                        Location = new Point(14, cy),
-                        Size = new Size(itemW - 14, 18),
-                        AutoEllipsis = true
-                    };
-
-                    Size bodySz = TextRenderer.MeasureText(
-                        item.Body,
-                        new Font("Segoe UI", 8.2f),
-                        new Size(itemW - 14, 0),
-                        TextFormatFlags.WordBreak);
-                    int bodyH = Math.Max(18, bodySz.Height + 2);
-
-                    Label lb = new Label
-                    {
-                        Text = item.Body,
-                        Font = new Font("Segoe UI", 8.2f),
-                        ForeColor = p.TextSecondary,
-                        BackColor = Color.Transparent,
-                        Location = new Point(14, cy + 18),
-                        Size = new Size(itemW - 14, bodyH)
-                    };
-
-                    listPanel.Controls.Add(dot);
-                    listPanel.Controls.Add(lh);
-                    listPanel.Controls.Add(lb);
-                    cy += 18 + bodyH + 10;
-                }
-
-                contentRoot.Controls.Add(listPanel);
-                bodyBottom = 62 + 226;
-            }
+            string notesRaw = hasUpdate
+                ? pendingUpdate.ReleaseNotes
+                : WhatsNewDialog.ResolveCurrentReleaseNotes(currentVersionNotes);
+            Panel notesPanel = WhatsNewDialog.BuildReleaseNotesPanel(
+                notesRaw,
+                PopupWidth - 28,
+                226,
+                p,
+                accentCol);
+            notesPanel.Location = new Point(14, 62);
+            contentRoot.Controls.Add(notesPanel);
+            bodyBottom = 62 + 226;
 
             int footerY = bodyBottom + 10;
             const int FooterHeight = 52;

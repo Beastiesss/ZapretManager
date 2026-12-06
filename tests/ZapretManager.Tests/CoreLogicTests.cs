@@ -356,14 +356,26 @@ namespace ZapretManager.Tests
             AssertEqual("", UpdateDropdownPopup.FormatReleaseNotes(null), "Null notes");
             AssertEqual("", UpdateDropdownPopup.FormatReleaseNotes("   \r\n  "), "Whitespace notes");
 
-            string raw = "## What's new\r\n- **Voice** `UDP` test\r\n* Item 2\r\n\r\n\r\nLine 3";
+            string raw = "## What's new\r\n---\r\n- **Voice** `UDP` test\r\n* Item 2\r\n\r\n\r\nLine 3";
             string formatted = UpdateDropdownPopup.FormatReleaseNotes(raw);
             AssertTrue(!formatted.Contains("##"), "Strips markdown headings");
+            AssertTrue(!formatted.Contains("---"), "Strips markdown horizontal rules");
             AssertTrue(!formatted.Contains("**"), "Strips bold markers");
             AssertTrue(!formatted.Contains("`"), "Strips backticks");
             AssertTrue(!formatted.Contains("\n\n\n"), "Collapses triple newlines");
             AssertTrue(formatted.Contains("• Voice UDP test"), "Converts dash bullet to dot bullet");
             AssertTrue(formatted.Contains("• Item 2"), "Converts asterisk bullet to dot bullet");
+
+            AssertTrue(WhatsNewDialog.BuiltInReleaseNotes.Contains("Масштабное обновление"), "BuiltInReleaseNotes contains heading");
+            AssertTrue(WhatsNewDialog.BuiltInReleaseNotes.Contains("DiscordMedia"), "BuiltInReleaseNotes contains DiscordMedia");
+            string formattedBuiltIn = UpdateDropdownPopup.FormatReleaseNotes(WhatsNewDialog.BuiltInReleaseNotes);
+            AssertTrue(formattedBuiltIn.Contains("• "), "BuiltInReleaseNotes formats bullets");
+            AssertTrue(!formattedBuiltIn.Contains("##"), "BuiltInReleaseNotes strips ##");
+            AssertTrue(!formattedBuiltIn.Contains("---"), "BuiltInReleaseNotes strips ---");
+
+            GitHubReleaseInfo parsed = SelfUpdater.ParseReleaseJson("{\"tag_name\":\"v2.3.0\",\"body\":\"## Test\\r\\n---\\r\\n- Hello\"}");
+            AssertEqual("2.3.0", parsed.CleanVersion, "ParseReleaseJson extracts CleanVersion");
+            AssertEqual("## Test\r\n---\r\n- Hello", parsed.ReleaseNotes, "ParseReleaseJson extracts ReleaseNotes");
         }
     }
 }
