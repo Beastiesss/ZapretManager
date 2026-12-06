@@ -84,6 +84,9 @@ namespace ZapretManager.Tests
                 AssertEqual(130L, entry.AvgPingMs, "AvgPingMs updated");
                 AssertEqual("100% (±14 мс)", entry.FormatStability(), "FormatStability");
                 AssertTrue(entry.FormatSummary(8).Contains("100%"), "FormatSummary includes stability");
+
+                StrategyStats.PenalizeStability(key, 40);
+                AssertEqual(60, StrategyStats.Get(key).StabilityPct, "PenalizeStability lowers score");
             }
             finally
             {

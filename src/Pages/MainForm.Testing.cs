@@ -591,6 +591,12 @@ namespace ZapretManager
             Task.Run(async delegate
             {
                 string active = Settings.Get("LastStrategy", "");
+                if (!string.IsNullOrEmpty(active))
+                {
+                    StrategyStats.PenalizeStability(active, confirmedByDiscordLogs ? 40 : 25);
+                    Log.Write("Детектор падений: снижена стабильность стратегии «" + active + "» из-за сбоя.", LogKind.Warn);
+                    BeginUi(PopulateCompareStrategiesList);
+                }
                 List<string> candidates = StrategyStats.SortStrategies(Zapret.Strategies());
                 List<ProbeTarget> keyTargets = KeyTargets();
                 string bestFound = null;
@@ -640,14 +646,24 @@ namespace ZapretManager
 
                 if (!string.IsNullOrEmpty(bestFound))
                 {
+                    string suggested = bestFound;
                     BeginUi(delegate
                     {
-                        pendingSuggestedStrategy = bestFound;
-                        Log.Write("Детектор падений предлагает переключиться на стратегию: " + bestFound, LogKind.Ok);
+                        pendingSuggestedStrategy = suggested;
+                        Log.Write("Детектор падений предлагает переключиться на стратегию: " + suggested, LogKind.Ok);
+                        if (toasts != null)
+                        {
+                            toasts.Show(
+                                rep.Reason + " — рекомендуется переключить на «" + suggested + "».",
+                                ToastKind.Warning,
+                                12000,
+                                "Переключить",
+                                delegate { ApplyStrategyByName(suggested); });
+                        }
                         tray.ShowBalloonTip(
                             12000,
                             "Zapret Manager — найден рабочий конфиг",
-                            rep.Reason + "\nРекомендуется: " + bestFound + "\nНажмите на это уведомление, чтобы переключиться.",
+                            rep.Reason + "\nРекомендуется: " + suggested + "\nНажмите на это уведомление, чтобы переключиться.",
                             ToolTipIcon.Info);
                     });
                 }

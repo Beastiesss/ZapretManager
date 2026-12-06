@@ -22,6 +22,15 @@ namespace ZapretManager
 
     public static class SmartWatchdog
     {
+        static readonly string[] VoiceDisconnectTokens = new[]
+        {
+            "RTC_DISCONNECTED",
+            "voice_connection",
+            "ICE failed",
+            "Disconnected from voice",
+            "AWAITING_ENDPOINT"
+        };
+
         static readonly string[] DiscordErrorTokens = new[]
         {
             "ERR_CONNECTION_RESET",
@@ -127,7 +136,60 @@ namespace ZapretManager
                 };
             }
 
+            int voiceDrops = CountRecentVoiceDisconnects(TimeSpan.FromMinutes(2));
+            if (voiceDrops >= 2)
+            {
+                return new WatchdogReport
+                {
+                    Verdict = WatchdogVerdict.BypassFailureDiscordLogs,
+                    Reason = "Повторяющиеся разрывы голоса/RTC в логах Discord (" + voiceDrops + "x)"
+                };
+            }
+
             return new WatchdogReport { Verdict = WatchdogVerdict.AllHealthy };
+        }
+
+        static int CountRecentVoiceDisconnects(TimeSpan maxAge)
+        {
+            DateTime cutoff = DateTime.Now - maxAge;
+            string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string[] dirs = new[]
+            {
+                Path.Combine(appData, "discord", "logs"),
+                Path.Combine(appData, "discordptb", "logs"),
+                Path.Combine(appData, "discordcanary", "logs"),
+                Path.Combine(localApp, "Discord")
+            };
+
+            int hits = 0;
+            foreach (string dir in dirs)
+            {
+                if (!Directory.Exists(dir)) continue;
+                try
+                {
+                    foreach (string f in Directory.GetFiles(dir, "*.log"))
+                    {
+                        FileInfo fi = new FileInfo(f);
+                        if (fi.LastWriteTime < cutoff || fi.Length == 0) continue;
+                        string tail = ReadTail(fi.FullName, 32768);
+                        if (string.IsNullOrEmpty(tail)) continue;
+                        foreach (string line in tail.Split('\n'))
+                        {
+                            foreach (string tok in VoiceDisconnectTokens)
+                            {
+                                if (line.IndexOf(tok, StringComparison.OrdinalIgnoreCase) >= 0)
+                                {
+                                    hits++;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
+            return hits;
         }
 
         static string ScanRecentDiscordLogs(TimeSpan maxAge)

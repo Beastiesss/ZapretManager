@@ -140,6 +140,25 @@ namespace ZapretManager
             }
         }
 
+        public static void PenalizeStability(string strategyName, int penaltyPct = 35)
+        {
+            if (string.IsNullOrWhiteSpace(strategyName)) return;
+            lock (gate)
+            {
+                Dictionary<string, StrategyStatEntry> map = EnsureLoaded();
+                StrategyStatEntry entry;
+                if (!map.TryGetValue(strategyName, out entry) || entry == null)
+                {
+                    entry = new StrategyStatEntry { Name = strategyName };
+                    map[strategyName] = entry;
+                }
+                int baseVal = entry.StabilityPct >= 0 ? entry.StabilityPct : 75;
+                entry.StabilityPct = Math.Max(0, Math.Min(60, baseVal - Math.Max(10, penaltyPct)));
+                entry.TestedAt = DateTime.Now;
+                SaveLocked(map);
+            }
+        }
+
         public static void Remove(string strategyName)
         {
             if (string.IsNullOrWhiteSpace(strategyName)) return;
