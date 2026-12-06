@@ -760,6 +760,15 @@ namespace ZapretManager
             public bool LastYtOk;
             public bool DiscordWsOk;
             public string DiscordWsDetail;
+            public bool DiscordMediaWsTested;
+            public bool DiscordMediaWsOk;
+            public string DiscordMediaWsDetail;
+            public bool DiscordVoiceUdpOk;
+            public int DiscordVoiceUdpReplies;
+            public int DiscordVoiceUdpSent;
+            public long DiscordVoiceUdpMs = -1;
+            public bool DiscordVoiceUsedFallback;
+            public string DiscordVoiceUdpDetail;
             public List<ProbeResult> LastResults;
             public string FailedState;
         }
@@ -778,6 +787,7 @@ namespace ZapretManager
             int minFree = Math.Max(16, targets.Count * 2);
 
             StabilityCheckResult res = new StabilityCheckResult { TotalRounds = rounds };
+            DiscordVoiceEndpointInfo voiceEp = SmartWatchdog.FindRecentDiscordVoiceEndpoint();
             List<long> roundLatencies = new List<long>(rounds);
             int okRounds = 0;
             int totalChecks = 0;
@@ -869,11 +879,82 @@ namespace ZapretManager
                 }
 
                 token.ThrowIfCancellationRequested();
-                var wsCheck = await NetworkProbe.ProbeDiscordWebSocketIsolatedAsync(portSlot.Start, portSlot.End, 1500, token).ConfigureAwait(false);
-                res.DiscordWsOk = wsCheck.Ok;
-                res.DiscordWsDetail = wsCheck.Detail;
+                try
+                {
+                    var wsCheck = await NetworkProbe.ProbeDiscordWebSocketIsolatedAsync(portSlot.Start, portSlot.End, 1200, token).ConfigureAwait(false);
+                    res.DiscordWsOk = wsCheck.Ok;
+                    res.DiscordWsDetail = wsCheck.Detail;
+                }
+                catch (IsolatedPortExhaustedException)
+                {
+                    res.DiscordWsOk = false;
+                    res.DiscordWsDetail = "порты заняты";
+                }
                 totalChecks += 2;
-                if (wsCheck.Ok) totalHits += 2;
+                if (res.DiscordWsOk) totalHits += 2;
+
+                if (voiceEp != null && voiceEp.HasMediaWss)
+                {
+                    res.DiscordMediaWsTested = true;
+                    try
+                    {
+                        var mediaWs = await NetworkProbe.ProbeDiscordMediaWssIsolatedAsync(portSlot.Start, portSlot.End, voiceEp.MediaWssUrl, 1200, token).ConfigureAwait(false);
+                        res.DiscordMediaWsOk = mediaWs.Ok;
+                        res.DiscordMediaWsDetail = mediaWs.Detail;
+                    }
+                    catch (IsolatedPortExhaustedException)
+                    {
+                        res.DiscordMediaWsOk = false;
+                        res.DiscordMediaWsDetail = "порты заняты";
+                    }
+                    totalChecks += 3;
+                    if (res.DiscordMediaWsOk) totalHits += 3;
+                }
+                else
+                {
+                    res.DiscordMediaWsTested = false;
+                    res.DiscordMediaWsOk = res.DiscordWsOk;
+                    res.DiscordMediaWsDetail = "нет лога Discord";
+                }
+
+                bool hasVoiceEp = voiceEp != null && voiceEp.HasVoiceUdp;
+                try
+                {
+                    var voiceUdp = await NetworkProbe.ProbeDiscordVoiceUdpIsolatedAsync(
+                        portSlot.Start,
+                        portSlot.End,
+                        hasVoiceEp ? voiceEp.VoiceIp : null,
+                        hasVoiceEp ? voiceEp.VoicePort : 0,
+                        packets: 4,
+                        delayMs: 350,
+                        token: token).ConfigureAwait(false);
+                    res.DiscordVoiceUdpOk = voiceUdp.Ok;
+                    res.DiscordVoiceUdpReplies = voiceUdp.Replies;
+                    res.DiscordVoiceUdpSent = voiceUdp.Sent;
+                    res.DiscordVoiceUdpMs = voiceUdp.AvgMs;
+                    res.DiscordVoiceUsedFallback = voiceUdp.UsedFallbackStun;
+                    res.DiscordVoiceUdpDetail = voiceUdp.Detail;
+                }
+                catch (IsolatedPortExhaustedException)
+                {
+                    res.DiscordVoiceUdpOk = false;
+                    res.DiscordVoiceUdpReplies = 0;
+                    res.DiscordVoiceUdpSent = hasVoiceEp ? 4 : 1;
+                    res.DiscordVoiceUdpMs = -1;
+                    res.DiscordVoiceUsedFallback = !hasVoiceEp;
+                    res.DiscordVoiceUdpDetail = "порты заняты";
+                }
+
+                if (!res.DiscordVoiceUsedFallback)
+                {
+                    totalChecks += res.DiscordVoiceUdpSent;
+                    totalHits += res.DiscordVoiceUdpReplies;
+                }
+                else
+                {
+                    totalChecks += 2;
+                    if (res.DiscordVoiceUdpOk) totalHits += 2;
+                }
             }
             finally
             {
@@ -883,6 +964,12 @@ namespace ZapretManager
             res.OkRounds = okRounds;
             int pct = totalChecks > 0 ? (int)Math.Round(100.0 * totalHits / totalChecks) : 0;
             if (!res.DiscordWsOk && pct > 60) pct = 60;
+            if (res.DiscordMediaWsTested && !res.DiscordMediaWsOk && pct > 50) pct = 50;
+            if (!res.DiscordVoiceUsedFallback && res.DiscordVoiceUdpSent > 0)
+            {
+                if (res.DiscordVoiceUdpReplies == 0 && pct > 45) pct = 45;
+                else if (res.DiscordVoiceUdpReplies < res.DiscordVoiceUdpSent && pct > 65) pct = 65;
+            }
             res.StabilityPct = pct;
             if (roundLatencies.Count > 0)
             {
@@ -902,6 +989,23 @@ namespace ZapretManager
                     res.JitterMs = 0;
                 }
             }
+
+            string mediaLog = res.DiscordMediaWsTested
+                ? ((res.DiscordMediaWsOk ? "OK" : res.DiscordMediaWsDetail) + " [" + voiceEp.MediaWssUrl + "]")
+                : "нет лога";
+            string voiceLog = string.Format("{0}/{1}{2} ({3})",
+                res.DiscordVoiceUdpReplies,
+                res.DiscordVoiceUdpSent,
+                res.DiscordVoiceUdpMs >= 0 ? " " + res.DiscordVoiceUdpMs + " мс" : "",
+                res.DiscordVoiceUdpDetail);
+            Log.Write(string.Format("Стабильность «{0}»: {1}% • Gateway WS: {2} • Media WS: {3} • {4}",
+                strategy,
+                res.StabilityPct,
+                res.DiscordWsOk ? "OK" : res.DiscordWsDetail,
+                mediaLog,
+                voiceLog),
+                res.StabilityPct >= 67 ? LogKind.Ok : LogKind.Warn);
+
             return res;
         }
 
@@ -923,6 +1027,12 @@ namespace ZapretManager
             ListViewItem selItem = lvStrategies.SelectedItems[0];
             string strategy = selItem.Tag as string;
             if (string.IsNullOrEmpty(strategy)) return;
+
+            if (Zapret.IsWinwsRunning() && !Zapret.IsMainBypassIsolated())
+            {
+                Log.Write("Основной обход запущен без изоляции тестовых портов — для точного результата перезапустите обход.", LogKind.Warn);
+                Notify("Основной обход запущен по старым правилам и может влиять на тест — нажмите «Перезапустить» на вкладке «Обход».", ToastKind.Warning);
+            }
 
             const int Rounds = 6;
             busy = true;
@@ -1012,20 +1122,37 @@ namespace ZapretManager
                             : stab.StabilityPct + "%";
                         StrategyStats.RecordStability(strategy, stab.StabilityPct, stab.JitterMs, stab.AvgMs);
                         bool isGood = stab.StabilityPct >= 67;
+                        string voicePart = stab.DiscordVoiceUsedFallback
+                            ? ("STUN: " + (stab.DiscordVoiceUdpOk ? "OK" : "сбой"))
+                            : string.Format("Голос UDP: {0}/{1}{2}",
+                                stab.DiscordVoiceUdpReplies,
+                                stab.DiscordVoiceUdpSent,
+                                stab.DiscordVoiceUdpMs >= 0 ? " (" + stab.DiscordVoiceUdpMs + " мс)" : "");
+                        string mediaPart = stab.DiscordMediaWsTested
+                            ? (", Media WS: " + (stab.DiscordMediaWsOk ? "OK" : "сбой"))
+                            : "";
+
                         if (selItem.ListView != null && selItem.Index >= 0 && selItem.SubItems.Count > 6)
                         {
                             selItem.SubItems[2].Text = stab.LastDcOk ? "OK" : "нет";
                             selItem.SubItems[3].Text = stab.LastYtOk ? "OK" : "нет";
                             selItem.SubItems[4].Text = stab.AvgMs >= 0 ? stab.AvgMs + " мс" : "—";
                             selItem.SubItems[5].Text = stabText;
-                            selItem.SubItems[6].Text = string.Format("{0}/{1} раундов", stab.OkRounds, stab.TotalRounds);
+                            if (stab.DiscordMediaWsTested && !stab.DiscordMediaWsOk)
+                                selItem.SubItems[6].Text = string.Format("{0}/{1} • Media WS сбой", stab.OkRounds, stab.TotalRounds);
+                            else if (!stab.DiscordVoiceUsedFallback && stab.DiscordVoiceUdpSent > 0)
+                                selItem.SubItems[6].Text = string.Format("{0}/{1} • Голос {2}/{3}", stab.OkRounds, stab.TotalRounds, stab.DiscordVoiceUdpReplies, stab.DiscordVoiceUdpSent);
+                            else
+                                selItem.SubItems[6].Text = string.Format("{0}/{1} раундов", stab.OkRounds, stab.TotalRounds);
                             selItem.ForeColor = isGood ? Theme.Current.Success : (stab.OkRounds > 0 ? Theme.Current.Warning : Theme.Current.Danger);
                         }
 
                         string summary = string.Format(
-                            "«{0}»: стабильность {1} ({2}/{3} раундов, WS: {4}{5})",
+                            "«{0}»: стабильность {1} ({2}/{3} раундов, Gateway WS: {4}{5}, {6}{7})",
                             strategy, stabText, stab.OkRounds, stab.TotalRounds,
                             stab.DiscordWsOk ? "OK" : "сбой",
+                            mediaPart,
+                            voicePart,
                             stab.AvgMs >= 0 ? ", ср. " + stab.AvgMs + " мс" : "");
                         SetStatusText(summary);
                         Notify(summary, isGood ? ToastKind.Success : ToastKind.Warning);

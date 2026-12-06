@@ -1,10 +1,23 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Net;
+using System.Net.Sockets;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace ZapretManager
 {
+    public sealed class DiscordVoiceEndpointInfo
+    {
+        public string MediaWssUrl;
+        public string VoiceIp;
+        public int VoicePort;
+
+        public bool HasMediaWss { get { return !string.IsNullOrEmpty(MediaWssUrl); } }
+        public bool HasVoiceUdp { get { return !string.IsNullOrEmpty(VoiceIp) && VoicePort > 0 && VoicePort <= 65535; } }
+    }
+
     public enum WatchdogVerdict
     {
         AllHealthy,
@@ -45,6 +58,14 @@ namespace ZapretManager
             "RTC_DISCONNECTED",
             "Failed to connect"
         };
+
+        static readonly Regex RxDiscordMediaWss = new Regex(
+            @"wss://[a-z0-9][a-z0-9\-]*\.discord\.media:(?:2053|2083|2087|2096|8443|443)/?",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        static readonly Regex RxDiscordVoiceUdp = new Regex(
+            @"(?:media server:|Creating connection to)\s+(\d{1,3}(?:\.\d{1,3}){3}):(\d{4,5})",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         public static WatchdogReport Evaluate(IList<ProbeResult> results)
         {
@@ -149,18 +170,122 @@ namespace ZapretManager
             return new WatchdogReport { Verdict = WatchdogVerdict.AllHealthy };
         }
 
-        static int CountRecentVoiceDisconnects(TimeSpan maxAge)
+        static string[] GetDiscordLogDirs()
         {
-            DateTime cutoff = DateTime.Now - maxAge;
             string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
             string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            string[] dirs = new[]
+            return new[]
             {
                 Path.Combine(appData, "discord", "logs"),
                 Path.Combine(appData, "discordptb", "logs"),
                 Path.Combine(appData, "discordcanary", "logs"),
                 Path.Combine(localApp, "Discord")
             };
+        }
+
+        public static DiscordVoiceEndpointInfo ParseDiscordVoiceEndpointFromLog(string logText)
+        {
+            DiscordVoiceEndpointInfo info = new DiscordVoiceEndpointInfo();
+            if (string.IsNullOrEmpty(logText)) return info;
+
+            MatchCollection wssMatches = RxDiscordMediaWss.Matches(logText);
+            if (wssMatches.Count > 0)
+            {
+                string raw = wssMatches[wssMatches.Count - 1].Value.TrimEnd('/');
+                info.MediaWssUrl = raw + "/?v=8";
+            }
+
+            MatchCollection udpMatches = RxDiscordVoiceUdp.Matches(logText);
+            string fallbackIp = null;
+            int fallbackPort = 0;
+
+            for (int i = udpMatches.Count - 1; i >= 0; i--)
+            {
+                Match m = udpMatches[i];
+                IPAddress ip;
+                int port;
+                if (!IPAddress.TryParse(m.Groups[1].Value, out ip) || ip.AddressFamily != AddressFamily.InterNetwork)
+                    continue;
+                if (!int.TryParse(m.Groups[2].Value, out port) || port < 1024 || port > 65535)
+                    continue;
+
+                bool inDiscordRange = (port >= 19294 && port <= 19344) || (port >= 50000 && port <= 50100);
+                if (inDiscordRange)
+                {
+                    info.VoiceIp = ip.ToString();
+                    info.VoicePort = port;
+                    return info;
+                }
+
+                if (fallbackIp == null)
+                {
+                    fallbackIp = ip.ToString();
+                    fallbackPort = port;
+                }
+            }
+
+            if (fallbackIp != null)
+            {
+                info.VoiceIp = fallbackIp;
+                info.VoicePort = fallbackPort;
+            }
+            return info;
+        }
+
+        public static DiscordVoiceEndpointInfo FindRecentDiscordVoiceEndpoint()
+        {
+            DiscordVoiceEndpointInfo result = new DiscordVoiceEndpointInfo();
+            List<FileInfo> files = new List<FileInfo>();
+
+            foreach (string dir in GetDiscordLogDirs())
+            {
+                if (!Directory.Exists(dir)) continue;
+                try
+                {
+                    foreach (string f in Directory.GetFiles(dir, "*.log"))
+                    {
+                        FileInfo fi = new FileInfo(f);
+                        if (fi.Length > 0) files.Add(fi);
+                    }
+                }
+                catch { }
+            }
+
+            files.Sort(delegate(FileInfo a, FileInfo b)
+            {
+                bool aRenderer = string.Equals(a.Name, "renderer_js.log", StringComparison.OrdinalIgnoreCase);
+                bool bRenderer = string.Equals(b.Name, "renderer_js.log", StringComparison.OrdinalIgnoreCase);
+                if (aRenderer != bRenderer) return aRenderer ? -1 : 1;
+                return b.LastWriteTime.CompareTo(a.LastWriteTime);
+            });
+
+            int checkedCount = 0;
+            foreach (FileInfo fi in files)
+            {
+                if (checkedCount++ >= 6) break;
+                try
+                {
+                    string tail = ReadTail(fi.FullName, 262144);
+                    DiscordVoiceEndpointInfo parsed = ParseDiscordVoiceEndpointFromLog(tail);
+                    if (!result.HasMediaWss && parsed.HasMediaWss)
+                        result.MediaWssUrl = parsed.MediaWssUrl;
+                    if (!result.HasVoiceUdp && parsed.HasVoiceUdp)
+                    {
+                        result.VoiceIp = parsed.VoiceIp;
+                        result.VoicePort = parsed.VoicePort;
+                    }
+                    if (result.HasMediaWss && result.HasVoiceUdp) break;
+                }
+                catch { }
+            }
+
+            return result;
+        }
+
+        static int CountRecentVoiceDisconnects(TimeSpan maxAge)
+        {
+            DateTime cutoff = DateTime.Now - maxAge;
+            string[] dirs = GetDiscordLogDirs();
 
             int hits = 0;
             foreach (string dir in dirs)
@@ -195,16 +320,7 @@ namespace ZapretManager
         static string ScanRecentDiscordLogs(TimeSpan maxAge)
         {
             DateTime cutoff = DateTime.Now - maxAge;
-            string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-            string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-
-            string[] dirs = new[]
-            {
-                Path.Combine(appData, "discord", "logs"),
-                Path.Combine(appData, "discordptb", "logs"),
-                Path.Combine(appData, "discordcanary", "logs"),
-                Path.Combine(localApp, "Discord")
-            };
+            string[] dirs = GetDiscordLogDirs();
 
             List<FileInfo> recentFiles = new List<FileInfo>();
             foreach (string dir in dirs)

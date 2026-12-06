@@ -486,6 +486,119 @@ namespace ZapretManager
             return results;
         }
 
+        public static byte[] BuildDiscordIpDiscoveryPacket(uint ssrc)
+        {
+            byte[] req = new byte[74];
+            req[0] = 0x00;
+            req[1] = 0x01;
+            req[2] = 0x00;
+            req[3] = 0x46;
+            req[4] = (byte)(ssrc >> 24);
+            req[5] = (byte)(ssrc >> 16);
+            req[6] = (byte)(ssrc >> 8);
+            req[7] = (byte)(ssrc & 0xFF);
+            return req;
+        }
+
+        public static bool IsValidDiscordIpDiscoveryResponse(byte[] buffer, int length, uint expectedSsrc)
+        {
+            if (buffer == null || length < 74) return false;
+            if (buffer[0] != 0x00 || buffer[1] != 0x02 || buffer[2] != 0x00 || buffer[3] != 0x46)
+                return false;
+            uint respSsrc = ((uint)buffer[4] << 24)
+                          | ((uint)buffer[5] << 16)
+                          | ((uint)buffer[6] << 8)
+                          | (uint)buffer[7];
+            return respSsrc == expectedSsrc;
+        }
+
+        public static async Task<(bool Ok, int Replies, int Sent, long AvgMs, bool UsedFallbackStun, string Detail)> ProbeDiscordVoiceUdpIsolatedAsync(
+            int portStart,
+            int portEnd,
+            string voiceIp,
+            int voicePort,
+            int packets = 3,
+            int delayMs = 350,
+            CancellationToken token = default)
+        {
+            packets = Math.Max(1, packets);
+
+            IPAddress targetIp;
+            if (string.IsNullOrEmpty(voiceIp)
+                || !IPAddress.TryParse(voiceIp, out targetIp)
+                || targetIp.AddressFamily != AddressFamily.InterNetwork
+                || voicePort <= 0
+                || voicePort > 65535)
+            {
+                var stun = await ProbeStunUdpIsolatedAsync(portStart, portEnd, token).ConfigureAwait(false);
+                return (stun.Ok, stun.Ok ? 1 : 0, 1, stun.LatencyMs, true, stun.Ok ? "STUN OK (нет лога Discord)" : "STUN сбой (нет лога Discord)");
+            }
+
+            using (Socket udp = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp))
+            {
+                bool bound = false;
+                for (int p = portEnd; p >= portStart; p--)
+                {
+                    try
+                    {
+                        udp.Bind(new IPEndPoint(IPAddress.Any, p));
+                        bound = true;
+                        break;
+                    }
+                    catch (SocketException) { }
+                }
+                if (!bound)
+                    throw new IsolatedPortExhaustedException("Нет свободных UDP-портов для теста голоса Discord.");
+
+                uint baseSsrc = BitConverter.ToUInt32(Guid.NewGuid().ToByteArray(), 0);
+                EndPoint remote = new IPEndPoint(targetIp, voicePort);
+                EndPoint anyRemote = new IPEndPoint(IPAddress.Any, 0);
+                byte[] buf = new byte[256];
+                int replies = 0;
+                long totalMs = 0;
+
+                for (int i = 0; i < packets; i++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    uint ssrc = unchecked(baseSsrc + (uint)i);
+                    byte[] req = BuildDiscordIpDiscoveryPacket(ssrc);
+                    System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
+
+                    try
+                    {
+                        await udp.SendToAsync(new ReadOnlyMemory<byte>(req), SocketFlags.None, remote, token).ConfigureAwait(false);
+
+                        using (CancellationTokenSource timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(token))
+                        {
+                            timeoutCts.CancelAfter(1200);
+                            while (!timeoutCts.IsCancellationRequested)
+                            {
+                                SocketReceiveFromResult r = await udp.ReceiveFromAsync(new Memory<byte>(buf), SocketFlags.None, anyRemote, timeoutCts.Token).ConfigureAwait(false);
+                                if (IsValidDiscordIpDiscoveryResponse(buf, r.ReceivedBytes, ssrc))
+                                {
+                                    sw.Stop();
+                                    replies++;
+                                    totalMs += sw.ElapsedMilliseconds;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+                    catch (OperationCanceledException) { }
+                    catch (SocketException) { }
+
+                    if (i + 1 < packets && delayMs > 0)
+                        await Task.Delay(delayMs, token).ConfigureAwait(false);
+                }
+
+                long avgMs = replies > 0 ? totalMs / replies : -1;
+                bool ok = (replies == packets);
+                string detail = string.Format("Голос UDP {0}:{1} ({2}/{3})", voiceIp, voicePort, replies, packets);
+                return (ok, replies, packets, avgMs, false, detail);
+            }
+        }
+
         public static async Task<(bool Ok, long LatencyMs)> ProbeStunUdpIsolatedAsync(
             int portStart, int portEnd, CancellationToken token)
         {
@@ -558,8 +671,22 @@ namespace ZapretManager
             return (false, -1);
         }
 
-        public static async Task<(bool Ok, long LatencyMs, string Detail)> ProbeDiscordWebSocketIsolatedAsync(
+        public static Task<(bool Ok, long LatencyMs, string Detail)> ProbeDiscordWebSocketIsolatedAsync(
             int portStart, int portEnd, int holdMs, CancellationToken token)
+        {
+            return ProbeWebSocketIsolatedAsync("wss://gateway.discord.gg/?v=10&encoding=json", portStart, portEnd, holdMs, token);
+        }
+
+        public static Task<(bool Ok, long LatencyMs, string Detail)> ProbeDiscordMediaWssIsolatedAsync(
+            int portStart, int portEnd, string mediaWssUrl, int holdMs, CancellationToken token)
+        {
+            if (string.IsNullOrEmpty(mediaWssUrl))
+                return ProbeDiscordWebSocketIsolatedAsync(portStart, portEnd, holdMs, token);
+            return ProbeWebSocketIsolatedAsync(mediaWssUrl, portStart, portEnd, holdMs, token);
+        }
+
+        public static async Task<(bool Ok, long LatencyMs, string Detail)> ProbeWebSocketIsolatedAsync(
+            string wsUrl, int portStart, int portEnd, int holdMs, CancellationToken token)
         {
             HashSet<int> busySnapshot = GetBusyTcpPorts();
             int nextPort = portStart - 1;
@@ -632,7 +759,7 @@ namespace ZapretManager
                     System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
                     try
                     {
-                        await ws.ConnectAsync(new Uri("wss://gateway.discord.gg/?v=10&encoding=json"), invoker, opCts.Token).ConfigureAwait(false);
+                        await ws.ConnectAsync(new Uri(wsUrl), invoker, opCts.Token).ConfigureAwait(false);
                         byte[] buf = new byte[4096];
                         WebSocketReceiveResult r = await ws.ReceiveAsync(new ArraySegment<byte>(buf), opCts.Token).ConfigureAwait(false);
                         sw.Stop();
@@ -640,23 +767,59 @@ namespace ZapretManager
                             return (false, sw.ElapsedMilliseconds, "WS закрыт сервером");
 
                         string payload = Encoding.UTF8.GetString(buf, 0, r.Count);
-                        bool gotHello = payload.Contains("\"op\":10") || payload.Contains("heartbeat_interval");
+                        bool gotHello = payload.Contains("\"op\":10")
+                                     || payload.Contains("\"op\":8")
+                                     || payload.Contains("heartbeat_interval");
                         if (!gotHello)
                             return (false, sw.ElapsedMilliseconds, "нет Hello от Gateway");
 
                         if (holdMs > 0)
                         {
-                            await Task.Delay(holdMs, opCts.Token).ConfigureAwait(false);
-                            if (ws.State != WebSocketState.Open)
-                                return (false, sw.ElapsedMilliseconds, "WS разорван при удержании");
-                        }
+                            System.Diagnostics.Stopwatch holdSw = System.Diagnostics.Stopwatch.StartNew();
+                            while (holdSw.ElapsedMilliseconds < holdMs)
+                            {
+                                int remaining = Math.Max(1, holdMs - (int)holdSw.ElapsedMilliseconds);
+                                using (CancellationTokenSource holdCts = CancellationTokenSource.CreateLinkedTokenSource(opCts.Token))
+                                {
+                                    Task<WebSocketReceiveResult> holdRecv = ws.ReceiveAsync(new ArraySegment<byte>(buf), holdCts.Token);
+                                    Task waitTask = Task.Delay(remaining, opCts.Token);
+                                    Task finished = await Task.WhenAny(holdRecv, waitTask).ConfigureAwait(false);
+                                    if (finished == waitTask)
+                                    {
+                                        holdCts.Cancel();
+                                        _ = holdRecv.ContinueWith(delegate(Task<WebSocketReceiveResult> t)
+                                        {
+                                            if (t.IsFaulted) { Exception ignored = t.Exception; }
+                                        }, TaskContinuationOptions.ExecuteSynchronously);
+                                        token.ThrowIfCancellationRequested();
+                                        if (opCts.IsCancellationRequested)
+                                            return (false, sw.ElapsedMilliseconds, "WS тайм-аут");
+                                        break;
+                                    }
 
-                        try
-                        {
-                            using (CancellationTokenSource closeCts = new CancellationTokenSource(500))
-                                await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "", closeCts.Token).ConfigureAwait(false);
+                                    try
+                                    {
+                                        WebSocketReceiveResult r2 = await holdRecv.ConfigureAwait(false);
+                                        if (r2.MessageType == WebSocketMessageType.Close)
+                                            return (false, sw.ElapsedMilliseconds, "WS разорван при удержании");
+                                    }
+                                    catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+                                    catch
+                                    {
+                                        return (false, sw.ElapsedMilliseconds, "WS разорван при удержании");
+                                    }
+                                }
+                            }
                         }
-                        catch { }
+                        else
+                        {
+                            try
+                            {
+                                using (CancellationTokenSource closeCts = new CancellationTokenSource(500))
+                                    await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "", closeCts.Token).ConfigureAwait(false);
+                            }
+                            catch { }
+                        }
 
                         return (true, sw.ElapsedMilliseconds, "WS Hello OK");
                     }

@@ -121,10 +121,10 @@ namespace ZapretManager
                 BackColor = p.BgInput,
                 ForeColor = p.TextPrimary
             };
-            lv.Columns.Add("Этап", 118);
-            lv.Columns.Add("Параметр", 214);
-            lv.Columns.Add("Результат", 142);
-            lv.Columns.Add("Задержка", 84);
+            lv.Columns.Add("Этап", 96);
+            lv.Columns.Add("Параметр", 204);
+            lv.Columns.Add("Результат", 184);
+            lv.Columns.Add("Задержка", 74);
             Theme.ConfigureThemedListView(lv);
 
             lblSummary = new Label
@@ -285,25 +285,39 @@ namespace ZapretManager
             });
         }
 
-        async Task<(int OkCount, int TotalCount, long AvgMs, bool StunOk, long StunMs, string Error)> RunOneIsolatedTest(
-            IList<ProbeTarget> targets, bool testStun, int portStart, int portEnd, CancellationToken token)
+        sealed class TuningPortRange
+        {
+            public int Start;
+            public int End;
+        }
+
+        async Task<(int OkCount, int TotalCount, long AvgMs, bool VoiceOk, int VoiceReplies, int VoiceSent, long VoiceMs, bool UsedFallbackStun, string Error)> RunOneIsolatedTest(
+            IList<ProbeTarget> targets, bool testVoiceUdp, DiscordVoiceEndpointInfo voiceEp, int portStart, int portEnd, CancellationToken token)
         {
             Process proc = null;
             try
             {
                 proc = Zapret.StartIsolatedTestProcess(strategyName, portStart, portEnd);
-                if (proc == null) return (0, targets.Count, -1, false, -1, "не запустился");
+                if (proc == null) return (0, targets.Count, -1, false, 0, 0, -1, false, "не запустился");
                 await Task.Delay(650, token).ConfigureAwait(false);
-                if (proc.HasExited) return (0, targets.Count, -1, false, -1, "ошибка запуска");
+                if (proc.HasExited) return (0, targets.Count, -1, false, 0, 0, -1, false, "ошибка запуска");
 
                 Task<List<ProbeResult>> httpTask = NetworkProbe.QuickIsolatedAsync(targets, portStart, portEnd, token);
-                Task<(bool Ok, long LatencyMs)> stunTask = testStun
-                    ? NetworkProbe.ProbeStunUdpIsolatedAsync(portStart, portEnd, token)
-                    : Task.FromResult((false, -1L));
+                bool hasVoiceEp = voiceEp != null && voiceEp.HasVoiceUdp;
+                Task<(bool Ok, int Replies, int Sent, long AvgMs, bool UsedFallbackStun, string Detail)> voiceTask = testVoiceUdp
+                    ? NetworkProbe.ProbeDiscordVoiceUdpIsolatedAsync(
+                        portStart,
+                        portEnd,
+                        hasVoiceEp ? voiceEp.VoiceIp : null,
+                        hasVoiceEp ? voiceEp.VoicePort : 0,
+                        packets: 3,
+                        delayMs: 350,
+                        token: token)
+                    : Task.FromResult((false, 0, 0, -1L, false, ""));
 
-                await Task.WhenAll(httpTask, stunTask).ConfigureAwait(false);
+                await Task.WhenAll(httpTask, voiceTask).ConfigureAwait(false);
                 List<ProbeResult> res = httpTask.Result;
-                var stun = stunTask.Result;
+                var voice = voiceTask.Result;
 
                 int ok = 0;
                 long sumMs = 0;
@@ -318,12 +332,41 @@ namespace ZapretManager
                         if (m >= 0) { sumMs += m; msCnt++; }
                     }
                 }
-                return (ok, targets.Count, msCnt > 0 ? sumMs / msCnt : -1, stun.Ok, stun.LatencyMs, null);
+                return (ok, targets.Count, msCnt > 0 ? sumMs / msCnt : -1, voice.Ok, voice.Replies, voice.Sent, voice.AvgMs, voice.UsedFallbackStun, null);
+            }
+            catch (IsolatedPortExhaustedException)
+            {
+                return (0, targets.Count, -1, false, 0, 0, -1, false, "порты заняты");
             }
             finally
             {
                 Zapret.UnregisterAndKillIsolatedTestProcess(proc);
             }
+        }
+
+        async Task<(int OkCount, int TotalCount, long AvgMs, bool VoiceOk, int VoiceReplies, int VoiceSent, long VoiceMs, bool UsedFallbackStun, string Error)> RunTuningProbeAsync(
+            IList<ProbeTarget> targets, bool testVoiceUdp, DiscordVoiceEndpointInfo voiceEp, TuningPortRange portRange, CancellationToken token)
+        {
+            const int MinFree = 24;
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                if (!NetworkProbe.HasEnoughFreePorts(portRange.Start, portRange.End, MinFree))
+                {
+                    var nextRange = NetworkProbe.FindFreePortRange(100, portRange.Start + 100, MinFree, excludeStart: portRange.Start);
+                    portRange.Start = nextRange.Start;
+                    portRange.End = nextRange.End;
+                }
+
+                var r = await RunOneIsolatedTest(targets, testVoiceUdp, voiceEp, portRange.Start, portRange.End, token).ConfigureAwait(false);
+                if (r.Error != "порты заняты" || attempt == 1)
+                    return r;
+
+                int oldStart = portRange.Start;
+                var rotated = NetworkProbe.FindFreePortRange(100, oldStart + 100, MinFree, excludeStart: oldStart);
+                portRange.Start = rotated.Start;
+                portRange.End = rotated.End;
+            }
+            return (0, targets.Count, -1, false, 0, 0, -1, false, "порты заняты");
         }
 
         void StartTuning()
@@ -344,9 +387,32 @@ namespace ZapretManager
 
                 try
                 {
+                    DiscordVoiceEndpointInfo voiceEp = SmartWatchdog.FindRecentDiscordVoiceEndpoint();
+                    if (voiceEp.HasVoiceUdp)
+                        Log.Write(string.Format("Подбор параметров «{0}»: голосовой сервер Discord {1}:{2}.", strategyName, voiceEp.VoiceIp, voiceEp.VoicePort), LogKind.Info);
+                    else
+                        Log.Write(string.Format("Подбор параметров «{0}»: лог Discord Voice не найден, UDP-тест через STUN.", strategyName), LogKind.Warn);
+
+                    bool bypassUnisolated = Zapret.IsWinwsRunning() && !Zapret.IsMainBypassIsolated();
+                    Ui(delegate
+                    {
+                        if (bypassUnisolated)
+                        {
+                            lblSummary.Text = "Внимание: основной обход не изолирован — перезапустите его на вкладке «Обход» для точного подбора.";
+                            lblSummary.ForeColor = Theme.Current.Warning;
+                        }
+                        else if (voiceEp.HasVoiceUdp)
+                        {
+                            lblSummary.Text = string.Format("Изолированная проверка • голос Discord: {0}:{1}", voiceEp.VoiceIp, voiceEp.VoicePort);
+                        }
+                        else
+                        {
+                            lblSummary.Text = "Лог Discord Voice не найден — UDP-тест через STUN (зайдите в голосовой канал Discord для точного подбора).";
+                        }
+                    });
+
                     var range = NetworkProbe.FindFreePortRange(100, 58200, 24);
-                    int portStart = range.Start;
-                    int portEnd = range.End;
+                    TuningPortRange portRange = new TuningPortRange { Start = range.Start, End = range.End };
 
                     string bestIpset = origIpset;
                     int bestIpsetScore = -1;
@@ -358,12 +424,12 @@ namespace ZapretManager
                         Ui(delegate { lblStep.Text = "Шаг 1/3 — IPSet-фильтр: " + mode + "…"; });
                         Zapret.SetIpset(mode);
 
-                        var r = await RunOneIsolatedTest(combinedTargets, true, portStart, portEnd, token).ConfigureAwait(false);
+                        var r = await RunTuningProbeAsync(combinedTargets, true, voiceEp, portRange, token).ConfigureAwait(false);
                         doneSteps++;
                         int pct = totalSteps > 0 ? (doneSteps * 100) / totalSteps : 100;
                         Ui(delegate { pb.Value = Math.Min(100, pct); });
 
-                        int score = r.OkCount * 10 + (r.StunOk ? 5 : 0);
+                        int score = r.OkCount * 10 + r.VoiceReplies * 15;
                         long ms = r.AvgMs >= 0 ? r.AvgMs : long.MaxValue;
                         if (r.Error == null && (score > bestIpsetScore || (score == bestIpsetScore && ms < bestIpsetMs)))
                         {
@@ -372,10 +438,19 @@ namespace ZapretManager
                             bestIpset = mode;
                         }
 
-                        string resText = r.Error != null
-                            ? r.Error
-                            : string.Format("{0}/{1} • UDP: {2}", r.OkCount, r.TotalCount, r.StunOk ? "OK" : "нет");
-                        Color col = r.Error != null ? Theme.Current.Danger : (r.OkCount == r.TotalCount && r.StunOk ? Theme.Current.Success : (r.OkCount > 0 ? Theme.Current.Warning : Theme.Current.Danger));
+                        string resText;
+                        if (r.Error != null)
+                            resText = r.Error;
+                        else if (!r.UsedFallbackStun)
+                            resText = string.Format("{0}/{1} • Голос {2}/{3}", r.OkCount, r.TotalCount, r.VoiceReplies, r.VoiceSent);
+                        else
+                            resText = string.Format("{0}/{1} • STUN: {2}", r.OkCount, r.TotalCount, r.VoiceOk ? "OK" : "нет");
+
+                        Color col = r.Error != null
+                            ? Theme.Current.Danger
+                            : (r.OkCount == r.TotalCount && r.VoiceOk
+                                ? Theme.Current.Success
+                                : (r.OkCount > 0 || r.VoiceReplies > 0 ? Theme.Current.Warning : Theme.Current.Danger));
                         AddRow("IPSet", mode, resText, r.AvgMs >= 0 ? r.AvgMs + " мс" : "—", col);
                     }
                     BestIpset = bestIpset;
@@ -393,7 +468,7 @@ namespace ZapretManager
                             Ui(delegate { lblStep.Text = "Шаг 2/3 — YouTube WS: " + mode + "…"; });
                             Zapret.SaveYoutubeWsMode(mode);
 
-                            var r = await RunOneIsolatedTest(youtubeTargets, false, portStart, portEnd, token).ConfigureAwait(false);
+                            var r = await RunTuningProbeAsync(youtubeTargets, false, voiceEp, portRange, token).ConfigureAwait(false);
                             doneSteps++;
                             int pct = totalSteps > 0 ? (doneSteps * 100) / totalSteps : 100;
                             Ui(delegate { pb.Value = Math.Min(100, pct); });
@@ -426,13 +501,13 @@ namespace ZapretManager
                             Ui(delegate { lblStep.Text = "Шаг 3/3 — Discord UDP fake: " + fake + "…"; });
                             Zapret.ApplyFake("ACTIVE_DISCORD_UDP.bin", fake);
 
-                            var r = await RunOneIsolatedTest(discordTargets, true, portStart, portEnd, token).ConfigureAwait(false);
+                            var r = await RunTuningProbeAsync(discordTargets, true, voiceEp, portRange, token).ConfigureAwait(false);
                             doneSteps++;
                             int pct = totalSteps > 0 ? (doneSteps * 100) / totalSteps : 100;
                             Ui(delegate { pb.Value = Math.Min(100, pct); });
 
-                            int score = (r.StunOk ? 100 : 0) + r.OkCount * 10;
-                            long ms = r.StunOk && r.StunMs >= 0 ? r.StunMs : (r.AvgMs >= 0 ? r.AvgMs : long.MaxValue);
+                            int score = r.VoiceReplies * 100 + (r.VoiceOk ? 50 : 0) + r.OkCount * 10;
+                            long ms = r.VoiceReplies > 0 && r.VoiceMs >= 0 ? r.VoiceMs : (r.AvgMs >= 0 ? r.AvgMs : long.MaxValue);
                             if (r.Error == null && (score > bestFakeScore || (score == bestFakeScore && ms < bestFakeMs)))
                             {
                                 bestFakeScore = score;
@@ -440,11 +515,20 @@ namespace ZapretManager
                                 bestFake = fake;
                             }
 
-                            string resText = r.Error != null
-                                ? r.Error
-                                : string.Format("Голос UDP: {0} • DC {1}/{2}", r.StunOk ? "OK" : "нет", r.OkCount, r.TotalCount);
-                            long showMs = r.StunOk && r.StunMs >= 0 ? r.StunMs : r.AvgMs;
-                            Color col = r.Error != null ? Theme.Current.Danger : (r.StunOk && r.OkCount > 0 ? Theme.Current.Success : (r.OkCount > 0 ? Theme.Current.Warning : Theme.Current.Danger));
+                            string resText;
+                            if (r.Error != null)
+                                resText = r.Error;
+                            else if (!r.UsedFallbackStun)
+                                resText = string.Format("Голос UDP: {0}/{1} • DC {2}/{3}", r.VoiceReplies, r.VoiceSent, r.OkCount, r.TotalCount);
+                            else
+                                resText = string.Format("STUN: {0} • DC {1}/{2}", r.VoiceOk ? "OK" : "нет", r.OkCount, r.TotalCount);
+
+                            long showMs = r.VoiceReplies > 0 && r.VoiceMs >= 0 ? r.VoiceMs : r.AvgMs;
+                            Color col = r.Error != null
+                                ? Theme.Current.Danger
+                                : (r.VoiceOk && r.OkCount > 0
+                                    ? Theme.Current.Success
+                                    : (r.VoiceReplies > 0 || r.OkCount > 0 ? Theme.Current.Warning : Theme.Current.Danger));
                             AddRow("Discord UDP", fake, resText, showMs >= 0 ? showMs + " мс" : "—", col);
                         }
                         BestDiscordFake = bestFake;

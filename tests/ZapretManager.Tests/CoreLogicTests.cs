@@ -18,6 +18,7 @@ namespace ZapretManager.Tests
             Run("NetworkProbe.FindFreePortRange respects bounds and exclusion", TestFindFreePortRange);
             Run("DnsManager.Presets have valid IPv4 addresses", TestDnsPresets);
             Run("Main WinDivert exclusion filter covers test port pool", TestMainWinwsExclusionAndPortPool);
+            Run("Discord voice log parsing and IP Discovery packet format", TestDiscordVoiceLogAndIpDiscovery);
 
             Console.WriteLine();
             Console.WriteLine(string.Format("TOTAL: {0} passed, {1} failed", passed, failed));
@@ -164,6 +165,54 @@ namespace ZapretManager.Tests
             var range = NetworkProbe.FindFreePortRange(100, 59000, 16);
             AssertTrue(range.Start >= Zapret.IsolatedPortPoolStart && range.End <= Zapret.IsolatedPortPoolEnd,
                 "FindFreePortRange stays inside excluded test pool when preferredStart=59000");
+        }
+
+        static void TestDiscordVoiceLogAndIpDiscovery()
+        {
+            string sampleLog =
+                "[2026-12-06 04:52:30.360] [info] [RTCControlSocket(default)] [CONNECT] wss://c-bom10-a14f0ea4.discord.media:2053/\n" +
+                "[2026-12-06 04:52:31.423] [info] [RTCConnection(1, default)] RTC connected to media server: 104.29.139.119:19329\n" +
+                "[2026-12-06 04:52:50.205] [info] [RTCControlSocket(default)] [CONNECT] wss://c-arn07-49e1301e.discord.media:2087/\n" +
+                "[2026-12-06 04:52:50.463] [info] [Connection(default)] Creating connection to 104.29.136.189:19325 with audio ssrc: 14328\n" +
+                "[2026-12-06 04:52:50.588] [info] [RTCConnection(1, default)] RTC connected to media server: 104.29.136.189:19325\n";
+
+            DiscordVoiceEndpointInfo parsed = SmartWatchdog.ParseDiscordVoiceEndpointFromLog(sampleLog);
+            AssertTrue(parsed.HasMediaWss, "HasMediaWss should be true");
+            AssertTrue(parsed.HasVoiceUdp, "HasVoiceUdp should be true");
+            AssertEqual("wss://c-arn07-49e1301e.discord.media:2087/?v=8", parsed.MediaWssUrl, "Latest MediaWssUrl");
+            AssertEqual("104.29.136.189", parsed.VoiceIp, "Latest VoiceIp");
+            AssertEqual(19325, parsed.VoicePort, "Latest VoicePort");
+
+            DiscordVoiceEndpointInfo empty = SmartWatchdog.ParseDiscordVoiceEndpointFromLog("");
+            AssertTrue(!empty.HasMediaWss, "Empty log HasMediaWss false");
+            AssertTrue(!empty.HasVoiceUdp, "Empty log HasVoiceUdp false");
+
+            byte[] req = NetworkProbe.BuildDiscordIpDiscoveryPacket(0x12345678u);
+            AssertEqual(74, req.Length, "IP Discovery length");
+            AssertEqual((byte)0x00, req[0], "req[0]");
+            AssertEqual((byte)0x01, req[1], "req[1]");
+            AssertEqual((byte)0x00, req[2], "req[2]");
+            AssertEqual((byte)0x46, req[3], "req[3]");
+            AssertEqual((byte)0x12, req[4], "req[4]");
+            AssertEqual((byte)0x34, req[5], "req[5]");
+            AssertEqual((byte)0x56, req[6], "req[6]");
+            AssertEqual((byte)0x78, req[7], "req[7]");
+            for (int i = 8; i < req.Length; i++)
+                AssertEqual((byte)0x00, req[i], "req zero padding at " + i);
+
+            byte[] validResp = new byte[74];
+            validResp[0] = 0x00;
+            validResp[1] = 0x02;
+            validResp[2] = 0x00;
+            validResp[3] = 0x46;
+            validResp[4] = 0x12;
+            validResp[5] = 0x34;
+            validResp[6] = 0x56;
+            validResp[7] = 0x78;
+            AssertTrue(NetworkProbe.IsValidDiscordIpDiscoveryResponse(validResp, 74, 0x12345678u), "Valid response");
+            AssertTrue(!NetworkProbe.IsValidDiscordIpDiscoveryResponse(validResp, 74, 0x12345679u), "Mismatched SSRC rejected");
+            AssertTrue(!NetworkProbe.IsValidDiscordIpDiscoveryResponse(req, 74, 0x12345678u), "Request type rejected");
+            AssertTrue(!NetworkProbe.IsValidDiscordIpDiscoveryResponse(validResp, 73, 0x12345678u), "Short packet rejected");
         }
     }
 }
