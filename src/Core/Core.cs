@@ -882,6 +882,14 @@ namespace ZapretManager
             StatusInfo st = GetStatus();
             if (st.ServiceInstalled)
             {
+                if (!string.IsNullOrEmpty(name)
+                    && File.Exists(BatPath(name))
+                    && !string.Equals(name, st.ServiceStrategy, StringComparison.OrdinalIgnoreCase))
+                {
+                    Log.Write("Смена стратегии службы zapret: " + (string.IsNullOrEmpty(st.ServiceStrategy) ? "—" : st.ServiceStrategy) + " -> " + name, LogKind.Info);
+                    return InstallService(name);
+                }
+
                 Log.Write("Запуск службы zapret", LogKind.Head);
                 string o;
                 Sys.Run(Sys.Exe("net.exe"), "start " + ServiceName, out o, 30000);
