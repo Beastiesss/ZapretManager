@@ -857,14 +857,6 @@ namespace ZapretManager
 
             if (lblCurrentThemeName != null)
                 lblCurrentThemeName.Text = "Текущая: " + ThemeDisplayName(p.Mode);
-            if (btnTuneParamsStub != null)
-            {
-                btnTuneParamsStub.BackColor = p.BgInput;
-                btnTuneParamsStub.ForeColor = p.TextMuted;
-                btnTuneParamsStub.FlatAppearance.BorderColor = p.Border;
-                btnTuneParamsStub.FlatAppearance.MouseOverBackColor = p.BgInput;
-                btnTuneParamsStub.FlatAppearance.MouseDownBackColor = p.BgInput;
-            }
 
             if (p.HasParticles)
             {
@@ -1070,6 +1062,7 @@ namespace ZapretManager
             btnInstall.Enabled = hasVer && !busy && listStrategies.SelectedItem != null;
             btnRemove.Enabled = !busy && st.ServiceInstalled && !running;
             btnSmartSelect.Enabled = hasVer && !busy;
+            if (btnTuneParamsStub != null) btnTuneParamsStub.Enabled = hasVer && !busy && listStrategies.SelectedItem != null;
 
             if (btnSvcInstall != null) btnSvcInstall.Enabled = hasVer && !busy && !st.ServiceInstalled;
             if (btnSvcRestart != null) btnSvcRestart.Enabled = hasVer && !busy && svcOrProcActive;

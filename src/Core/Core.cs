@@ -619,8 +619,8 @@ namespace ZapretManager
             if (IsV2)
             {
                 string portFilter = string.Format(
-                    "((outbound and tcp and tcp.SrcPort >= {0} and tcp.SrcPort <= {1}) or " +
-                    "(inbound and tcp and tcp.DstPort >= {0} and tcp.DstPort <= {1}))",
+                    "((outbound and ((tcp and tcp.SrcPort >= {0} and tcp.SrcPort <= {1}) or (udp and udp.SrcPort >= {0} and udp.SrcPort <= {1}))) or " +
+                    "(inbound and ((tcp and tcp.DstPort >= {0} and tcp.DstPort <= {1}) or (udp and udp.DstPort >= {0} and udp.DstPort <= {1}))))",
                     portStart, portEnd);
                 testArgs = args + " --wf-raw-filter=\"" + portFilter + "\" --wf-dup-check=0";
             }
@@ -628,8 +628,8 @@ namespace ZapretManager
             {
                 string cleaned = Regex.Replace(args, @"--wf-(?:tcp-out|udp-out|tcp-in|udp-in|tcp-empty|tcp|udp|raw-part|raw)=(?:""[^""]*""|\S+)", "", RegexOptions.IgnoreCase).Trim();
                 string rawFilter = string.Format(
-                    "((outbound and tcp and tcp.SrcPort >= {0} and tcp.SrcPort <= {1} and (tcp.DstPort == 80 or tcp.DstPort == 443 or tcp.DstPort == 8443)) or " +
-                    "(inbound and tcp and tcp.DstPort >= {0} and tcp.DstPort <= {1} and (tcp.SrcPort == 80 or tcp.SrcPort == 443 or tcp.SrcPort == 8443)))",
+                    "((outbound and ((tcp and tcp.SrcPort >= {0} and tcp.SrcPort <= {1} and (tcp.DstPort == 80 or tcp.DstPort == 443 or tcp.DstPort == 8443)) or (udp and udp.SrcPort >= {0} and udp.SrcPort <= {1}))) or " +
+                    "(inbound and ((tcp and tcp.DstPort >= {0} and tcp.DstPort <= {1} and (tcp.SrcPort == 80 or tcp.SrcPort == 443 or tcp.SrcPort == 8443)) or (udp and udp.DstPort >= {0} and udp.DstPort <= {1}))))",
                     portStart, portEnd);
                 testArgs = "--wf-raw=\"" + rawFilter + "\" " + cleaned;
             }

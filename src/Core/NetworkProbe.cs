@@ -473,6 +473,78 @@ namespace ZapretManager
             return results;
         }
 
+        public static async Task<(bool Ok, long LatencyMs)> ProbeStunUdpIsolatedAsync(
+            int portStart, int portEnd, CancellationToken token)
+        {
+            string[] stunHosts = new[] { "stun.l.google.com", "stun1.l.google.com" };
+            const int StunPort = 19302;
+
+            byte[] req = new byte[20];
+            req[0] = 0x00; req[1] = 0x01;
+            req[2] = 0x00; req[3] = 0x00;
+            req[4] = 0x21; req[5] = 0x12; req[6] = 0xA4; req[7] = 0x42;
+            byte[] tx = Guid.NewGuid().ToByteArray();
+            Buffer.BlockCopy(tx, 0, req, 8, 12);
+
+            foreach (string host in stunHosts)
+            {
+                token.ThrowIfCancellationRequested();
+                IPAddress ip = null;
+                try
+                {
+                    IPAddress[] addrs = await Dns.GetHostAddressesAsync(host, token).ConfigureAwait(false);
+                    foreach (IPAddress a in addrs)
+                    {
+                        if (a.AddressFamily == AddressFamily.InterNetwork) { ip = a; break; }
+                    }
+                }
+                catch { }
+                if (ip == null) continue;
+
+                using (Socket udp = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp))
+                {
+                    bool bound = false;
+                    for (int p = portEnd; p >= portStart; p--)
+                    {
+                        try
+                        {
+                            udp.Bind(new IPEndPoint(IPAddress.Any, p));
+                            bound = true;
+                            break;
+                        }
+                        catch (SocketException) { }
+                    }
+                    if (!bound) continue;
+
+                    System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
+                    try
+                    {
+                        EndPoint remote = new IPEndPoint(ip, StunPort);
+                        await udp.SendToAsync(new ArraySegment<byte>(req), SocketFlags.None, remote).ConfigureAwait(false);
+
+                        byte[] buf = new byte[256];
+                        using (CancellationTokenSource timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(token))
+                        {
+                            timeoutCts.CancelAfter(1800);
+                            Task<SocketReceiveFromResult> recvTask = udp.ReceiveFromAsync(new ArraySegment<byte>(buf), SocketFlags.None, new IPEndPoint(IPAddress.Any, 0));
+                            Task delayTask = Task.Delay(Timeout.Infinite, timeoutCts.Token);
+                            Task done = await Task.WhenAny(recvTask, delayTask).ConfigureAwait(false);
+                            if (done == recvTask)
+                            {
+                                SocketReceiveFromResult r = await recvTask.ConfigureAwait(false);
+                                sw.Stop();
+                                if (r.ReceivedBytes >= 20 && buf[0] == 0x01 && buf[1] == 0x01)
+                                    return (true, sw.ElapsedMilliseconds);
+                            }
+                        }
+                    }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+                    catch { }
+                }
+            }
+            return (false, -1);
+        }
+
         public static async Task<List<ProbeResult>> QuickAsync(IList<ProbeTarget> targets, CancellationToken token)
         {
             List<ProbeResult> results = new List<ProbeResult>();

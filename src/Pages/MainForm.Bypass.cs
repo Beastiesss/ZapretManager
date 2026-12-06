@@ -47,13 +47,12 @@ namespace ZapretManager
             btnSmartSelect.Click += delegate { StartSmartAutoSelect(fromWizard: false); };
 
             btnTuneParamsStub = RegisterButton(Theme.CreateButton("Подбор параметров"));
-            btnTuneParamsStub.Size = new Size(246, 26);
-            btnTuneParamsStub.Font = new Font("Segoe UI", 8.5f);
+            btnTuneParamsStub.Size = new Size(246, 28);
+            btnTuneParamsStub.Font = new Font("Segoe UI Semibold", 8.6f);
             btnTuneParamsStub.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnTuneParamsStub.ForeColor = Theme.Current.TextMuted;
-            btnTuneParamsStub.Click += delegate { Notify("Подбор параметров ещё в разработке.", ToastKind.Info); };
+            btnTuneParamsStub.Click += delegate { StartParameterTuning(); };
             if (sidebarTip != null)
-                sidebarTip.SetToolTip(btnTuneParamsStub, "Ещё в разработке");
+                sidebarTip.SetToolTip(btnTuneParamsStub, "Пошаговый подбор IPSet, YouTube WS и Discord UDP для выбранной стратегии (~25 сек)");
 
             FlowLayoutPanel actionRow = new FlowLayoutPanel
             {
@@ -476,6 +475,43 @@ namespace ZapretManager
                 ? st.FormatSummary(totalKey)
                 : ("0/" + totalKey + "  •  —");
             lblStrategyPath.Text = s + ".bat   •   " + summary;
+        }
+
+        void StartParameterTuning()
+        {
+            if (busy || compareCts != null) return;
+            if (!Zapret.HasActiveVersion)
+            {
+                Warn("Сначала добавьте или скачайте версию Zapret на вкладке «Версии Zapret».");
+                SwitchPage(3);
+                return;
+            }
+            string strategy = listStrategies.SelectedItem as string;
+            if (string.IsNullOrEmpty(strategy))
+            {
+                Warn("Выберите стратегию в списке слева.");
+                return;
+            }
+
+            using (ParamTuningDialog dlg = new ParamTuningDialog(strategy, NetworkProbe.AllTargets()))
+            {
+                if (dlg.ShowDialog(this) == DialogResult.OK)
+                {
+                    LoadAllUiState();
+                    bool wasRunning = Zapret.IsWinwsRunning();
+                    if (wasRunning)
+                    {
+                        RunTask(Zapret.Restart, "Перезапуск с подобранными параметрами");
+                    }
+                    else
+                    {
+                        Notify("Параметры применены (IPSet: " + (dlg.BestIpset ?? "—") +
+                            (string.IsNullOrEmpty(dlg.BestYoutubeWs) ? "" : ", YouTube WS: " + dlg.BestYoutubeWs) +
+                            (string.IsNullOrEmpty(dlg.BestDiscordFake) ? "" : ", Discord UDP: " + dlg.BestDiscordFake) + ").",
+                            ToastKind.Success);
+                    }
+                }
+            }
         }
 
         void StartSelectedStrategy()
