@@ -140,6 +140,17 @@ namespace ZapretManager
             }
         }
 
+        public static void Remove(string strategyName)
+        {
+            if (string.IsNullOrWhiteSpace(strategyName)) return;
+            lock (gate)
+            {
+                Dictionary<string, StrategyStatEntry> map = EnsureLoaded();
+                if (map.Remove(strategyName))
+                    SaveLocked(map);
+            }
+        }
+
         public static List<string> SortStrategies(IList<string> strategies)
         {
             List<string> sorted = new List<string>(strategies);
