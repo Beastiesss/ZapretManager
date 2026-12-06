@@ -493,6 +493,12 @@ namespace ZapretManager
                 return;
             }
 
+            if (Zapret.IsWinwsRunning() && !Zapret.IsMainBypassIsolated())
+            {
+                Log.Write("Основной обход запущен без изоляции тестовых портов — для точного результата перезапустите обход.", LogKind.Warn);
+                Notify("Основной обход запущен по старым правилам и может влиять на тест — нажмите «Перезапустить» на вкладке «Обход».", ToastKind.Warning);
+            }
+
             using (ParamTuningDialog dlg = new ParamTuningDialog(strategy, NetworkProbe.AllTargets()))
             {
                 if (dlg.ShowDialog(this) == DialogResult.OK)

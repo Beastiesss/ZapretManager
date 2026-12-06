@@ -500,7 +500,41 @@ namespace ZapretManager
             return Regex.Replace(s, Regex.Escape("%" + name + "%"), delegate(Match m) { return value; }, RegexOptions.IgnoreCase);
         }
 
-        public static string BuildArgs(string name, bool forService = false)
+        public const int IsolatedPortPoolStart = 58200;
+        public const int IsolatedPortPoolEnd = 58999;
+        static bool mainBypassHasTestExclusion;
+
+        public static string GetMainWinwsExclusionFilter()
+        {
+            return string.Format(
+                "!((tcp and ((tcp.SrcPort >= {0} and tcp.SrcPort <= {1}) or (tcp.DstPort >= {0} and tcp.DstPort <= {1}))) or " +
+                "(udp and ((udp.SrcPort >= {0} and udp.SrcPort <= {1}) or (udp.DstPort >= {0} and udp.DstPort <= {1}))))",
+                IsolatedPortPoolStart, IsolatedPortPoolEnd);
+        }
+
+        public static bool IsMainBypassIsolated()
+        {
+            if (!IsWinwsRunning()) return true;
+            if (!IsV2) return false;
+            if (mainBypassHasTestExclusion) return true;
+            try
+            {
+                string qcOut;
+                if (Sys.Run(Sys.Exe("sc.exe"), "qc " + ServiceName, out qcOut, 5000) == 0 && !string.IsNullOrEmpty(qcOut))
+                {
+                    if (qcOut.IndexOf("--wf-raw-filter", StringComparison.OrdinalIgnoreCase) >= 0
+                        && qcOut.IndexOf(IsolatedPortPoolStart.ToString(), StringComparison.Ordinal) >= 0)
+                    {
+                        mainBypassHasTestExclusion = true;
+                        return true;
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        public static string BuildArgs(string name, bool forService = false, bool forIsolatedTest = false)
         {
             string gf, gt, gu;
             GameValues(out gf, out gt, out gu);
@@ -552,7 +586,10 @@ namespace ZapretManager
             args = ReplaceVar(args, "GameFilterUDP", gu);
             args = ReplaceVar(args, "YoutubeWSOptions", ytOpts);
             args = ReplaceVar(args, "YoutubeWSProfile", ytProf);
-            return args.Trim();
+            args = args.Trim();
+            if (IsV2 && !forIsolatedTest && args.Length > 0 && args.IndexOf("--wf-raw-filter", StringComparison.OrdinalIgnoreCase) < 0)
+                args += " --wf-raw-filter=\"" + GetMainWinwsExclusionFilter() + "\"";
+            return args;
         }
 
         static readonly object testProcGate = new object();
@@ -612,7 +649,7 @@ namespace ZapretManager
             LoadUserLists();
             string exePath = WinwsExePath;
             if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath)) return null;
-            string args = BuildArgs(strategy, forService: false);
+            string args = BuildArgs(strategy, forService: false, forIsolatedTest: true);
             if (string.IsNullOrEmpty(args)) return null;
 
             string testArgs;
@@ -847,6 +884,7 @@ namespace ZapretManager
             try { Registry.SetValue(RegPath, RegValue, name, RegistryValueKind.String); }
             catch (Exception ex) { Log.Write("Не удалось записать имя стратегии в реестр: " + ex.Message, LogKind.Warn); }
             Settings.Set("LastStrategy", name);
+            mainBypassHasTestExclusion = IsV2;
 
             Sys.Run(Sys.Exe("sc.exe"), "start " + ServiceName, out o, 30000);
             if (WaitWinws(6000))
@@ -861,6 +899,7 @@ namespace ZapretManager
 
         public static void RemoveServices()
         {
+            mainBypassHasTestExclusion = false;
             Log.Write("Удаление служб", LogKind.Head);
             string o;
             if (ServiceState(ServiceName) != null)
@@ -923,6 +962,7 @@ namespace ZapretManager
                 Thread.Sleep(700);
                 if (IsWinwsRunning())
                 {
+                    mainBypassHasTestExclusion = IsV2;
                     Log.Write("Обход запущен.", LogKind.Ok);
                     return true;
                 }
@@ -962,6 +1002,7 @@ namespace ZapretManager
 
         public static void StopBypass()
         {
+            mainBypassHasTestExclusion = false;
             Log.Write("Остановка обхода", LogKind.Head);
             string o;
             if (ServiceState(ServiceName) == "Running" || ServiceState(ServiceName) == "StartPending")

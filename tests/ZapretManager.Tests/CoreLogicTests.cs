@@ -17,6 +17,7 @@ namespace ZapretManager.Tests
             Run("StrategyStats.SortStrategies ranks working/stable/low-ping first", TestStrategyStatsSorting);
             Run("NetworkProbe.FindFreePortRange respects bounds and exclusion", TestFindFreePortRange);
             Run("DnsManager.Presets have valid IPv4 addresses", TestDnsPresets);
+            Run("Main WinDivert exclusion filter covers test port pool", TestMainWinwsExclusionAndPortPool);
 
             Console.WriteLine();
             Console.WriteLine(string.Format("TOTAL: {0} passed, {1} failed", passed, failed));
@@ -151,6 +152,18 @@ namespace ZapretManager.Tests
                 AssertTrue(IPAddress.TryParse(p.Primary, out _), "valid primary IP");
                 AssertTrue(IPAddress.TryParse(p.Secondary, out _), "valid secondary IP");
             }
+        }
+
+        static void TestMainWinwsExclusionAndPortPool()
+        {
+            string filter = Zapret.GetMainWinwsExclusionFilter();
+            AssertTrue(filter.StartsWith("!((tcp", StringComparison.Ordinal), "exclusion filter starts with negated tcp group");
+            AssertTrue(filter.Contains(Zapret.IsolatedPortPoolStart.ToString()), "filter contains pool start");
+            AssertTrue(filter.Contains(Zapret.IsolatedPortPoolEnd.ToString()), "filter contains pool end");
+
+            var range = NetworkProbe.FindFreePortRange(100, 59000, 16);
+            AssertTrue(range.Start >= Zapret.IsolatedPortPoolStart && range.End <= Zapret.IsolatedPortPoolEnd,
+                "FindFreePortRange stays inside excluded test pool when preferredStart=59000");
         }
     }
 }

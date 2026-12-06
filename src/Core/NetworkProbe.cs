@@ -331,14 +331,25 @@ namespace ZapretManager
 
             HashSet<int> busy = GetBusyTcpPorts();
             List<int> starts = new List<int>();
-            if (preferredStart >= MinPort && preferredStart + blockSize - 1 <= MaxPort && preferredStart != excludeStart)
+            int poolStart = Zapret.IsolatedPortPoolStart;
+            int poolEnd = Zapret.IsolatedPortPoolEnd;
+
+            if (preferredStart >= poolStart && preferredStart + blockSize - 1 <= poolEnd && preferredStart != excludeStart)
                 starts.Add(preferredStart);
 
-            for (int s = 58200; s + blockSize - 1 <= MaxPort; s += blockSize)
+            for (int s = poolStart; s + blockSize - 1 <= poolEnd; s += blockSize)
             {
                 if (s != excludeStart && !starts.Contains(s)) starts.Add(s);
             }
-            for (int s = MinPort; s < 58200; s += blockSize)
+
+            if (preferredStart >= MinPort && preferredStart + blockSize - 1 <= MaxPort && preferredStart != excludeStart && !starts.Contains(preferredStart))
+                starts.Add(preferredStart);
+
+            for (int s = poolEnd + 1; s + blockSize - 1 <= MaxPort; s += blockSize)
+            {
+                if (s != excludeStart && !starts.Contains(s)) starts.Add(s);
+            }
+            for (int s = MinPort; s + blockSize - 1 < poolStart; s += blockSize)
             {
                 if (s != excludeStart && !starts.Contains(s)) starts.Add(s);
             }

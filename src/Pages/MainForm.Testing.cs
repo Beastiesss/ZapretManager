@@ -1051,6 +1051,11 @@ namespace ZapretManager
             }
 
             SwitchPage(1);
+            if (Zapret.IsWinwsRunning() && !Zapret.IsMainBypassIsolated())
+            {
+                Log.Write("Основной обход запущен без изоляции тестовых портов — для точного результата перезапустите обход.", LogKind.Warn);
+                Notify("Основной обход запущен по старым правилам и может влиять на тест — нажмите «Перезапустить» на вкладке «Обход».", ToastKind.Warning);
+            }
             busy = true;
             compareCts = new CancellationTokenSource();
             CancellationToken token = compareCts.Token;
