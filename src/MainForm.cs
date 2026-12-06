@@ -270,11 +270,46 @@ namespace ZapretManager
             public bool Ok;
             public bool DiscordOk;
             public bool YouTubeOk;
+            public bool YouTubeVideoOk;
             public int OkCount;
             public long AvgMs = -1;
             public int StabilityPct = -1;
             public long JitterMs = -1;
+            public bool VoiceTested;
+            public bool VoiceUsedFallback;
+            public int VoiceReplies = -1;
+            public int VoiceSent;
+            public long VoiceMs = -1;
+            public bool MediaWsTested;
+            public bool MediaWsOk;
             public string State;
+
+            public bool VoiceWorking
+            {
+                get { return VoiceTested && VoiceReplies > 0 && (!MediaWsTested || MediaWsOk); }
+            }
+
+            public bool VoicePerfect
+            {
+                get { return VoiceTested && VoiceReplies == VoiceSent && (!MediaWsTested || MediaWsOk); }
+            }
+
+            public int PriorityTier
+            {
+                get { return StrategyStats.ComputePriorityTier(DiscordOk, YouTubeOk, VoiceTested, VoiceWorking, VoicePerfect); }
+            }
+
+            public string VoiceText
+            {
+                get
+                {
+                    if (VoiceTested)
+                        return string.Format("{0}/{1}{2}", VoiceReplies, VoiceSent, (MediaWsTested && !MediaWsOk) ? " !WS" : "");
+                    if (VoiceUsedFallback && VoiceSent > 0)
+                        return VoiceReplies > 0 ? "STUN" : "нет";
+                    return "—";
+                }
+            }
 
             public string StabilityText
             {

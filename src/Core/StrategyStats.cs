@@ -16,6 +16,14 @@ namespace ZapretManager
         public long AvgPingMs { get; set; } = -1;
         public int StabilityPct { get; set; } = -1;
         public long JitterMs { get; set; } = -1;
+        public int VoiceUdpReplies { get; set; } = -1;
+        public int VoiceUdpSent { get; set; }
+        public bool VoiceUsedFallback { get; set; }
+        public long VoiceUdpMs { get; set; } = -1;
+        public bool MediaWsTested { get; set; }
+        public bool MediaWsOk { get; set; }
+        public bool YouTubeVideoTested { get; set; }
+        public bool YouTubeVideoOk { get; set; }
         public DateTime TestedAt { get; set; }
 
         public bool HasData
@@ -23,14 +31,53 @@ namespace ZapretManager
             get { return YouTubeTotal > 0 || DiscordTotal > 0; }
         }
 
+        public bool VoiceTested
+        {
+            get { return VoiceUdpReplies >= 0 && VoiceUdpSent > 0 && !VoiceUsedFallback; }
+        }
+
+        public bool VoiceWorking
+        {
+            get { return VoiceTested && VoiceUdpReplies > 0 && (!MediaWsTested || MediaWsOk); }
+        }
+
+        public bool VoicePerfect
+        {
+            get { return VoiceTested && VoiceUdpReplies == VoiceUdpSent && (!MediaWsTested || MediaWsOk); }
+        }
+
+        public bool DiscordWorking
+        {
+            get { return DiscordOk > 0; }
+        }
+
+        public bool YouTubeWorking
+        {
+            get { return YouTubeVideoTested ? YouTubeVideoOk : (YouTubeOk > 0); }
+        }
+
         public bool BothWorking
         {
-            get { return YouTubeOk > 0 && DiscordOk > 0; }
+            get { return YouTubeWorking && DiscordWorking; }
+        }
+
+        public int PriorityTier
+        {
+            get { return StrategyStats.ComputePriorityTier(DiscordWorking, YouTubeWorking, VoiceTested, VoiceWorking, VoicePerfect); }
         }
 
         public int TotalOk
         {
             get { return YouTubeOk + DiscordOk; }
+        }
+
+        public string FormatVoice()
+        {
+            if (VoiceTested)
+                return string.Format("{0}/{1}{2}", VoiceUdpReplies, VoiceUdpSent, (MediaWsTested && !MediaWsOk) ? " !WS" : "");
+            if (VoiceUsedFallback && VoiceUdpSent > 0)
+                return VoiceUdpReplies > 0 ? "STUN" : "нет";
+            return "—";
         }
 
         public string FormatStability()
@@ -96,7 +143,23 @@ namespace ZapretManager
             }
         }
 
-        public static void Record(string strategyName, int ytOk, int ytTotal, int dcOk, int dcTotal, long avgPingMs)
+        public static int ComputePriorityTier(
+            bool discordWorking,
+            bool youtubeWorking,
+            bool voiceTested,
+            bool voiceWorking,
+            bool voicePerfect)
+        {
+            if (discordWorking && voicePerfect && youtubeWorking) return 6;
+            if (discordWorking && voiceWorking && youtubeWorking) return 5;
+            if (discordWorking && voiceWorking) return 4;
+            if (discordWorking && youtubeWorking) return 3;
+            if (discordWorking) return 2;
+            if (youtubeWorking) return 1;
+            return 0;
+        }
+
+        public static void Record(string strategyName, int ytOk, int ytTotal, int dcOk, int dcTotal, long avgPingMs, bool? ytVideoOk = null)
         {
             if (string.IsNullOrWhiteSpace(strategyName)) return;
             lock (gate)
@@ -114,8 +177,46 @@ namespace ZapretManager
                     AvgPingMs = avgPingMs,
                     StabilityPct = prev != null ? prev.StabilityPct : -1,
                     JitterMs = prev != null ? prev.JitterMs : -1,
+                    VoiceUdpReplies = prev != null ? prev.VoiceUdpReplies : -1,
+                    VoiceUdpSent = prev != null ? prev.VoiceUdpSent : 0,
+                    VoiceUsedFallback = prev != null && prev.VoiceUsedFallback,
+                    VoiceUdpMs = prev != null ? prev.VoiceUdpMs : -1,
+                    MediaWsTested = prev != null && prev.MediaWsTested,
+                    MediaWsOk = prev != null && prev.MediaWsOk,
+                    YouTubeVideoTested = ytVideoOk.HasValue || (prev != null && prev.YouTubeVideoTested),
+                    YouTubeVideoOk = ytVideoOk.HasValue ? ytVideoOk.Value : (prev != null && prev.YouTubeVideoOk),
                     TestedAt = DateTime.Now
                 };
+                SaveLocked(map);
+            }
+        }
+
+        public static void RecordVoice(
+            string strategyName,
+            int voiceReplies,
+            int voiceSent,
+            long voiceMs,
+            bool usedFallback,
+            bool mediaWsTested,
+            bool mediaWsOk)
+        {
+            if (string.IsNullOrWhiteSpace(strategyName)) return;
+            lock (gate)
+            {
+                Dictionary<string, StrategyStatEntry> map = EnsureLoaded();
+                StrategyStatEntry entry;
+                if (!map.TryGetValue(strategyName, out entry) || entry == null)
+                {
+                    entry = new StrategyStatEntry { Name = strategyName };
+                    map[strategyName] = entry;
+                }
+                entry.VoiceUdpReplies = voiceReplies;
+                entry.VoiceUdpSent = voiceSent;
+                entry.VoiceUdpMs = voiceMs;
+                entry.VoiceUsedFallback = usedFallback;
+                entry.MediaWsTested = mediaWsTested;
+                entry.MediaWsOk = mediaWsOk;
+                entry.TestedAt = DateTime.Now;
                 SaveLocked(map);
             }
         }
@@ -187,8 +288,14 @@ namespace ZapretManager
                     if (ha != hb) return hb.CompareTo(ha);
                     if (!ha && !hb) return string.Compare(a, b, StringComparison.OrdinalIgnoreCase);
 
-                    int both = sb.BothWorking.CompareTo(sa.BothWorking);
-                    if (both != 0) return both;
+                    int tier = sb.PriorityTier.CompareTo(sa.PriorityTier);
+                    if (tier != 0) return tier;
+
+                    if (sa.VoiceTested && sb.VoiceTested)
+                    {
+                        int vr = sb.VoiceUdpReplies.CompareTo(sa.VoiceUdpReplies);
+                        if (vr != 0) return vr;
+                    }
 
                     int stab = sb.StabilityPct.CompareTo(sa.StabilityPct);
                     if (stab != 0) return stab;

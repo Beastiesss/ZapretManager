@@ -129,7 +129,7 @@ namespace ZapretManager
         {
             string h = (host ?? "").ToLowerInvariant();
             string n = (targetName ?? "").ToLowerInvariant();
-            if (h.StartsWith("cdn.") || h == "i.ytimg.com" || h.Contains("googlevideo.com") || n.Contains("cdn") || n.Contains("image") || n.Contains("redirect"))
+            if (h.StartsWith("cdn.") || h == "i.ytimg.com" || h.Contains("googlevideo.com") || h.Contains("gstatic.com") || n.Contains("cdn") || n.Contains("image") || n.Contains("redirect"))
                 return "CDN";
             if (h.StartsWith("gateway.") || h.StartsWith("updates.") || h.StartsWith("api.") || n.Contains("gateway") || n.Contains("updates") || n.Contains("api"))
                 return "API";
@@ -207,15 +207,60 @@ namespace ZapretManager
                 return item;
             }
 
+            bool isYtVideoProbe = !useHead && (string.Equals(target.Name, "YouTubeVideoRedirect", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(host, "redirector.googlevideo.com", StringComparison.OrdinalIgnoreCase));
+            string reqUrl = isYtVideoProbe ? "https://redirector.googlevideo.com/report_mapping" : target.Address;
+
             System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
             try
             {
-                using (HttpRequestMessage req = new HttpRequestMessage(useHead ? HttpMethod.Head : HttpMethod.Get, target.Address))
+                using (HttpRequestMessage req = new HttpRequestMessage(useHead ? HttpMethod.Head : HttpMethod.Get, reqUrl))
                 using (HttpResponseMessage resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false))
                 {
+                    int code = (int)resp.StatusCode;
+                    if (isYtVideoProbe && code == 200)
+                    {
+                        int totalRead = 0;
+                        bool timedOutDuringRead = false;
+                        using (CancellationTokenSource readCts = CancellationTokenSource.CreateLinkedTokenSource(token))
+                        {
+                            readCts.CancelAfter(4500);
+                            try
+                            {
+                                using (Stream stream = await resp.Content.ReadAsStreamAsync(readCts.Token).ConfigureAwait(false))
+                                {
+                                    byte[] chunk = new byte[8192];
+                                    while (totalRead < 65536)
+                                    {
+                                        int n = await stream.ReadAsync(chunk, 0, Math.Min(chunk.Length, 65536 - totalRead), readCts.Token).ConfigureAwait(false);
+                                        if (n <= 0) break;
+                                        totalRead += n;
+                                    }
+                                }
+                            }
+                            catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+                            catch (OperationCanceledException) { timedOutDuringRead = true; }
+                        }
+
+                        sw.Stop();
+                        item.HttpMs = sw.ElapsedMilliseconds;
+                        if (totalRead >= 32768)
+                        {
+                            item.HttpOk = true;
+                            item.Detail = string.Format("Видео OK ({0} КБ){1}", totalRead / 1024, item.PingOk ? "" : " (ICMP закрыт)");
+                        }
+                        else
+                        {
+                            item.HttpOk = false;
+                            item.Detail = timedOutDuringRead
+                                ? string.Format("Видео зависло ({0} КБ)", totalRead / 1024)
+                                : string.Format("Видео оборвалось ({0} КБ)", totalRead / 1024);
+                        }
+                        return item;
+                    }
+
                     sw.Stop();
                     item.HttpMs = sw.ElapsedMilliseconds;
-                    int code = (int)resp.StatusCode;
                     string techKind = GetTechnicalEndpointKind(host, target.Name);
                     bool isTechnical = !string.IsNullOrEmpty(techKind);
                     item.HttpOk = isTechnical
@@ -536,19 +581,23 @@ namespace ZapretManager
 
             using (Socket udp = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp))
             {
-                bool bound = false;
-                for (int p = portEnd; p >= portStart; p--)
+                bool useIsolatedPorts = portStart > 0 && portEnd >= portStart;
+                if (useIsolatedPorts)
                 {
-                    try
+                    bool bound = false;
+                    for (int p = portEnd; p >= portStart; p--)
                     {
-                        udp.Bind(new IPEndPoint(IPAddress.Any, p));
-                        bound = true;
-                        break;
+                        try
+                        {
+                            udp.Bind(new IPEndPoint(IPAddress.Any, p));
+                            bound = true;
+                            break;
+                        }
+                        catch (SocketException) { }
                     }
-                    catch (SocketException) { }
+                    if (!bound)
+                        throw new IsolatedPortExhaustedException("Нет свободных UDP-портов для теста голоса Discord.");
                 }
-                if (!bound)
-                    throw new IsolatedPortExhaustedException("Нет свободных UDP-портов для теста голоса Discord.");
 
                 uint baseSsrc = BitConverter.ToUInt32(Guid.NewGuid().ToByteArray(), 0);
                 EndPoint remote = new IPEndPoint(targetIp, voicePort);
@@ -629,18 +678,22 @@ namespace ZapretManager
 
                 using (Socket udp = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp))
                 {
-                    bool bound = false;
-                    for (int p = portEnd; p >= portStart; p--)
+                    bool useIsolatedPorts = portStart > 0 && portEnd >= portStart;
+                    if (useIsolatedPorts)
                     {
-                        try
+                        bool bound = false;
+                        for (int p = portEnd; p >= portStart; p--)
                         {
-                            udp.Bind(new IPEndPoint(IPAddress.Any, p));
-                            bound = true;
-                            break;
+                            try
+                            {
+                                udp.Bind(new IPEndPoint(IPAddress.Any, p));
+                                bound = true;
+                                break;
+                            }
+                            catch (SocketException) { }
                         }
-                        catch (SocketException) { }
+                        if (!bound) continue;
                     }
-                    if (!bound) continue;
 
                     System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
                     try
@@ -685,41 +738,43 @@ namespace ZapretManager
             return ProbeWebSocketIsolatedAsync(mediaWssUrl, portStart, portEnd, holdMs, token);
         }
 
+        public static Task<(bool Ok, int Replies, int Sent, long AvgMs, bool UsedFallbackStun, string Detail)> ProbeDiscordVoiceUdpDirectAsync(
+            string voiceIp, int voicePort, int packets = 3, int delayMs = 300, CancellationToken token = default)
+        {
+            return ProbeDiscordVoiceUdpIsolatedAsync(0, 0, voiceIp, voicePort, packets, delayMs, token);
+        }
+
+        public static Task<(bool Ok, long LatencyMs, string Detail)> ProbeDiscordMediaWssDirectAsync(
+            string mediaWssUrl, int holdMs = 1000, CancellationToken token = default)
+        {
+            return ProbeDiscordMediaWssIsolatedAsync(0, 0, mediaWssUrl, holdMs, token);
+        }
+
         public static async Task<(bool Ok, long LatencyMs, string Detail)> ProbeWebSocketIsolatedAsync(
             string wsUrl, int portStart, int portEnd, int holdMs, CancellationToken token)
         {
-            HashSet<int> busySnapshot = GetBusyTcpPorts();
-            int nextPort = portStart - 1;
+            bool useIsolatedPorts = portStart > 0 && portEnd >= portStart;
 
             using (SocketsHttpHandler handler = new SocketsHttpHandler())
             {
                 handler.UseProxy = false;
                 handler.PooledConnectionLifetime = TimeSpan.Zero;
-                handler.ConnectCallback = async (context, ct) =>
+                if (useIsolatedPorts)
                 {
-                    Socket socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-                    try
+                    HashSet<int> busySnapshot = GetBusyTcpPorts();
+                    int nextPort = portStart - 1;
+                    handler.ConnectCallback = async (context, ct) =>
                     {
-                        socket.NoDelay = true;
-                        bool bound = false;
-                        int span = Math.Max(1, portEnd - portStart + 1);
-                        for (int attempt = 0; attempt < span; attempt++)
+                        Socket socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+                        try
                         {
-                            int candidate = portStart + (Interlocked.Increment(ref nextPort) - portStart) % span;
-                            if (busySnapshot.Contains(candidate)) continue;
-                            try
-                            {
-                                socket.Bind(new IPEndPoint(IPAddress.Any, candidate));
-                                bound = true;
-                                break;
-                            }
-                            catch (SocketException) { }
-                        }
-                        if (!bound)
-                        {
+                            socket.NoDelay = true;
+                            bool bound = false;
+                            int span = Math.Max(1, portEnd - portStart + 1);
                             for (int attempt = 0; attempt < span; attempt++)
                             {
                                 int candidate = portStart + (Interlocked.Increment(ref nextPort) - portStart) % span;
+                                if (busySnapshot.Contains(candidate)) continue;
                                 try
                                 {
                                     socket.Bind(new IPEndPoint(IPAddress.Any, candidate));
@@ -728,28 +783,42 @@ namespace ZapretManager
                                 }
                                 catch (SocketException) { }
                             }
-                        }
-                        if (!bound)
-                            throw new IsolatedPortExhaustedException("Нет свободных портов для WebSocket-теста.");
+                            if (!bound)
+                            {
+                                for (int attempt = 0; attempt < span; attempt++)
+                                {
+                                    int candidate = portStart + (Interlocked.Increment(ref nextPort) - portStart) % span;
+                                    try
+                                    {
+                                        socket.Bind(new IPEndPoint(IPAddress.Any, candidate));
+                                        bound = true;
+                                        break;
+                                    }
+                                    catch (SocketException) { }
+                                }
+                            }
+                            if (!bound)
+                                throw new IsolatedPortExhaustedException("Нет свободных портов для WebSocket-теста.");
 
-                        IPAddress[] addrs = await Dns.GetHostAddressesAsync(context.DnsEndPoint.Host, ct).ConfigureAwait(false);
-                        IPAddress targetIp = null;
-                        foreach (IPAddress a in addrs)
+                            IPAddress[] addrs = await Dns.GetHostAddressesAsync(context.DnsEndPoint.Host, ct).ConfigureAwait(false);
+                            IPAddress targetIp = null;
+                            foreach (IPAddress a in addrs)
+                            {
+                                if (a.AddressFamily == AddressFamily.InterNetwork) { targetIp = a; break; }
+                            }
+                            if (targetIp == null && addrs.Length > 0) targetIp = addrs[0];
+                            if (targetIp == null) throw new SocketException((int)SocketError.HostNotFound);
+
+                            await socket.ConnectAsync(new IPEndPoint(targetIp, context.DnsEndPoint.Port), ct).ConfigureAwait(false);
+                            return new NetworkStream(socket, ownsSocket: true);
+                        }
+                        catch
                         {
-                            if (a.AddressFamily == AddressFamily.InterNetwork) { targetIp = a; break; }
+                            socket.Dispose();
+                            throw;
                         }
-                        if (targetIp == null && addrs.Length > 0) targetIp = addrs[0];
-                        if (targetIp == null) throw new SocketException((int)SocketError.HostNotFound);
-
-                        await socket.ConnectAsync(new IPEndPoint(targetIp, context.DnsEndPoint.Port), ct).ConfigureAwait(false);
-                        return new NetworkStream(socket, ownsSocket: true);
-                    }
-                    catch
-                    {
-                        socket.Dispose();
-                        throw;
-                    }
-                };
+                    };
+                }
 
                 using (HttpMessageInvoker invoker = new HttpMessageInvoker(handler))
                 using (ClientWebSocket ws = new ClientWebSocket())

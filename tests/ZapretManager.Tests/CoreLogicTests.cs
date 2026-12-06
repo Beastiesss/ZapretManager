@@ -20,6 +20,7 @@ namespace ZapretManager.Tests
             Run("Main WinDivert exclusion filter covers test port pool", TestMainWinwsExclusionAndPortPool);
             Run("Discord voice log parsing and IP Discovery packet format", TestDiscordVoiceLogAndIpDiscovery);
             Run("ParamTuningDialog selects all UDP/QUIC/STUN fakes without 6-item cap", TestUdpFakeCandidateFiltering);
+            Run("StrategyStats priority tiers (DS+Voice+YT -> DS -> YT) and voice persistence", TestStrategyPriorityTiersAndVoicePersistence);
 
             Console.WriteLine();
             Console.WriteLine(string.Format("TOTAL: {0} passed, {1} failed", passed, failed));
@@ -268,6 +269,84 @@ namespace ZapretManager.Tests
             List<string> fallback = ParamTuningDialog.FilterUdpFakeCandidates(new[] { "ACTIVE_DISCORD_UDP", "tls_clienthello_www_google_com" });
             AssertEqual(1, fallback.Count, "Fallback returns non-ACTIVE item when no UDP files exist");
             AssertEqual("tls_clienthello_www_google_com", fallback[0], "Fallback value");
+        }
+
+        static void TestStrategyPriorityTiersAndVoicePersistence()
+        {
+            string prefix = "__unit_tier_" + Guid.NewGuid().ToString("N") + "_";
+            string sTier6 = prefix + "t6_ds_voice4_yt";
+            string sTier5 = prefix + "t5_ds_voice2_yt";
+            string sTier4 = prefix + "t4_ds_voice4_only";
+            string sTier3 = prefix + "t3_ds_voice0_yt";
+            string sTier2 = prefix + "t2_ds_only";
+            string sTier1 = prefix + "t1_yt_only";
+            string sTier0 = prefix + "t0_broken";
+
+            try
+            {
+                StrategyStats.Record(sTier0, 0, 3, 0, 4, -1, ytVideoOk: false);
+
+                StrategyStats.Record(sTier1, 3, 3, 0, 4, 40, ytVideoOk: true);
+                StrategyStats.RecordStability(sTier1, 100, 0, 40);
+
+                StrategyStats.Record(sTier2, 0, 3, 4, 4, 35, ytVideoOk: false);
+                StrategyStats.RecordStability(sTier2, 70, 5, 35);
+
+                StrategyStats.Record(sTier3, 3, 3, 4, 4, 30, ytVideoOk: true);
+                StrategyStats.RecordVoice(sTier3, 0, 4, -1, false, true, true);
+                StrategyStats.RecordStability(sTier3, 45, 2, 30);
+
+                StrategyStats.Record(sTier4, 0, 3, 4, 4, 55, ytVideoOk: false);
+                StrategyStats.RecordVoice(sTier4, 4, 4, 42, false, true, true);
+                StrategyStats.RecordStability(sTier4, 80, 3, 55);
+
+                StrategyStats.Record(sTier5, 3, 3, 4, 4, 62, ytVideoOk: true);
+                StrategyStats.RecordVoice(sTier5, 2, 4, 45, false, true, true);
+                StrategyStats.RecordStability(sTier5, 65, 15, 62);
+
+                StrategyStats.Record(sTier6, 3, 3, 4, 4, 45, ytVideoOk: true);
+                StrategyStats.RecordVoice(sTier6, 4, 4, 43, false, true, true);
+                StrategyStats.RecordStability(sTier6, 95, 1, 45);
+
+                List<string> sorted = StrategyStats.SortStrategies(new[]
+                {
+                    sTier0, sTier3, sTier1, sTier5, sTier2, sTier6, sTier4
+                });
+
+                AssertEqual(sTier6, sorted[0], "Rank 1: DS + Voice 4/4 + YT video");
+                AssertEqual(sTier5, sorted[1], "Rank 2: DS + Voice 2/4 + YT video");
+                AssertEqual(sTier4, sorted[2], "Rank 3: DS + Voice 4/4 only");
+                AssertEqual(sTier3, sorted[3], "Rank 4: DS TCP + YT video (Voice 0/4)");
+                AssertEqual(sTier2, sorted[4], "Rank 5: DS TCP only");
+                AssertEqual(sTier1, sorted[5], "Rank 6: YT video only");
+                AssertEqual(sTier0, sorted[6], "Rank 7: broken");
+
+                StrategyStats.Record(sTier6, 2, 3, 4, 4, 48, ytVideoOk: null);
+                StrategyStatEntry kept = StrategyStats.Get(sTier6);
+                AssertEqual(4, kept.VoiceUdpReplies, "VoiceUdpReplies preserved after Record");
+                AssertEqual(4, kept.VoiceUdpSent, "VoiceUdpSent preserved after Record");
+                AssertTrue(kept.YouTubeVideoTested && kept.YouTubeVideoOk, "YouTubeVideoOk preserved when ytVideoOk=null");
+                AssertEqual("4/4", kept.FormatVoice(), "FormatVoice 4/4");
+
+                AssertEqual("2/4", StrategyStats.Get(sTier5).FormatVoice(), "FormatVoice 2/4");
+                AssertEqual("—", StrategyStats.Get(sTier2).FormatVoice(), "FormatVoice dash when untested");
+
+                StrategyStats.RecordVoice(sTier2, 0, 4, -1, false, true, false);
+                AssertEqual("0/4 !WS", StrategyStats.Get(sTier2).FormatVoice(), "FormatVoice 0/4 !WS");
+
+                StrategyStats.RecordVoice(sTier1, 1, 1, 30, true, false, false);
+                AssertEqual("STUN", StrategyStats.Get(sTier1).FormatVoice(), "FormatVoice STUN fallback");
+            }
+            finally
+            {
+                StrategyStats.Remove(sTier0);
+                StrategyStats.Remove(sTier1);
+                StrategyStats.Remove(sTier2);
+                StrategyStats.Remove(sTier3);
+                StrategyStats.Remove(sTier4);
+                StrategyStats.Remove(sTier5);
+                StrategyStats.Remove(sTier6);
+            }
         }
     }
 }

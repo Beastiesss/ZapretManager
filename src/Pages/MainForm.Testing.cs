@@ -93,13 +93,14 @@ namespace ZapretManager
                 BorderStyle = BorderStyle.FixedSingle,
                 HeaderStyle = ColumnHeaderStyle.Nonclickable
             };
-            lvStrategies.Columns.Add("#", 34);
-            lvStrategies.Columns.Add("Стратегия", 196);
-            lvStrategies.Columns.Add("Discord", 66);
-            lvStrategies.Columns.Add("YouTube", 70);
-            lvStrategies.Columns.Add("Задержка", 104);
-            lvStrategies.Columns.Add("Стабильность", 122);
-            lvStrategies.Columns.Add("Состояние", 146);
+            lvStrategies.Columns.Add("#", 32);
+            lvStrategies.Columns.Add("Стратегия", 178);
+            lvStrategies.Columns.Add("Discord", 58);
+            lvStrategies.Columns.Add("Голос", 68);
+            lvStrategies.Columns.Add("YouTube", 64);
+            lvStrategies.Columns.Add("Задержка", 76);
+            lvStrategies.Columns.Add("Стабильность", 118);
+            lvStrategies.Columns.Add("Состояние", 144);
             lvStrategies.SelectedIndexChanged += delegate
             {
                 bool hasSel = lvStrategies.SelectedItems.Count > 0 && !busy;
@@ -184,18 +185,53 @@ namespace ZapretManager
         void StartProbe()
         {
             if (probeCts != null) return;
-            List<ProbeTarget> targets = NetworkProbe.AllTargets();
-            if (targets.Count == 0) return;
+            List<ProbeTarget> httpTargets = NetworkProbe.AllTargets();
+            if (httpTargets.Count == 0) return;
 
-            BuildProbeList(targets);
+            DiscordVoiceEndpointInfo voiceEp = SmartWatchdog.FindRecentDiscordVoiceEndpoint();
+            ProbeTarget mediaWsTarget = new ProbeTarget
+            {
+                Name = "DiscordMediaWS",
+                Address = voiceEp.HasMediaWss ? voiceEp.MediaWssUrl : "wss://gateway.discord.gg/?v=10&encoding=json",
+                Group = "Discord"
+            };
+            ProbeTarget voiceUdpTarget = new ProbeTarget
+            {
+                Name = "DiscordVoiceUDP",
+                Address = voiceEp.HasVoiceUdp
+                    ? ("UDP:" + voiceEp.VoiceIp + ":" + voiceEp.VoicePort)
+                    : "STUN:stun.l.google.com:19302",
+                Group = "Discord"
+            };
+
+            List<ProbeTarget> displayTargets = new List<ProbeTarget>(httpTargets.Count + 2);
+            int lastDiscordIdx = -1;
+            foreach (ProbeTarget t in httpTargets)
+            {
+                displayTargets.Add(t);
+                if (t.Group != null && t.Group.StartsWith("Discord", StringComparison.OrdinalIgnoreCase))
+                    lastDiscordIdx = displayTargets.Count - 1;
+            }
+            if (lastDiscordIdx >= 0)
+            {
+                displayTargets.Insert(lastDiscordIdx + 1, voiceUdpTarget);
+                displayTargets.Insert(lastDiscordIdx + 1, mediaWsTarget);
+            }
+            else
+            {
+                displayTargets.Add(mediaWsTarget);
+                displayTargets.Add(voiceUdpTarget);
+            }
+
+            BuildProbeList(displayTargets);
             probeCts = new CancellationTokenSource();
             CancellationToken token = probeCts.Token;
             btnProbeRun.Enabled = false;
             btnProbeCancel.Enabled = true;
-            lblProbeSummary.Text = "Проверка… 0 / " + targets.Count;
+            lblProbeSummary.Text = "Проверка… 0 / " + displayTargets.Count;
             lblProbeSummary.ForeColor = Theme.Current.TextPrimary;
 
-            int total = targets.Count;
+            int total = displayTargets.Count;
             int ok = 0, done = 0;
 
             Action<ProbeResult> report = delegate(ProbeResult r)
@@ -213,10 +249,73 @@ namespace ZapretManager
 
             Task.Run(async delegate
             {
-                List<ProbeResult> all;
-                try { all = await NetworkProbe.RunAsync(targets, report, token).ConfigureAwait(false); }
+                List<ProbeResult> all = null;
+                (int Replies, int Sent, long AvgMs, bool UsedFallback, bool MediaWsTested, bool MediaWsOk)? voiceSnap = null;
+                try
+                {
+                    Task<List<ProbeResult>> httpTask = NetworkProbe.RunAsync(httpTargets, report, token);
+                    Task<ProbeResult> mediaTask = Task.Run(async delegate
+                    {
+                        var ws = await NetworkProbe.ProbeDiscordMediaWssDirectAsync(mediaWsTarget.Address, 900, token).ConfigureAwait(false);
+                        string hostIp = "";
+                        try { hostIp = new Uri(mediaWsTarget.Address).Host; } catch { }
+                        ProbeResult pr = new ProbeResult
+                        {
+                            Target = mediaWsTarget,
+                            Ip = hostIp,
+                            HttpOk = ws.Ok,
+                            HttpMs = ws.LatencyMs,
+                            Detail = ws.Ok
+                                ? (voiceEp.HasMediaWss ? "Media WS OK" : "Gateway WS OK (нет лога)")
+                                : ws.Detail
+                        };
+                        report(pr);
+                        return pr;
+                    }, token);
+                    Task<(ProbeResult Result, int Replies, int Sent, long AvgMs, bool UsedFallback)> voiceTask = Task.Run(async delegate
+                    {
+                        var udp = await NetworkProbe.ProbeDiscordVoiceUdpDirectAsync(
+                            voiceEp.HasVoiceUdp ? voiceEp.VoiceIp : null,
+                            voiceEp.HasVoiceUdp ? voiceEp.VoicePort : 0,
+                            packets: 3,
+                            delayMs: 300,
+                            token: token).ConfigureAwait(false);
+                        ProbeResult pr = new ProbeResult
+                        {
+                            Target = voiceUdpTarget,
+                            Ip = voiceEp.HasVoiceUdp ? voiceEp.VoiceIp : "",
+                            HttpOk = udp.Ok,
+                            HttpMs = udp.AvgMs,
+                            Detail = udp.UsedFallbackStun
+                                ? udp.Detail
+                                : string.Format("Голос UDP ({0}/{1})", udp.Replies, udp.Sent)
+                        };
+                        report(pr);
+                        return (pr, udp.Replies, udp.Sent, udp.AvgMs, udp.UsedFallbackStun);
+                    }, token);
+
+                    await Task.WhenAll(httpTask, mediaTask, voiceTask).ConfigureAwait(false);
+                    all = new List<ProbeResult>(httpTask.Result);
+                    int insertAt = all.FindLastIndex(delegate(ProbeResult x)
+                    {
+                        return x.Target != null && x.Target.Group != null && x.Target.Group.StartsWith("Discord", StringComparison.OrdinalIgnoreCase);
+                    });
+                    ProbeResult mRes = mediaTask.Result;
+                    var vRes = voiceTask.Result;
+                    if (insertAt >= 0)
+                    {
+                        all.Insert(insertAt + 1, vRes.Result);
+                        all.Insert(insertAt + 1, mRes);
+                    }
+                    else
+                    {
+                        all.Add(mRes);
+                        all.Add(vRes.Result);
+                    }
+                    voiceSnap = (vRes.Replies, vRes.Sent, vRes.AvgMs, vRes.UsedFallback, voiceEp.HasMediaWss, mRes.HttpOk);
+                }
                 catch { all = null; }
-                BeginUi(delegate { EndProbe(all, total); });
+                BeginUi(delegate { EndProbe(all, total, voiceSnap); });
             });
         }
 
@@ -284,6 +383,8 @@ namespace ZapretManager
         static string FormatCombinedPing(ProbeResult r)
         {
             if (r == null || r.Target == null) return "—";
+            if (r.Target.Name == "DiscordVoiceUDP" || r.Target.Name == "DiscordMediaWS")
+                return r.HttpMs >= 0 ? (r.HttpMs + " мс") : "нет";
             if (r.Target.PingOnly)
                 return r.PingOk ? (r.PingMs + " / — мс") : "нет";
             string icmp = r.PingOk ? r.PingMs.ToString() : "—";
@@ -439,10 +540,16 @@ namespace ZapretManager
             it.SubItems[3].Text = FormatCombinedPing(r);
             it.SubItems[4].Text = r.Detail ?? "";
             bool good = ProbeReachable(r);
-            it.ForeColor = good ? Theme.Current.Success : Theme.Current.Danger;
+            bool partialVoice = !good
+                && string.Equals(r.Target.Name, "DiscordVoiceUDP", StringComparison.OrdinalIgnoreCase)
+                && r.HttpMs >= 0;
+            it.ForeColor = good ? Theme.Current.Success : (partialVoice ? Theme.Current.Warning : Theme.Current.Danger);
         }
 
-        void EndProbe(List<ProbeResult> all, int total)
+        void EndProbe(
+            List<ProbeResult> all,
+            int total,
+            (int Replies, int Sent, long AvgMs, bool UsedFallback, bool MediaWsTested, bool MediaWsOk)? voiceSnap = null)
         {
             if (probeCts != null) { probeCts.Dispose(); probeCts = null; }
             btnProbeRun.Enabled = true;
@@ -456,6 +563,7 @@ namespace ZapretManager
 
             int ok = 0, okDiscord = 0, nDiscord = 0, okYouTube = 0, nYouTube = 0, okGoogle = 0, nGoogle = 0;
             bool discordBad = false, googleBad = false;
+            bool ytVideoPresent = false, ytVideoOk = false;
             long dcMs = -1, ytMs = -1;
             long pingSum = 0; int pingCnt = 0;
             bool dcOk = false, ytOk = false;
@@ -480,7 +588,10 @@ namespace ZapretManager
                         dcOk = good;
                         dcMs = EffectivePingMs(r);
                     }
-                    if (r.Target.Name == "DiscordMain" || r.Target.Name == "DiscordCDN") { if (!good) discordBad = true; }
+                    if (r.Target.Name == "DiscordMain" || r.Target.Name == "DiscordCDN" || r.Target.Name == "DiscordVoiceUDP" || r.Target.Name == "DiscordMediaWS")
+                    {
+                        if (!good) discordBad = true;
+                    }
                 }
                 else if (g.StartsWith("YouTube", StringComparison.OrdinalIgnoreCase))
                 {
@@ -492,7 +603,12 @@ namespace ZapretManager
                         ytOk = good;
                         ytMs = EffectivePingMs(r);
                     }
-                    if (r.Target.Name == "YouTubeWeb") { if (!good) googleBad = true; }
+                    if (r.Target.Name == "YouTubeVideoRedirect")
+                    {
+                        ytVideoPresent = true;
+                        ytVideoOk = good;
+                    }
+                    if (r.Target.Name == "YouTubeWeb" || r.Target.Name == "YouTubeVideoRedirect") { if (!good) googleBad = true; }
                 }
                 else if (g.StartsWith("Google", StringComparison.OrdinalIgnoreCase))
                 {
@@ -506,7 +622,12 @@ namespace ZapretManager
             if (!string.IsNullOrEmpty(activeStrat) && Zapret.IsWinwsRunning())
             {
                 long avg = pingCnt > 0 ? pingSum / pingCnt : -1;
-                StrategyStats.Record(activeStrat, okYouTube, nYouTube, okDiscord, nDiscord, avg);
+                StrategyStats.Record(activeStrat, okYouTube, nYouTube, okDiscord, nDiscord, avg, ytVideoPresent ? (bool?)ytVideoOk : null);
+                if (voiceSnap.HasValue)
+                {
+                    var vs = voiceSnap.Value;
+                    StrategyStats.RecordVoice(activeStrat, vs.Replies, vs.Sent, vs.AvgMs, vs.UsedFallback, vs.MediaWsTested, vs.MediaWsOk);
+                }
                 UpdateStrategyInfo();
             }
 
@@ -615,22 +736,17 @@ namespace ZapretManager
                             var probe = await RunIsolatedStrategyProbeAsync(name, keyTargets, portSlot, 650, CancellationToken.None).ConfigureAwait(false);
                             if (probe.Results == null) continue;
                             List<ProbeResult> res = probe.Results;
-                            int dcOk = 0, dcTot = 0, ytOk = 0, ytTot = 0;
-                            long sumMs = 0; int msCnt = 0;
-                            foreach (ProbeResult r in res)
-                            {
-                                bool g = ProbeReachable(r);
-                                string grp = r.Target.Group ?? "";
-                                if (grp.StartsWith("Discord", StringComparison.OrdinalIgnoreCase)) { dcTot++; if (g) dcOk++; }
-                                else if (grp.StartsWith("YouTube", StringComparison.OrdinalIgnoreCase)) { ytTot++; if (g) ytOk++; }
-                                if (g)
-                                {
-                                    long m = EffectivePingMs(r);
-                                    if (m >= 0) { sumMs += m; msCnt++; }
-                                }
-                            }
-                            StrategyStats.Record(name, ytOk, ytTot, dcOk, dcTot, msCnt > 0 ? sumMs / msCnt : -1);
-                            if (dcOk > 0 && ytOk > 0)
+                            ProbeSummary sum = SummarizeKeyResults(res);
+                            bool ytOk = sum.YouTubeVideoPresent ? sum.YouTubeVideoOk : (sum.YouTubeOkCount > 0);
+                            StrategyStats.Record(
+                                name,
+                                sum.YouTubeOkCount,
+                                sum.YouTubeTotal,
+                                sum.DiscordOkCount,
+                                sum.DiscordTotal,
+                                sum.AvgMs,
+                                ytVideoOk: sum.YouTubeVideoPresent ? (bool?)sum.YouTubeVideoOk : null);
+                            if (sum.DiscordOkCount > 0 && ytOk)
                             {
                                 bestFound = name;
                                 break;
@@ -1009,6 +1125,72 @@ namespace ZapretManager
             return res;
         }
 
+        sealed class ProbeSummary
+        {
+            public int OkCount;
+            public int DiscordOkCount;
+            public int DiscordTotal;
+            public int YouTubeOkCount;
+            public int YouTubeTotal;
+            public bool YouTubeVideoPresent;
+            public bool YouTubeVideoOk;
+            public long AvgMs = -1;
+        }
+
+        static ProbeSummary SummarizeKeyResults(IList<ProbeResult> results)
+        {
+            ProbeSummary s = new ProbeSummary();
+            if (results == null) return s;
+            long sumMs = 0;
+            int msCount = 0;
+            foreach (ProbeResult r in results)
+            {
+                if (r == null || r.Target == null) continue;
+                bool good = ProbeReachable(r);
+                string grp = r.Target.Group ?? "";
+                if (grp.StartsWith("Discord", StringComparison.OrdinalIgnoreCase))
+                {
+                    s.DiscordTotal++;
+                    if (good) s.DiscordOkCount++;
+                }
+                else if (grp.StartsWith("YouTube", StringComparison.OrdinalIgnoreCase))
+                {
+                    s.YouTubeTotal++;
+                    if (good) s.YouTubeOkCount++;
+                    if (string.Equals(r.Target.Name, "YouTubeVideoRedirect", StringComparison.OrdinalIgnoreCase))
+                    {
+                        s.YouTubeVideoPresent = true;
+                        s.YouTubeVideoOk = good;
+                    }
+                }
+                if (good)
+                {
+                    s.OkCount++;
+                    long m = EffectivePingMs(r);
+                    if (m >= 0) { sumMs += m; msCount++; }
+                }
+            }
+            if (msCount > 0) s.AvgMs = sumMs / msCount;
+            return s;
+        }
+
+        static Color StrategyTierColor(int tier, bool voiceTested)
+        {
+            ThemePalette p = Theme.Current;
+            if (tier >= 5 || (tier == 3 && !voiceTested)) return p.Success;
+            if (tier >= 1) return p.Warning;
+            return p.Danger;
+        }
+
+        static string FormatVoiceCell(int replies, int sent, bool usedFallback, bool mediaWsTested, bool mediaWsOk)
+        {
+            if (!usedFallback && sent > 0 && replies >= 0)
+                return string.Format("{0}/{1}{2}", replies, sent, (mediaWsTested && !mediaWsOk) ? " !WS" : "");
+            if (usedFallback && sent > 0)
+                return replies > 0 ? "STUN" : "нет";
+            return "—";
+        }
+
         void StartSelectedStabilityTest()
         {
             if (busy || compareCts != null) return;
@@ -1064,9 +1246,9 @@ namespace ZapretManager
                             BeginUi(delegate
                             {
                                 SetStatusText(string.Format("Проверка стабильности «{0}»: раунд {1}/{2}…", strategy, cur, tot));
-                                if (!selItem.ListView.IsDisposed && selItem.Index >= 0 && selItem.SubItems.Count > 6)
+                                if (!selItem.ListView.IsDisposed && selItem.Index >= 0 && selItem.SubItems.Count > 7)
                                 {
-                                    selItem.SubItems[5].Text = string.Format("раунд {0}/{1}…", cur, tot);
+                                    selItem.SubItems[6].Text = string.Format("раунд {0}/{1}…", cur, tot);
                                     selItem.ForeColor = Theme.Current.TextMuted;
                                 }
                             });
@@ -1106,10 +1288,10 @@ namespace ZapretManager
 
                         if (!string.IsNullOrEmpty(stab.FailedState))
                         {
-                            if (selItem.ListView != null && selItem.Index >= 0 && selItem.SubItems.Count > 6)
+                            if (selItem.ListView != null && selItem.Index >= 0 && selItem.SubItems.Count > 7)
                             {
-                                selItem.SubItems[5].Text = "—";
-                                selItem.SubItems[6].Text = stab.FailedState;
+                                selItem.SubItems[6].Text = "—";
+                                selItem.SubItems[7].Text = stab.FailedState;
                                 selItem.ForeColor = Theme.Current.Danger;
                             }
                             SetStatusText("Стабильность «" + strategy + "»: " + stab.FailedState);
@@ -1120,8 +1302,44 @@ namespace ZapretManager
                         string stabText = stab.JitterMs >= 0
                             ? string.Format("{0}% (±{1} мс)", stab.StabilityPct, stab.JitterMs)
                             : stab.StabilityPct + "%";
+
+                        bool? ytVideoOk = null;
+                        if (stab.LastResults != null)
+                        {
+                            ProbeSummary lastSum = SummarizeKeyResults(stab.LastResults);
+                            if (lastSum.YouTubeVideoPresent) ytVideoOk = lastSum.YouTubeVideoOk;
+                            StrategyStats.Record(
+                                strategy,
+                                lastSum.YouTubeOkCount,
+                                lastSum.YouTubeTotal,
+                                lastSum.DiscordOkCount,
+                                lastSum.DiscordTotal,
+                                stab.AvgMs >= 0 ? stab.AvgMs : lastSum.AvgMs,
+                                ytVideoOk: ytVideoOk);
+                        }
+
+                        StrategyStats.RecordVoice(
+                            strategy,
+                            stab.DiscordVoiceUdpReplies,
+                            stab.DiscordVoiceUdpSent,
+                            stab.DiscordVoiceUdpMs,
+                            stab.DiscordVoiceUsedFallback,
+                            stab.DiscordMediaWsTested,
+                            stab.DiscordMediaWsOk);
                         StrategyStats.RecordStability(strategy, stab.StabilityPct, stab.JitterMs, stab.AvgMs);
-                        bool isGood = stab.StabilityPct >= 67;
+
+                        bool voiceAllGood = stab.DiscordVoiceUsedFallback
+                            || (stab.DiscordVoiceUdpSent > 0 && stab.DiscordVoiceUdpReplies == stab.DiscordVoiceUdpSent);
+                        bool mediaAllGood = !stab.DiscordMediaWsTested || stab.DiscordMediaWsOk;
+                        bool isGood = stab.StabilityPct >= 67 && voiceAllGood && mediaAllGood;
+                        bool ytShownOk = ytVideoOk.HasValue ? ytVideoOk.Value : stab.LastYtOk;
+                        string voiceCell = FormatVoiceCell(
+                            stab.DiscordVoiceUdpReplies,
+                            stab.DiscordVoiceUdpSent,
+                            stab.DiscordVoiceUsedFallback,
+                            stab.DiscordMediaWsTested,
+                            stab.DiscordMediaWsOk);
+
                         string voicePart = stab.DiscordVoiceUsedFallback
                             ? ("STUN: " + (stab.DiscordVoiceUdpOk ? "OK" : "сбой"))
                             : string.Format("Голос UDP: {0}/{1}{2}",
@@ -1132,19 +1350,20 @@ namespace ZapretManager
                             ? (", Media WS: " + (stab.DiscordMediaWsOk ? "OK" : "сбой"))
                             : "";
 
-                        if (selItem.ListView != null && selItem.Index >= 0 && selItem.SubItems.Count > 6)
+                        if (selItem.ListView != null && selItem.Index >= 0 && selItem.SubItems.Count > 7)
                         {
                             selItem.SubItems[2].Text = stab.LastDcOk ? "OK" : "нет";
-                            selItem.SubItems[3].Text = stab.LastYtOk ? "OK" : "нет";
-                            selItem.SubItems[4].Text = stab.AvgMs >= 0 ? stab.AvgMs + " мс" : "—";
-                            selItem.SubItems[5].Text = stabText;
+                            selItem.SubItems[3].Text = voiceCell;
+                            selItem.SubItems[4].Text = ytShownOk ? "OK" : "нет";
+                            selItem.SubItems[5].Text = stab.AvgMs >= 0 ? stab.AvgMs + " мс" : "—";
+                            selItem.SubItems[6].Text = stabText;
                             if (stab.DiscordMediaWsTested && !stab.DiscordMediaWsOk)
-                                selItem.SubItems[6].Text = string.Format("{0}/{1} • Media WS сбой", stab.OkRounds, stab.TotalRounds);
+                                selItem.SubItems[7].Text = string.Format("{0}/{1} • Media WS сбой", stab.OkRounds, stab.TotalRounds);
                             else if (!stab.DiscordVoiceUsedFallback && stab.DiscordVoiceUdpSent > 0)
-                                selItem.SubItems[6].Text = string.Format("{0}/{1} • Голос {2}/{3}", stab.OkRounds, stab.TotalRounds, stab.DiscordVoiceUdpReplies, stab.DiscordVoiceUdpSent);
+                                selItem.SubItems[7].Text = string.Format("{0}/{1} • Голос {2}/{3}", stab.OkRounds, stab.TotalRounds, stab.DiscordVoiceUdpReplies, stab.DiscordVoiceUdpSent);
                             else
-                                selItem.SubItems[6].Text = string.Format("{0}/{1} раундов", stab.OkRounds, stab.TotalRounds);
-                            selItem.ForeColor = isGood ? Theme.Current.Success : (stab.OkRounds > 0 ? Theme.Current.Warning : Theme.Current.Danger);
+                                selItem.SubItems[7].Text = string.Format("{0}/{1} раундов", stab.OkRounds, stab.TotalRounds);
+                            selItem.ForeColor = isGood ? Theme.Current.Success : ((stab.LastDcOk || ytShownOk) ? Theme.Current.Warning : Theme.Current.Danger);
                         }
 
                         string summary = string.Format(
@@ -1208,6 +1427,7 @@ namespace ZapretManager
                     "—",
                     "—",
                     "—",
+                    "—",
                     string.Format("0/{0} серверов", totalKeyTargets)
                 });
                 initItem.Tag = all[k];
@@ -1237,10 +1457,11 @@ namespace ZapretManager
                             {
                                 ListViewItem live = lvStrategies.Items[rowIdx];
                                 live.SubItems[2].Text = "…";
-                                live.SubItems[3].Text = "…";
+                                live.SubItems[3].Text = "—";
                                 live.SubItems[4].Text = "…";
-                                live.SubItems[5].Text = "—";
-                                live.SubItems[6].Text = "проверка…";
+                                live.SubItems[5].Text = "…";
+                                live.SubItems[6].Text = "—";
+                                live.SubItems[7].Text = "проверка…";
                                 live.ForeColor = Theme.Current.TextMuted;
                                 live.EnsureVisible();
                             }
@@ -1260,36 +1481,28 @@ namespace ZapretManager
                             List<ProbeResult> res = probe.Results;
                             lock (compareRowDetails) compareRowDetails[name] = res;
 
-                            int okCount = 0, dcCnt = 0, dcTot = 0, ytCnt = 0, ytTot = 0;
-                            long sumMs = 0;
-                            int msCount = 0;
-                            foreach (ProbeResult r in res)
-                            {
-                                bool good = ProbeReachable(r);
-                                string grp = r.Target.Group ?? "";
-                                if (grp.StartsWith("Discord", StringComparison.OrdinalIgnoreCase)) { dcTot++; if (good) dcCnt++; }
-                                else if (grp.StartsWith("YouTube", StringComparison.OrdinalIgnoreCase)) { ytTot++; if (good) ytCnt++; }
+                            ProbeSummary sum = SummarizeKeyResults(res);
+                            bool dcOk = sum.DiscordOkCount > 0;
+                            bool ytOk = sum.YouTubeVideoPresent ? sum.YouTubeVideoOk : (sum.YouTubeOkCount > 0);
+                            StrategyStats.Record(
+                                name,
+                                sum.YouTubeOkCount,
+                                sum.YouTubeTotal,
+                                sum.DiscordOkCount,
+                                sum.DiscordTotal,
+                                sum.AvgMs,
+                                ytVideoOk: sum.YouTubeVideoPresent ? (bool?)sum.YouTubeVideoOk : null);
 
-                                if (good)
-                                {
-                                    okCount++;
-                                    long m = EffectivePingMs(r);
-                                    if (m >= 0) { sumMs += m; msCount++; }
-                                }
-                            }
-                            long avgMs = msCount > 0 ? sumMs / msCount : -1;
-                            StrategyStats.Record(name, ytCnt, ytTot, dcCnt, dcTot, avgMs);
-                            bool dcOk = dcCnt > 0;
-                            bool ytOk = ytCnt > 0;
                             finishedRow = new CompareRow
                             {
                                 Name = name,
                                 Ok = dcOk && ytOk,
                                 DiscordOk = dcOk,
                                 YouTubeOk = ytOk,
-                                OkCount = okCount,
-                                AvgMs = avgMs,
-                                State = string.Format("{0}/{1} серверов", okCount, keyTargets.Count)
+                                YouTubeVideoOk = sum.YouTubeVideoOk,
+                                OkCount = sum.OkCount,
+                                AvgMs = sum.AvgMs,
+                                State = string.Format("{0}/{1} серверов", sum.OkCount, keyTargets.Count)
                             };
                             rows.Add(finishedRow);
                         }
@@ -1310,11 +1523,12 @@ namespace ZapretManager
                                     {
                                         ListViewItem it = lvStrategies.Items[rowIdx];
                                         it.SubItems[2].Text = rSnap.DiscordOk ? "OK" : "нет";
-                                        it.SubItems[3].Text = rSnap.YouTubeOk ? "OK" : "нет";
-                                        it.SubItems[4].Text = rSnap.AvgMs >= 0 ? rSnap.AvgMs + " мс" : "—";
-                                        it.SubItems[5].Text = rSnap.StabilityText;
-                                        it.SubItems[6].Text = rSnap.State;
-                                        it.ForeColor = rSnap.Ok ? Theme.Current.Success : (rSnap.OkCount > 0 ? Theme.Current.Warning : Theme.Current.Danger);
+                                        it.SubItems[3].Text = rSnap.VoiceText;
+                                        it.SubItems[4].Text = rSnap.YouTubeOk ? "OK" : "нет";
+                                        it.SubItems[5].Text = rSnap.AvgMs >= 0 ? rSnap.AvgMs + " мс" : "—";
+                                        it.SubItems[6].Text = rSnap.StabilityText;
+                                        it.SubItems[7].Text = rSnap.State;
+                                        it.ForeColor = StrategyTierColor(rSnap.PriorityTier, rSnap.VoiceTested);
                                     }
                                 });
                             }
@@ -1323,12 +1537,19 @@ namespace ZapretManager
 
                     if (!token.IsCancellationRequested)
                     {
-                        List<CompareRow> topCandidates = new List<CompareRow>();
+                        List<CompareRow> candidates = new List<CompareRow>();
                         foreach (CompareRow r in rows)
                         {
-                            if (r.Ok) topCandidates.Add(r);
+                            if (r.Ok) candidates.Add(r);
                         }
-                        topCandidates.Sort(delegate(CompareRow a, CompareRow b)
+                        if (candidates.Count == 0)
+                        {
+                            foreach (CompareRow r in rows)
+                            {
+                                if (r.DiscordOk) candidates.Add(r);
+                            }
+                        }
+                        candidates.Sort(delegate(CompareRow a, CompareRow b)
                         {
                             int cnt = b.OkCount.CompareTo(a.OkCount);
                             if (cnt != 0) return cnt;
@@ -1336,16 +1557,14 @@ namespace ZapretManager
                             long pb = b.AvgMs < 0 ? long.MaxValue : b.AvgMs;
                             return pa.CompareTo(pb);
                         });
-                        if (topCandidates.Count > 3)
-                            topCandidates.RemoveRange(3, topCandidates.Count - 3);
 
-                        const int TopStabilityRounds = 3;
-                        for (int tIdx = 0; tIdx < topCandidates.Count; tIdx++)
+                        const int DeepCheckRounds = 2;
+                        for (int tIdx = 0; tIdx < candidates.Count; tIdx++)
                         {
                             if (token.IsCancellationRequested) break;
-                            CompareRow cand = topCandidates[tIdx];
+                            CompareRow cand = candidates[tIdx];
                             int candNo = tIdx + 1;
-                            int candTotal = topCandidates.Count;
+                            int candTotal = candidates.Count;
                             int listIdx = all.IndexOf(cand.Name);
 
                             try
@@ -1354,40 +1573,66 @@ namespace ZapretManager
                                     cand.Name,
                                     keyTargets,
                                     portSlot,
-                                    TopStabilityRounds,
-                                    700,
+                                    DeepCheckRounds,
+                                    500,
                                     delegate(int cur, int tot)
                                     {
                                         BeginUi(delegate
                                         {
-                                            SetStatusText(string.Format("Проверка стабильности ({0}/{1}): {2} — раунд {3}/{4}",
+                                            SetStatusText(string.Format("Проверка голоса и стабильности ({0}/{1}): {2} — раунд {3}/{4}",
                                                 candNo, candTotal, cand.Name, cur, tot));
                                             if (listIdx >= 0 && listIdx < lvStrategies.Items.Count)
-                                                lvStrategies.Items[listIdx].SubItems[5].Text = string.Format("раунд {0}/{1}…", cur, tot);
+                                                lvStrategies.Items[listIdx].SubItems[6].Text = string.Format("раунд {0}/{1}…", cur, tot);
                                         });
                                     },
                                     token).ConfigureAwait(false);
 
                                 if (string.IsNullOrEmpty(stab.FailedState))
                                 {
+                                    cand.VoiceTested = !stab.DiscordVoiceUsedFallback && stab.DiscordVoiceUdpSent > 0;
+                                    cand.VoiceUsedFallback = stab.DiscordVoiceUsedFallback;
+                                    cand.VoiceReplies = stab.DiscordVoiceUdpReplies;
+                                    cand.VoiceSent = stab.DiscordVoiceUdpSent;
+                                    cand.VoiceMs = stab.DiscordVoiceUdpMs;
+                                    cand.MediaWsTested = stab.DiscordMediaWsTested;
+                                    cand.MediaWsOk = stab.DiscordMediaWsOk;
                                     cand.StabilityPct = stab.StabilityPct;
                                     cand.JitterMs = stab.JitterMs;
                                     if (stab.AvgMs >= 0) cand.AvgMs = stab.AvgMs;
+
+                                    if (cand.MediaWsTested && !cand.MediaWsOk)
+                                        cand.State = string.Format("{0}/{1} • Media WS сбой", cand.OkCount, keyTargets.Count);
+                                    else if (cand.VoiceTested)
+                                        cand.State = string.Format("{0}/{1} • Голос {2}/{3}", cand.OkCount, keyTargets.Count, cand.VoiceReplies, cand.VoiceSent);
+
+                                    cand.Ok = cand.VoiceTested
+                                        ? (cand.PriorityTier >= 5)
+                                        : (cand.DiscordOk && cand.YouTubeOk && stab.StabilityPct >= 50);
+
+                                    StrategyStats.RecordVoice(
+                                        cand.Name,
+                                        cand.VoiceReplies,
+                                        cand.VoiceSent,
+                                        cand.VoiceMs,
+                                        cand.VoiceUsedFallback,
+                                        cand.MediaWsTested,
+                                        cand.MediaWsOk);
                                     StrategyStats.RecordStability(cand.Name, stab.StabilityPct, stab.JitterMs, cand.AvgMs);
                                     if (stab.LastResults != null)
                                     {
                                         lock (compareRowDetails) compareRowDetails[cand.Name] = stab.LastResults;
                                     }
-                                    if (stab.StabilityPct < 50) cand.Ok = false;
 
                                     BeginUi(delegate
                                     {
                                         if (listIdx >= 0 && listIdx < lvStrategies.Items.Count)
                                         {
                                             ListViewItem it = lvStrategies.Items[listIdx];
-                                            it.SubItems[4].Text = cand.AvgMs >= 0 ? cand.AvgMs + " мс" : "—";
-                                            it.SubItems[5].Text = cand.StabilityText;
-                                            it.ForeColor = cand.Ok ? Theme.Current.Success : Theme.Current.Warning;
+                                            it.SubItems[3].Text = cand.VoiceText;
+                                            it.SubItems[5].Text = cand.AvgMs >= 0 ? cand.AvgMs + " мс" : "—";
+                                            it.SubItems[6].Text = cand.StabilityText;
+                                            it.SubItems[7].Text = cand.State;
+                                            it.ForeColor = StrategyTierColor(cand.PriorityTier, cand.VoiceTested);
                                         }
                                     });
                                 }
@@ -1399,8 +1644,13 @@ namespace ZapretManager
 
                     rows.Sort(delegate(CompareRow a, CompareRow b)
                     {
-                        int both = b.Ok.CompareTo(a.Ok);
-                        if (both != 0) return both;
+                        int tier = b.PriorityTier.CompareTo(a.PriorityTier);
+                        if (tier != 0) return tier;
+                        if (a.VoiceTested && b.VoiceTested)
+                        {
+                            int vr = b.VoiceReplies.CompareTo(a.VoiceReplies);
+                            if (vr != 0) return vr;
+                        }
                         int stabCmp = b.StabilityPct.CompareTo(a.StabilityPct);
                         if (stabCmp != 0) return stabCmp;
                         int cnt = b.OkCount.CompareTo(a.OkCount);
@@ -1437,13 +1687,14 @@ namespace ZapretManager
                                 rank++ + ".",
                                 r.Name,
                                 r.DiscordOk ? "OK" : "нет",
+                                r.VoiceText,
                                 r.YouTubeOk ? "OK" : "нет",
                                 r.AvgMs >= 0 ? r.AvgMs + " мс" : "—",
                                 r.StabilityText,
                                 r.State
                             });
                             it.Tag = r.Name;
-                            it.ForeColor = r.Ok ? Theme.Current.Success : (r.OkCount > 0 ? Theme.Current.Warning : Theme.Current.Danger);
+                            it.ForeColor = StrategyTierColor(r.PriorityTier, r.VoiceTested);
                             lvStrategies.Items.Add(it);
                         }
                         foreach (string rem in all)
@@ -1453,6 +1704,7 @@ namespace ZapretManager
                             {
                                 rank++ + ".",
                                 rem,
+                                "—",
                                 "—",
                                 "—",
                                 "—",
@@ -1475,14 +1727,17 @@ namespace ZapretManager
                         RefreshStrategies();
                         RefreshStatus();
                         CompareRow best = rows.Count > 0 ? rows[0] : null;
-                        if (best != null && (best.Ok || best.OkCount > 0) && !token.IsCancellationRequested)
+                        if (best != null && (best.PriorityTier > 0 || best.OkCount > 0) && !token.IsCancellationRequested)
                         {
                             string bestInfo = best.AvgMs >= 0 ? best.AvgMs + " мс" : "";
                             if (best.StabilityPct >= 0)
                                 bestInfo += (bestInfo.Length > 0 ? " • " : "") + "стабильность " + best.StabilityText;
+                            if (best.VoiceTested)
+                                bestInfo += (bestInfo.Length > 0 ? " • " : "") + "голос " + best.VoiceText;
                             SetStatusText("Лучшая стратегия: " + best.Name + (bestInfo.Length > 0 ? " (" + bestInfo + ")" : ""));
                             if (Confirm("Лучшая стратегия: " + best.Name +
                                 "\nDiscord: " + (best.DiscordOk ? "доступен" : "нет") +
+                                "   •   Голос: " + best.VoiceText +
                                 "   •   YouTube: " + (best.YouTubeOk ? "доступен" : "нет") +
                                 (best.AvgMs >= 0 ? "\nСредний отклик: " + best.AvgMs + " мс" : "") +
                                 "\n\nПрименить и запустить эту стратегию сейчас?"))
@@ -1524,6 +1779,7 @@ namespace ZapretManager
             List<ProbeTarget> l = new List<ProbeTarget>();
             foreach (ProbeTarget t in NetworkProbe.AllTargets())
             {
+                if (string.Equals(t.Name, "YouTubeShort", StringComparison.OrdinalIgnoreCase)) continue;
                 string g = t.Group ?? "";
                 if (g.StartsWith("Discord", StringComparison.OrdinalIgnoreCase)
                     || g.StartsWith("YouTube", StringComparison.OrdinalIgnoreCase))
@@ -1611,17 +1867,26 @@ namespace ZapretManager
                 {
                     int tot = st.YouTubeTotal + st.DiscordTotal;
                     if (tot <= 0) tot = totalServers;
+                    string stateText;
+                    if (st.MediaWsTested && !st.MediaWsOk)
+                        stateText = string.Format("{0}/{1} • Media WS сбой", st.TotalOk, tot);
+                    else if (st.VoiceTested)
+                        stateText = string.Format("{0}/{1} • Голос {2}/{3}", st.TotalOk, tot, st.VoiceUdpReplies, st.VoiceUdpSent);
+                    else
+                        stateText = string.Format("{0}/{1} серверов", st.TotalOk, tot);
+
                     it = new ListViewItem(new string[]
                     {
                         (i + 1) + ".",
                         name,
-                        st.DiscordOk > 0 ? "OK" : "нет",
-                        st.YouTubeOk > 0 ? "OK" : "нет",
+                        st.DiscordWorking ? "OK" : "нет",
+                        st.FormatVoice(),
+                        st.YouTubeWorking ? "OK" : "нет",
                         st.AvgPingMs >= 0 ? st.AvgPingMs + " мс" : "—",
                         st.FormatStability(),
-                        string.Format("{0}/{1} серверов", st.TotalOk, tot)
+                        stateText
                     });
-                    it.ForeColor = st.BothWorking ? p.Success : (st.TotalOk > 0 ? p.Warning : p.Danger);
+                    it.ForeColor = StrategyTierColor(st.PriorityTier, st.VoiceTested);
                 }
                 else
                 {
@@ -1629,6 +1894,7 @@ namespace ZapretManager
                     {
                         (i + 1) + ".",
                         name,
+                        "—",
                         "—",
                         "—",
                         "—",
@@ -1662,13 +1928,16 @@ namespace ZapretManager
         {
             if (lvStrategies == null || lvStrategies.IsDisposed) return;
             ListViewHitTestInfo hit = lvStrategies.HitTest(e.Location);
-            if (hit.Item == null || hit.SubItem == null || hit.Item.SubItems.Count < 6)
+            if (hit.Item == null || hit.SubItem == null || hit.Item.SubItems.Count < 8)
             {
                 CloseCompareDetailPopup();
                 return;
             }
 
-            if (hit.SubItem != hit.Item.SubItems[5])
+            bool isVoiceCol = hit.SubItem == hit.Item.SubItems[3];
+            bool isStabCol = hit.SubItem == hit.Item.SubItems[6];
+            bool isStateCol = hit.SubItem == hit.Item.SubItems[7];
+            if (!isVoiceCol && !isStabCol && !isStateCol)
             {
                 CloseCompareDetailPopup();
                 return;
@@ -1682,7 +1951,7 @@ namespace ZapretManager
                 return;
             }
 
-            string key = stratName + "|" + cellText;
+            string key = stratName + "|" + (isVoiceCol ? "V|" : (isStateCol ? "S|" : "B|")) + cellText;
             if (compareDetailLastKey == key && compareDetailPopup != null && !compareDetailPopup.IsDisposed)
                 return;
 
@@ -1697,6 +1966,22 @@ namespace ZapretManager
 
             string title = stratName + " — " + cellText;
             StringBuilder sb = new StringBuilder();
+            StrategyStatEntry st = StrategyStats.Get(stratName);
+            if (st != null && (st.VoiceTested || st.MediaWsTested || st.YouTubeVideoTested))
+            {
+                if (st.VoiceTested)
+                {
+                    sb.Append("• Голос UDP: ").Append(st.VoiceUdpReplies).Append('/').Append(st.VoiceUdpSent);
+                    if (st.VoiceUdpMs >= 0) sb.Append(" (").Append(st.VoiceUdpMs).Append(" мс)");
+                    sb.Append('\n');
+                }
+                if (st.MediaWsTested)
+                    sb.Append("• Media WS: ").Append(st.MediaWsOk ? "OK" : "сбой").Append('\n');
+                if (st.YouTubeVideoTested)
+                    sb.Append("• YouTube Видео: ").Append(st.YouTubeVideoOk ? "OK (поток 64 КБ)" : "недоступно").Append('\n');
+                if (details != null && details.Count > 0) sb.Append('\n');
+            }
+
             if (details != null && details.Count > 0)
             {
                 foreach (ProbeResult r in details)
@@ -1714,7 +1999,6 @@ namespace ZapretManager
             }
             else
             {
-                StrategyStatEntry st = StrategyStats.Get(stratName);
                 if (st != null && st.HasData)
                 {
                     sb.Append("Сохранённый результат (").Append(st.TestedAt.ToString("dd.MM HH:mm")).Append("):\n");
