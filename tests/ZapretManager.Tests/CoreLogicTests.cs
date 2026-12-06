@@ -21,6 +21,7 @@ namespace ZapretManager.Tests
             Run("Discord voice log parsing and IP Discovery packet format", TestDiscordVoiceLogAndIpDiscovery);
             Run("ParamTuningDialog selects all UDP/QUIC/STUN fakes without 6-item cap", TestUdpFakeCandidateFiltering);
             Run("StrategyStats priority tiers (DS+Voice+YT -> DS -> YT) and voice persistence", TestStrategyPriorityTiersAndVoicePersistence);
+            Run("UpdateDropdownPopup formats GitHub release notes cleanly", TestUpdateReleaseNotesFormatting);
 
             Console.WriteLine();
             Console.WriteLine(string.Format("TOTAL: {0} passed, {1} failed", passed, failed));
@@ -347,6 +348,22 @@ namespace ZapretManager.Tests
                 StrategyStats.Remove(sTier5);
                 StrategyStats.Remove(sTier6);
             }
+        }
+
+        static void TestUpdateReleaseNotesFormatting()
+        {
+            AssertTrue(WhatsNewDialog.CurrentChanges != null && WhatsNewDialog.CurrentChanges.Length >= 4, "CurrentChanges populated");
+            AssertEqual("", UpdateDropdownPopup.FormatReleaseNotes(null), "Null notes");
+            AssertEqual("", UpdateDropdownPopup.FormatReleaseNotes("   \r\n  "), "Whitespace notes");
+
+            string raw = "## What's new\r\n- **Voice** `UDP` test\r\n* Item 2\r\n\r\n\r\nLine 3";
+            string formatted = UpdateDropdownPopup.FormatReleaseNotes(raw);
+            AssertTrue(!formatted.Contains("##"), "Strips markdown headings");
+            AssertTrue(!formatted.Contains("**"), "Strips bold markers");
+            AssertTrue(!formatted.Contains("`"), "Strips backticks");
+            AssertTrue(!formatted.Contains("\n\n\n"), "Collapses triple newlines");
+            AssertTrue(formatted.Contains("• Voice UDP test"), "Converts dash bullet to dot bullet");
+            AssertTrue(formatted.Contains("• Item 2"), "Converts asterisk bullet to dot bullet");
         }
     }
 }

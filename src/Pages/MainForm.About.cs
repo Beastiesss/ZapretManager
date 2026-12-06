@@ -76,51 +76,6 @@ namespace ZapretManager
             lnkFlow.LinkClicked += delegate { OpenUrl(Zapret.RepoUrl); };
             cardDesc.Controls.Add(lnkFlow);
 
-            Panel spacerWhatsNew = new Panel { Dock = DockStyle.Top, Height = 12 };
-            Panel cardWhatsNew = RegisterCard(Theme.CreateCard(16));
-            cardWhatsNew.Dock = DockStyle.Top;
-            cardWhatsNew.Height = 178;
-
-            cardWhatsNew.Controls.Add(RegisterPrimary(new Label
-            {
-                Text = "Что нового в v" + SelfUpdater.CurrentVersion,
-                Font = new Font("Segoe UI Semibold", 10.8f),
-                Location = new Point(16, 14),
-                AutoSize = true
-            }));
-
-            (string Title, string Desc)[] whatsNewItems = new[]
-            {
-                ("Подбор параметров", "пошаговый подбор IPSet, YouTube WS и Discord UDP (STUN) для выбранной стратегии."),
-                ("Перенос фильтров", "автоперенос Game Filter, YouTube WS, fake-пакетов и IPSet при обновлении Zapret."),
-                ("Обновление hosts и служба", "автоматическое обновление hosts с бэкапом и смена стратегии установленной службы."),
-                ("Стабильность и защита", "Single-Instance, атомарные настройки, уборка тестовых winws при выходе.")
-            };
-
-            int wy = 46;
-            foreach (var wn in whatsNewItems)
-            {
-                Label lblWnTitle = RegisterPrimary(new Label
-                {
-                    Text = "•  " + wn.Title + " —",
-                    Font = new Font("Segoe UI Semibold", 9.2f),
-                    Location = new Point(16, wy),
-                    AutoSize = true
-                });
-                cardWhatsNew.Controls.Add(lblWnTitle);
-
-                int descX = 20 + TextRenderer.MeasureText(lblWnTitle.Text, lblWnTitle.Font).Width;
-                Label lblWnDesc = RegisterSecondary(new Label
-                {
-                    Text = wn.Desc,
-                    Font = new Font("Segoe UI", 9.1f),
-                    Location = new Point(descX, wy),
-                    AutoSize = true
-                });
-                cardWhatsNew.Controls.Add(lblWnDesc);
-                wy += 25;
-            }
-
             Panel spacer = new Panel { Dock = DockStyle.Top, Height = 12 };
             Panel cardFeedback = RegisterCard(Theme.CreateCard(16));
             cardFeedback.Dock = DockStyle.Top;
@@ -288,8 +243,6 @@ namespace ZapretManager
             page.Controls.Add(spacerFaq);
             page.Controls.Add(cardFeedback);
             page.Controls.Add(spacer);
-            page.Controls.Add(cardWhatsNew);
-            page.Controls.Add(spacerWhatsNew);
             page.Controls.Add(cardDesc);
             return page;
         }

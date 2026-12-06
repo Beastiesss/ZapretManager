@@ -5,6 +5,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
 namespace ZapretManager
@@ -101,6 +102,18 @@ namespace ZapretManager
 
     public sealed class WhatsNewDialog : Form
     {
+        public static readonly (string Title, string Body)[] CurrentChanges = new[]
+        {
+            ("Реальный тест голоса Discord и YouTube-видео",
+             "Изолированная проверка 74-байтным UDP IP Discovery, Media WS (*.discord.media) и потоковым чтением 64 КБ с googlevideo.com."),
+            ("Приоритетная сортировка и все рабочие конфиги",
+             "Приоритет ДС (TCP+Голос) + YouTube → ДС → YouTube; голос проверяется у всех зелёных стратегий, а в подборе параметров тестируются все 13 UDP-пакетов."),
+            ("Двухколоночное тестирование и метрики на главной",
+             "Discord и YouTube в 2 столбца, тултипы с адресом/IP, цветная свёрнутая строка базовой сети и полная таблица статусов прямо на вкладке «Обход»."),
+            ("Выпадающее окно обновлений в шапке",
+             "Индикатор новой версии и просмотр изменений с плавной развёрткой прямо из шапки окна.")
+        };
+
         public WhatsNewDialog()
         {
             ThemePalette p = Theme.Current;
@@ -116,7 +129,7 @@ namespace ZapretManager
             Font = new Font("Segoe UI", 9.2f);
             BackColor = p.BgMain;
             ForeColor = p.TextPrimary;
-            ClientSize = new Size(540, 408);
+            ClientSize = new Size(560, 434);
             try { Icon = AppIcons.GetAppIcon(); } catch { }
 
             PictureBox pbLogo = new PictureBox
@@ -150,23 +163,11 @@ namespace ZapretManager
 
             Panel card = Theme.CreateCard(14);
             card.Location = new Point(20, 74);
-            card.Size = new Size(500, 260);
+            card.Size = new Size(520, 286);
             card.BackColor = p.BgCard;
 
-            (string Title, string Body)[] items = new[]
-            {
-                ("Пошаговый подбор параметров",
-                 "Автоподбор IPSet, YouTube WS и Discord UDP (с STUN-проверкой голоса) для выбранной стратегии за ~25 сек."),
-                ("Перенос фильтров при обновлении Zapret",
-                 "При установке новой версии Flowseal автоматически переносятся Game Filter, YouTube WS, fake-пакеты и режим IPSet."),
-                ("Автообновление hosts и смена стратегии службы",
-                 "Кнопка «Обновить hosts» сама обновляет файл с бэкапом, а выбор стратегии корректно обновляет службу zapret."),
-                ("Защита от дублей и стабильность",
-                 "Single-Instance (пробуждение окна из трея), потокобезопасные настройки, уборка тестовых winws и автотесты.")
-            };
-
             int y = 12;
-            foreach (var it in items)
+            foreach (var it in CurrentChanges)
             {
                 Panel dot = new Panel
                 {
@@ -189,7 +190,7 @@ namespace ZapretManager
                     ForeColor = p.TextPrimary,
                     BackColor = Color.Transparent,
                     Location = new Point(28, y),
-                    Size = new Size(456, 18)
+                    Size = new Size(476, 18)
                 };
 
                 Label lBody = new Label
@@ -198,14 +199,14 @@ namespace ZapretManager
                     Font = new Font("Segoe UI", 8.6f),
                     ForeColor = p.TextSecondary,
                     BackColor = Color.Transparent,
-                    Location = new Point(28, y + 18),
-                    Size = new Size(456, 29)
+                    Location = new Point(28, y + 19),
+                    Size = new Size(476, 36)
                 };
 
                 card.Controls.Add(dot);
                 card.Controls.Add(lHead);
                 card.Controls.Add(lBody);
-                y += 48;
+                y += 62;
             }
 
             Panel footer = new Panel
@@ -223,7 +224,7 @@ namespace ZapretManager
 
             Button btnOk = Theme.CreateButton("Отлично", primary: true);
             btnOk.Size = new Size(124, 34);
-            btnOk.Location = new Point(540 - 144, 11);
+            btnOk.Location = new Point(560 - 144, 11);
             btnOk.Click += delegate { DialogResult = DialogResult.OK; Close(); };
             footer.Controls.Add(btnOk);
 
@@ -250,6 +251,351 @@ namespace ZapretManager
             {
                 dlg.ShowDialog(owner);
             }
+        }
+    }
+
+    public sealed class UpdateDropdownPopup : Form
+    {
+        const int PopupWidth = 392;
+        const int StartHeight = 14;
+        const double OpenDurationMs = 200.0;
+        const double CloseDurationMs = 150.0;
+
+        readonly int targetHeight;
+        readonly System.Windows.Forms.Timer animTimer;
+        readonly Stopwatch animClock = new Stopwatch();
+        readonly Action onClosedCb;
+        bool animOut;
+        bool closing;
+        bool closedNotified;
+
+        public static string FormatReleaseNotes(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return "";
+            string s = raw.Replace("\r\n", "\n").Replace("\r", "\n");
+            s = Regex.Replace(s, @"(?m)^[ \t]*#{1,6}[ \t]*", "");
+            s = Regex.Replace(s, @"(?m)^[ \t]*[-*+][ \t]+", "• ");
+            s = s.Replace("**", "").Replace("__", "").Replace("`", "");
+            s = Regex.Replace(s, @"\n{3,}", "\n\n");
+            return s.Trim();
+        }
+
+        public UpdateDropdownPopup(
+            GitHubReleaseInfo pendingUpdate,
+            Action onInstallOrCheck,
+            Action<string> onOpenUrl,
+            Action onClosedCallback)
+        {
+            ThemePalette p = Theme.Current;
+            onClosedCb = onClosedCallback;
+            bool hasUpdate = pendingUpdate != null;
+            string formattedNotes = hasUpdate ? FormatReleaseNotes(pendingUpdate.ReleaseNotes) : "";
+            bool showCustomNotes = hasUpdate && formattedNotes.Length > 0;
+
+            Color accentCol = hasUpdate ? p.Success : p.Accent;
+            Color outerBorder = hasUpdate
+                ? Color.FromArgb(
+                    (p.Border.R + p.Success.R) / 2,
+                    (p.Border.G + p.Success.G) / 2,
+                    (p.Border.B + p.Success.B) / 2)
+                : p.Border;
+
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.Manual;
+            DoubleBuffered = true;
+            TopMost = false;
+            KeyPreview = true;
+            BackColor = outerBorder;
+            Font = new Font("Segoe UI", 9.0f);
+
+            int bodyBottom;
+            Panel contentRoot = new Panel
+            {
+                Location = new Point(1, 1),
+                Width = PopupWidth - 2,
+                BackColor = p.BgCard
+            };
+
+            Panel stripe = new Panel
+            {
+                Location = new Point(0, 0),
+                Size = new Size(PopupWidth - 2, 3),
+                BackColor = accentCol
+            };
+            contentRoot.Controls.Add(stripe);
+
+            Label lblTitle = new Label
+            {
+                Text = hasUpdate
+                    ? ("Доступно обновление " + pendingUpdate.TagName)
+                    : ("Zapret Manager v" + SelfUpdater.CurrentVersion),
+                Font = new Font("Segoe UI Semibold", 10.6f),
+                ForeColor = hasUpdate ? p.Success : p.TextPrimary,
+                BackColor = Color.Transparent,
+                Location = new Point(14, 12),
+                Size = new Size(PopupWidth - 30, 22),
+                AutoEllipsis = true
+            };
+            contentRoot.Controls.Add(lblTitle);
+
+            string subText;
+            if (hasUpdate)
+            {
+                subText = "Текущая версия: v" + SelfUpdater.CurrentVersion;
+                if (pendingUpdate.PublishedAt > DateTime.MinValue)
+                    subText += "  •  " + pendingUpdate.PublishedAt.ToLocalTime().ToString("dd.MM.yyyy");
+            }
+            else
+            {
+                subText = "Установлена актуальная версия • Что нового:";
+            }
+
+            Label lblSub = new Label
+            {
+                Text = subText,
+                Font = new Font("Segoe UI", 8.4f),
+                ForeColor = p.TextSecondary,
+                BackColor = Color.Transparent,
+                Location = new Point(14, 36),
+                Size = new Size(PopupWidth - 30, 18),
+                AutoEllipsis = true
+            };
+            contentRoot.Controls.Add(lblSub);
+
+            if (showCustomNotes)
+            {
+                TextBox txtNotes = new TextBox
+                {
+                    Location = new Point(14, 62),
+                    Size = new Size(PopupWidth - 30, 196),
+                    Multiline = true,
+                    ReadOnly = true,
+                    TabStop = false,
+                    BorderStyle = BorderStyle.None,
+                    ScrollBars = ScrollBars.Vertical,
+                    BackColor = p.BgCard,
+                    ForeColor = p.TextSecondary,
+                    Font = new Font("Segoe UI", 8.8f),
+                    Text = formattedNotes.Replace("\n", "\r\n")
+                };
+                contentRoot.Controls.Add(txtNotes);
+                bodyBottom = 62 + 196;
+            }
+            else
+            {
+                Panel listPanel = new Panel
+                {
+                    Location = new Point(14, 62),
+                    Size = new Size(PopupWidth - 30, 226),
+                    AutoScroll = true,
+                    BackColor = p.BgCard
+                };
+
+                int cy = 4;
+                int itemW = PopupWidth - 52;
+                foreach (var item in WhatsNewDialog.CurrentChanges)
+                {
+                    Panel dot = new Panel
+                    {
+                        Location = new Point(2, cy + 6),
+                        Size = new Size(6, 6),
+                        BackColor = accentCol
+                    };
+                    dot.Paint += delegate(object s, PaintEventArgs e)
+                    {
+                        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                        e.Graphics.Clear(p.BgCard);
+                        using (SolidBrush br = new SolidBrush(accentCol))
+                            e.Graphics.FillEllipse(br, 0, 0, 5, 5);
+                    };
+
+                    Label lh = new Label
+                    {
+                        Text = item.Title,
+                        Font = new Font("Segoe UI Semibold", 8.8f),
+                        ForeColor = p.TextPrimary,
+                        BackColor = Color.Transparent,
+                        Location = new Point(14, cy),
+                        Size = new Size(itemW - 14, 18),
+                        AutoEllipsis = true
+                    };
+
+                    Size bodySz = TextRenderer.MeasureText(
+                        item.Body,
+                        new Font("Segoe UI", 8.2f),
+                        new Size(itemW - 14, 0),
+                        TextFormatFlags.WordBreak);
+                    int bodyH = Math.Max(18, bodySz.Height + 2);
+
+                    Label lb = new Label
+                    {
+                        Text = item.Body,
+                        Font = new Font("Segoe UI", 8.2f),
+                        ForeColor = p.TextSecondary,
+                        BackColor = Color.Transparent,
+                        Location = new Point(14, cy + 18),
+                        Size = new Size(itemW - 14, bodyH)
+                    };
+
+                    listPanel.Controls.Add(dot);
+                    listPanel.Controls.Add(lh);
+                    listPanel.Controls.Add(lb);
+                    cy += 18 + bodyH + 10;
+                }
+
+                contentRoot.Controls.Add(listPanel);
+                bodyBottom = 62 + 226;
+            }
+
+            int footerY = bodyBottom + 10;
+            const int FooterHeight = 52;
+            Panel footer = new Panel
+            {
+                Location = new Point(0, footerY),
+                Size = new Size(PopupWidth - 2, FooterHeight),
+                BackColor = p.BgSidebar
+            };
+            footer.Paint += delegate(object s, PaintEventArgs e)
+            {
+                using (Pen pen = new Pen(p.Border))
+                    e.Graphics.DrawLine(pen, 0, 0, footer.Width, 0);
+            };
+
+            Button btnAction = Theme.CreateButton(hasUpdate ? "Обновить сейчас" : "Проверить обновления", primary: true);
+            btnAction.Size = new Size(176, 32);
+            btnAction.Location = new Point(14, 10);
+            btnAction.Click += delegate
+            {
+                BeginClose();
+                if (onInstallOrCheck != null) onInstallOrCheck();
+            };
+
+            Button btnReleases = Theme.CreateButton("Релизы на GitHub");
+            btnReleases.Size = new Size(166, 32);
+            btnReleases.Location = new Point(198, 10);
+            btnReleases.Click += delegate
+            {
+                string targetUrl = (hasUpdate && !string.IsNullOrEmpty(pendingUpdate.HtmlUrl))
+                    ? pendingUpdate.HtmlUrl
+                    : SelfUpdater.ReleasesUrl;
+                BeginClose();
+                if (onOpenUrl != null) onOpenUrl(targetUrl);
+            };
+
+            footer.Controls.Add(btnAction);
+            footer.Controls.Add(btnReleases);
+            contentRoot.Controls.Add(footer);
+
+            targetHeight = footerY + FooterHeight + 2;
+            contentRoot.Height = targetHeight - 2;
+            Controls.Add(contentRoot);
+            Size = new Size(PopupWidth, StartHeight);
+
+            animTimer = new System.Windows.Forms.Timer { Interval = 16 };
+            animTimer.Tick += OnAnimTick;
+
+            Deactivate += delegate { BeginClose(); };
+            KeyDown += delegate(object s, KeyEventArgs e)
+            {
+                if (e.KeyCode == Keys.Escape)
+                    BeginClose();
+            };
+        }
+
+        public void ShowAnimatedAt(Form owner, Point screenLocation)
+        {
+            if (owner != null)
+            {
+                Rectangle wa = Screen.FromControl(owner).WorkingArea;
+                int x = Math.Max(wa.Left + 8, Math.Min(screenLocation.X, wa.Right - PopupWidth - 8));
+                int y = Math.Max(wa.Top + 8, Math.Min(screenLocation.Y, wa.Bottom - targetHeight - 8));
+                Location = new Point(x, y);
+            }
+            else
+            {
+                Location = screenLocation;
+            }
+
+            closing = false;
+            animOut = false;
+            Size = new Size(PopupWidth, StartHeight);
+            Opacity = 0.20;
+            animClock.Restart();
+            animTimer.Start();
+            if (owner != null) Show(owner);
+            else Show();
+            Activate();
+        }
+
+        public void BeginClose()
+        {
+            if (closing || IsDisposed) return;
+            closing = true;
+            animOut = true;
+            animClock.Restart();
+            if (!animTimer.Enabled) animTimer.Start();
+        }
+
+        public void CloseImmediate()
+        {
+            closing = true;
+            if (animTimer != null) animTimer.Stop();
+            if (!IsDisposed) Close();
+        }
+
+        void OnAnimTick(object sender, EventArgs e)
+        {
+            if (IsDisposed) return;
+            if (!animOut)
+            {
+                double t = Math.Min(1.0, animClock.Elapsed.TotalMilliseconds / OpenDurationMs);
+                double inv = 1.0 - t;
+                double ease = 1.0 - inv * inv * inv;
+                int h = Math.Max(StartHeight, (int)Math.Round(StartHeight + (targetHeight - StartHeight) * ease));
+                Height = h;
+                Opacity = Math.Min(1.0, 0.20 + 0.80 * ease);
+                if (t >= 1.0)
+                {
+                    animTimer.Stop();
+                    Height = targetHeight;
+                    Opacity = 1.0;
+                }
+            }
+            else
+            {
+                double t = Math.Min(1.0, animClock.Elapsed.TotalMilliseconds / CloseDurationMs);
+                double inv = 1.0 - t;
+                double ease = inv * inv;
+                int h = Math.Max(10, (int)Math.Round(10 + (targetHeight - 10) * ease));
+                Height = h;
+                Opacity = Math.Max(0.05, ease);
+                if (t >= 1.0)
+                {
+                    animTimer.Stop();
+                    Close();
+                }
+            }
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            if (animTimer != null) animTimer.Stop();
+            if (!closedNotified)
+            {
+                closedNotified = true;
+                if (onClosedCb != null)
+                {
+                    try { onClosedCb(); } catch { }
+                }
+            }
+            base.OnFormClosed(e);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && animTimer != null) animTimer.Dispose();
+            base.Dispose(disposing);
         }
     }
 

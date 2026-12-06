@@ -41,6 +41,7 @@ namespace ZapretManager
         public string ExpectedSha256;
         public long ExpectedSize;
         public DateTime PublishedAt;
+        public string ReleaseNotes;
     }
 
     public static class VersionManager

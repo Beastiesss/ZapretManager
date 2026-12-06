@@ -61,6 +61,10 @@ namespace ZapretManager
         Label lblPageSubtitle;
         Label lblPillDiscord;
         Label lblPillYouTube;
+        Panel btnHeaderUpdate;
+        bool headerUpdateHovered;
+        UpdateDropdownPopup updateDropdown;
+        long updateDropdownClosedAt;
 
         ParticleHostPanel contentHost;
         readonly ParticleField particles = new ParticleField();
@@ -351,6 +355,8 @@ namespace ZapretManager
             try { Icon = AppIcons.GetAppIcon(); } catch { }
 
             BuildLayout();
+            Move += delegate { CloseUpdateDropdown(immediate: true); };
+            Resize += delegate { CloseUpdateDropdown(immediate: true); };
             toasts = new ToastManager(this, bottomOffset: 34);
             BuildPages();
             RegisterNavPages();
@@ -612,14 +618,28 @@ namespace ZapretManager
             };
             lblPillDiscord.Click += delegate { SwitchPage(1); StartProbe(); };
 
+            btnHeaderUpdate = new BaseNetHeaderPanel
+            {
+                Size = new Size(124, 28),
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                Cursor = Cursors.Hand
+            };
+            btnHeaderUpdate.Paint += OnPaintHeaderUpdatePill;
+            btnHeaderUpdate.MouseEnter += delegate { headerUpdateHovered = true; btnHeaderUpdate.Invalidate(); };
+            btnHeaderUpdate.MouseLeave += delegate { headerUpdateHovered = false; btnHeaderUpdate.Invalidate(); };
+            btnHeaderUpdate.Click += delegate { ToggleUpdateDropdown(); };
+            sidebarTip.SetToolTip(btnHeaderUpdate, "Версия программы, список изменений и проверка обновлений");
+
             headerPanel.Controls.Add(lblPageTitle);
             headerPanel.Controls.Add(lblPageSubtitle);
+            headerPanel.Controls.Add(btnHeaderUpdate);
             headerPanel.Controls.Add(lblPillDiscord);
             headerPanel.Controls.Add(lblPillYouTube);
             headerPanel.Resize += delegate
             {
                 lblPillYouTube.Location = new Point(headerPanel.ClientSize.Width - 144, 20);
                 lblPillDiscord.Location = new Point(headerPanel.ClientSize.Width - 276, 20);
+                btnHeaderUpdate.Location = new Point(headerPanel.ClientSize.Width - 408, 20);
             };
 
             contentHost = new ParticleHostPanel { Dock = DockStyle.Fill, Padding = new Padding(18, 12, 18, 14) };
@@ -752,6 +772,7 @@ namespace ZapretManager
             CloseProbeDetailPopup();
             CloseCompareDetailPopup();
             CloseBypassStrategyPopup();
+            CloseUpdateDropdown(immediate: true);
             currentPageIndex = index;
             for (int i = 0; i < navEntries.Count; i++)
             {
@@ -953,6 +974,7 @@ namespace ZapretManager
             if (catOverlay != null) catOverlay.SyncTheme();
             UpdateNavStyles();
             UpdatePingPills();
+            if (btnHeaderUpdate != null) btnHeaderUpdate.Invalidate();
             UpdateConflictsUi();
         }
 
@@ -1425,6 +1447,7 @@ namespace ZapretManager
             CloseProbeDetailPopup();
             CloseCompareDetailPopup();
             CloseBypassStrategyPopup();
+            CloseUpdateDropdown(immediate: true);
             if (sidebarTip != null) { sidebarTip.Dispose(); sidebarTip = null; }
             if (navAnimTimer != null) navAnimTimer.Dispose();
             if (updateBadgeTimer != null) { updateBadgeTimer.Stop(); updateBadgeTimer.Dispose(); }
@@ -1474,6 +1497,112 @@ namespace ZapretManager
             catch (Exception ex) { Warn(ex.Message); }
         }
 
+        void OnPaintHeaderUpdatePill(object sender, PaintEventArgs e)
+        {
+            if (btnHeaderUpdate == null || btnHeaderUpdate.IsDisposed) return;
+            ThemePalette p = Theme.Current;
+            Graphics g = e.Graphics;
+            int w = btnHeaderUpdate.Width;
+            int h = btnHeaderUpdate.Height;
+            if (w <= 2 || h <= 2) return;
+
+            bool isOpen = updateDropdown != null && !updateDropdown.IsDisposed;
+            bool hasUpd = pendingSelfUpdate != null;
+
+            Color fill;
+            Color border;
+            Color dotCol;
+            Color txtCol;
+            string txt;
+
+            if (hasUpd)
+            {
+                fill = UiAnim.LerpColor(p.BgCard, p.Success, p.IsDark ? 0.22f : 0.16f);
+                if (headerUpdateHovered || isOpen)
+                    fill = UiAnim.LerpColor(fill, p.Success, 0.10f);
+                border = UiAnim.LerpColor(p.Border, p.Success, 0.70f);
+                float pulse = (float)(0.5 + 0.5 * Math.Sin(updateBadgePhase * 2.0));
+                dotCol = UiAnim.LerpColor(p.Success, Color.White, p.IsDark ? pulse * 0.45f : pulse * 0.25f);
+                txtCol = p.Success;
+                string tag = string.IsNullOrEmpty(pendingSelfUpdate.TagName) ? "Обновление" : pendingSelfUpdate.TagName;
+                txt = tag + (isOpen ? " ▴" : " ▾");
+            }
+            else
+            {
+                fill = headerUpdateHovered || isOpen ? p.BgHover : p.BgCard;
+                border = headerUpdateHovered || isOpen ? p.Accent : p.Border;
+                dotCol = p.Accent;
+                txtCol = headerUpdateHovered || isOpen ? p.TextPrimary : p.TextSecondary;
+                txt = "v" + SelfUpdater.CurrentVersion + (isOpen ? " ▴" : " ▾");
+            }
+
+            using (SolidBrush br = new SolidBrush(fill))
+                g.FillRectangle(br, 0, 0, w, h);
+            using (Pen pen = new Pen(border, 1f))
+                g.DrawRectangle(pen, 0, 0, w - 1, h - 1);
+
+            System.Drawing.Drawing2D.SmoothingMode prevSmooth = g.SmoothingMode;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            int dotY = (h - 7) / 2;
+            using (SolidBrush dbr = new SolidBrush(dotCol))
+                g.FillEllipse(dbr, 10, dotY, 7, 7);
+            g.SmoothingMode = prevSmooth;
+
+            using (Font f = new Font("Segoe UI Semibold", 8.5f))
+            {
+                Rectangle tr = new Rectangle(20, 0, Math.Max(20, w - 26), h);
+                TextRenderer.DrawText(g, txt, f, tr, txtCol,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            }
+        }
+
+        void ToggleUpdateDropdown()
+        {
+            if (updateDropdown != null && !updateDropdown.IsDisposed)
+            {
+                updateDropdown.BeginClose();
+                return;
+            }
+            if (Environment.TickCount64 - updateDropdownClosedAt < 250)
+                return;
+
+            GitHubReleaseInfo snap = pendingSelfUpdate;
+            UpdateDropdownPopup dlg = new UpdateDropdownPopup(
+                snap,
+                delegate
+                {
+                    if (snap != null)
+                        RunSelfUpdate(btnSelfUpdate, skipConfirm: true, preloadedRelease: snap);
+                    else
+                        RunSelfUpdate(btnSelfUpdate, skipConfirm: false);
+                },
+                delegate(string url) { OpenUrl(url); },
+                delegate
+                {
+                    updateDropdown = null;
+                    updateDropdownClosedAt = Environment.TickCount64;
+                    if (btnHeaderUpdate != null && !btnHeaderUpdate.IsDisposed)
+                        btnHeaderUpdate.Invalidate();
+                });
+
+            updateDropdown = dlg;
+            Control anchorCtrl = (lblPillYouTube != null && !lblPillYouTube.IsDisposed)
+                ? (Control)lblPillYouTube
+                : (Control)btnHeaderUpdate;
+            Point rightBottom = anchorCtrl.PointToScreen(new Point(anchorCtrl.Width, anchorCtrl.Height + 6));
+            dlg.ShowAnimatedAt(this, new Point(rightBottom.X - 392, rightBottom.Y));
+            if (btnHeaderUpdate != null && !btnHeaderUpdate.IsDisposed)
+                btnHeaderUpdate.Invalidate();
+        }
+
+        void CloseUpdateDropdown(bool immediate = false)
+        {
+            UpdateDropdownPopup dlg = updateDropdown;
+            if (dlg == null || dlg.IsDisposed) return;
+            if (immediate) dlg.CloseImmediate();
+            else dlg.BeginClose();
+        }
+
         void StartUpdateBadgeAnimation()
         {
             if (updateBadgeTimer == null)
@@ -1490,11 +1619,15 @@ namespace ZapretManager
                     if (updateBadgePhase > Math.PI * 200.0) updateBadgePhase = 0.0;
                     if (navEntries.Count > 5 && navEntries[5].Button != null && !navEntries[5].Button.IsDisposed)
                         navEntries[5].Button.Invalidate();
+                    if (btnHeaderUpdate != null && !btnHeaderUpdate.IsDisposed)
+                        btnHeaderUpdate.Invalidate();
                 };
             }
             if (!updateBadgeTimer.Enabled) updateBadgeTimer.Start();
             if (navEntries.Count > 5 && navEntries[5].Button != null)
                 navEntries[5].Button.Invalidate();
+            if (btnHeaderUpdate != null && !btnHeaderUpdate.IsDisposed)
+                btnHeaderUpdate.Invalidate();
         }
 
         void StopUpdateBadgeAnimation()
@@ -1503,6 +1636,8 @@ namespace ZapretManager
             if (updateBadgeTimer != null) updateBadgeTimer.Stop();
             if (navEntries.Count > 5 && navEntries[5].Button != null && !navEntries[5].Button.IsDisposed)
                 navEntries[5].Button.Invalidate();
+            if (btnHeaderUpdate != null && !btnHeaderUpdate.IsDisposed)
+                btnHeaderUpdate.Invalidate();
         }
 
         void CheckSelfUpdateOnStartupAsync()
@@ -1523,6 +1658,9 @@ namespace ZapretManager
                         Log.Write("Автообновление Zapret Manager: найдена версия " + rel.TagName + " (текущая v" + SelfUpdater.CurrentVersion + ").", LogKind.Info);
                         BeginUi(delegate
                         {
+                            pendingSelfUpdate = rel;
+                            if (btnHeaderUpdate != null && !btnHeaderUpdate.IsDisposed)
+                                btnHeaderUpdate.Invalidate();
                             string msg = "Найдено обновление Zapret Manager " + rel.TagName + " — программа сейчас обновится и перезапустится…";
                             SetStatusText("Автообновление до " + rel.TagName + "…");
                             if (Visible && WindowState != FormWindowState.Minimized && toasts != null)

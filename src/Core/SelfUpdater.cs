@@ -190,6 +190,7 @@ namespace ZapretManager
                 JsonElement root = doc.RootElement;
                 string tag = root.TryGetProperty("tag_name", out JsonElement tEl) ? (tEl.GetString() ?? "") : "";
                 string htmlUrl = root.TryGetProperty("html_url", out JsonElement hEl) ? (hEl.GetString() ?? ReleasesUrl) : ReleasesUrl;
+                string body = root.TryGetProperty("body", out JsonElement bEl) ? (bEl.GetString() ?? "") : "";
                 DateTime pub = DateTime.MinValue;
                 if (root.TryGetProperty("published_at", out JsonElement pEl))
                     DateTime.TryParse(pEl.GetString(), out pub);
@@ -224,7 +225,8 @@ namespace ZapretManager
                     ZipFileName = zipName ?? ("ZapretManager-" + tag + ".zip"),
                     ExpectedSha256 = sha256,
                     ExpectedSize = expectedSize,
-                    PublishedAt = pub
+                    PublishedAt = pub,
+                    ReleaseNotes = body
                 };
             }
         }
