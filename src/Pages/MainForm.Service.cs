@@ -206,6 +206,9 @@ namespace ZapretManager
             return page;
         }
 
+        static readonly Font ConflictChipFont = new Font("Segoe UI Semibold", 8.6f);
+        static readonly Font ConflictCloseFont = new Font("Segoe UI Semibold", 10.2f);
+
         static Bitmap ExtractConflictIcon(ConflictItem item)
         {
             if (item != null && !string.IsNullOrWhiteSpace(item.ExecutablePath) && File.Exists(item.ExecutablePath))
@@ -309,8 +312,7 @@ namespace ZapretManager
                             string itemKey = item.Key;
                             bool isSelected = selectedConflictKeys.Contains(itemKey);
                             string text = item.DisplayLabel();
-                            Font fChip = new Font("Segoe UI Semibold", 8.6f);
-                            Size tSz = TextRenderer.MeasureText(text, fChip);
+                            Size tSz = TextRenderer.MeasureText(text, ConflictChipFont);
                             int chipW = Math.Min(390, 8 + 16 + 5 + 16 + 6 + tSz.Width + 6 + 20 + 6);
 
                             Panel chip = new Panel
@@ -350,7 +352,7 @@ namespace ZapretManager
                             Label lbl = new Label
                             {
                                 Text = text,
-                                Font = fChip,
+                                Font = ConflictChipFont,
                                 ForeColor = (conflictsIgnoredThisSession || !isSelected) ? p.TextSecondary : p.TextPrimary,
                                 BackColor = Color.Transparent,
                                 Location = new Point(49, 6),
@@ -362,7 +364,7 @@ namespace ZapretManager
                             Label btnClose = new Label
                             {
                                 Text = "×",
-                                Font = new Font("Segoe UI Semibold", 10.2f),
+                                Font = ConflictCloseFont,
                                 ForeColor = p.TextSecondary,
                                 BackColor = Color.Transparent,
                                 TextAlign = ContentAlignment.MiddleCenter,
