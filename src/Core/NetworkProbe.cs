@@ -5,6 +5,8 @@ using System.Net;
 using System.Net.Http;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Net.WebSockets;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -543,6 +545,118 @@ namespace ZapretManager
                 }
             }
             return (false, -1);
+        }
+
+        public static async Task<(bool Ok, long LatencyMs, string Detail)> ProbeDiscordWebSocketIsolatedAsync(
+            int portStart, int portEnd, int holdMs, CancellationToken token)
+        {
+            HashSet<int> busySnapshot = GetBusyTcpPorts();
+            int nextPort = portStart - 1;
+
+            using (SocketsHttpHandler handler = new SocketsHttpHandler())
+            {
+                handler.UseProxy = false;
+                handler.PooledConnectionLifetime = TimeSpan.Zero;
+                handler.ConnectCallback = async (context, ct) =>
+                {
+                    Socket socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+                    try
+                    {
+                        socket.NoDelay = true;
+                        bool bound = false;
+                        int span = Math.Max(1, portEnd - portStart + 1);
+                        for (int attempt = 0; attempt < span; attempt++)
+                        {
+                            int candidate = portStart + (Interlocked.Increment(ref nextPort) - portStart) % span;
+                            if (busySnapshot.Contains(candidate)) continue;
+                            try
+                            {
+                                socket.Bind(new IPEndPoint(IPAddress.Any, candidate));
+                                bound = true;
+                                break;
+                            }
+                            catch (SocketException) { }
+                        }
+                        if (!bound)
+                        {
+                            for (int attempt = 0; attempt < span; attempt++)
+                            {
+                                int candidate = portStart + (Interlocked.Increment(ref nextPort) - portStart) % span;
+                                try
+                                {
+                                    socket.Bind(new IPEndPoint(IPAddress.Any, candidate));
+                                    bound = true;
+                                    break;
+                                }
+                                catch (SocketException) { }
+                            }
+                        }
+                        if (!bound)
+                            throw new IsolatedPortExhaustedException("Нет свободных портов для WebSocket-теста.");
+
+                        IPAddress[] addrs = await Dns.GetHostAddressesAsync(context.DnsEndPoint.Host, ct).ConfigureAwait(false);
+                        IPAddress targetIp = null;
+                        foreach (IPAddress a in addrs)
+                        {
+                            if (a.AddressFamily == AddressFamily.InterNetwork) { targetIp = a; break; }
+                        }
+                        if (targetIp == null && addrs.Length > 0) targetIp = addrs[0];
+                        if (targetIp == null) throw new SocketException((int)SocketError.HostNotFound);
+
+                        await socket.ConnectAsync(new IPEndPoint(targetIp, context.DnsEndPoint.Port), ct).ConfigureAwait(false);
+                        return new NetworkStream(socket, ownsSocket: true);
+                    }
+                    catch
+                    {
+                        socket.Dispose();
+                        throw;
+                    }
+                };
+
+                using (HttpMessageInvoker invoker = new HttpMessageInvoker(handler))
+                using (ClientWebSocket ws = new ClientWebSocket())
+                using (CancellationTokenSource opCts = CancellationTokenSource.CreateLinkedTokenSource(token))
+                {
+                    opCts.CancelAfter(4500 + Math.Max(0, holdMs));
+                    System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
+                    try
+                    {
+                        await ws.ConnectAsync(new Uri("wss://gateway.discord.gg/?v=10&encoding=json"), invoker, opCts.Token).ConfigureAwait(false);
+                        byte[] buf = new byte[4096];
+                        WebSocketReceiveResult r = await ws.ReceiveAsync(new ArraySegment<byte>(buf), opCts.Token).ConfigureAwait(false);
+                        sw.Stop();
+                        if (r.MessageType == WebSocketMessageType.Close || r.Count == 0)
+                            return (false, sw.ElapsedMilliseconds, "WS закрыт сервером");
+
+                        string payload = Encoding.UTF8.GetString(buf, 0, r.Count);
+                        bool gotHello = payload.Contains("\"op\":10") || payload.Contains("heartbeat_interval");
+                        if (!gotHello)
+                            return (false, sw.ElapsedMilliseconds, "нет Hello от Gateway");
+
+                        if (holdMs > 0)
+                        {
+                            await Task.Delay(holdMs, opCts.Token).ConfigureAwait(false);
+                            if (ws.State != WebSocketState.Open)
+                                return (false, sw.ElapsedMilliseconds, "WS разорван при удержании");
+                        }
+
+                        try
+                        {
+                            using (CancellationTokenSource closeCts = new CancellationTokenSource(500))
+                                await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "", closeCts.Token).ConfigureAwait(false);
+                        }
+                        catch { }
+
+                        return (true, sw.ElapsedMilliseconds, "WS Hello OK");
+                    }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+                    catch (IsolatedPortExhaustedException) { throw; }
+                    catch (Exception ex)
+                    {
+                        return (false, -1, Shortest(ex));
+                    }
+                }
+            }
         }
 
         public static async Task<List<ProbeResult>> QuickAsync(IList<ProbeTarget> targets, CancellationToken token)

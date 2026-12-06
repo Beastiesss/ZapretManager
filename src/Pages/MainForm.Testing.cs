@@ -70,7 +70,7 @@ namespace ZapretManager
             btnCompareStability.Enabled = false;
             btnCompareStability.Click += delegate { StartSelectedStabilityTest(); };
             if (sidebarTip != null)
-                sidebarTip.SetToolTip(btnCompareStability, "Проверить стабильность выбранной стратегии (6 раундов; раунд успешен, если доступны Discord и YouTube)");
+                sidebarTip.SetToolTip(btnCompareStability, "Проверить стабильность выбранной стратегии (6 раундов по всем серверам + WebSocket Discord)");
 
             cmbCompareVersion = new ComboBox
             {
@@ -742,6 +742,8 @@ namespace ZapretManager
             public int LastOkCount;
             public bool LastDcOk;
             public bool LastYtOk;
+            public bool DiscordWsOk;
+            public string DiscordWsDetail;
             public List<ProbeResult> LastResults;
             public string FailedState;
         }
@@ -762,6 +764,8 @@ namespace ZapretManager
             StabilityCheckResult res = new StabilityCheckResult { TotalRounds = rounds };
             List<long> roundLatencies = new List<long>(rounds);
             int okRounds = 0;
+            int totalChecks = 0;
+            int totalHits = 0;
 
             if (portSlot.Start <= 0 || !NetworkProbe.HasEnoughFreePorts(portSlot.Start, portSlot.End, minFree))
             {
@@ -836,6 +840,8 @@ namespace ZapretManager
                     res.LastOkCount = okCount;
                     res.LastDcOk = dcCnt > 0;
                     res.LastYtOk = ytCnt > 0;
+                    totalChecks += targets.Count;
+                    totalHits += okCount;
                     if (dcCnt > 0 && ytCnt > 0)
                     {
                         okRounds++;
@@ -845,18 +851,23 @@ namespace ZapretManager
                     if (r + 1 < rounds && delayBetweenRoundsMs > 0)
                         await Task.Delay(delayBetweenRoundsMs, token).ConfigureAwait(false);
                 }
+
+                token.ThrowIfCancellationRequested();
+                var wsCheck = await NetworkProbe.ProbeDiscordWebSocketIsolatedAsync(portSlot.Start, portSlot.End, 1500, token).ConfigureAwait(false);
+                res.DiscordWsOk = wsCheck.Ok;
+                res.DiscordWsDetail = wsCheck.Detail;
+                totalChecks += 2;
+                if (wsCheck.Ok) totalHits += 2;
             }
             finally
             {
-                if (testProc != null)
-                {
-                    try { if (!testProc.HasExited) testProc.Kill(); } catch { }
-                    finally { testProc.Dispose(); }
-                }
+                Zapret.UnregisterAndKillIsolatedTestProcess(testProc);
             }
 
             res.OkRounds = okRounds;
-            res.StabilityPct = rounds > 0 ? (int)Math.Round(100.0 * okRounds / rounds) : 0;
+            int pct = totalChecks > 0 ? (int)Math.Round(100.0 * totalHits / totalChecks) : 0;
+            if (!res.DiscordWsOk && pct > 60) pct = 60;
+            res.StabilityPct = pct;
             if (roundLatencies.Count > 0)
             {
                 long totalMs = 0;
@@ -996,8 +1007,9 @@ namespace ZapretManager
                         }
 
                         string summary = string.Format(
-                            "«{0}»: стабильность {1} ({2}/{3} раундов{4})",
+                            "«{0}»: стабильность {1} ({2}/{3} раундов, WS: {4}{5})",
                             strategy, stabText, stab.OkRounds, stab.TotalRounds,
+                            stab.DiscordWsOk ? "OK" : "сбой",
                             stab.AvgMs >= 0 ? ", ср. " + stab.AvgMs + " мс" : "");
                         SetStatusText(summary);
                         Notify(summary, isGood ? ToastKind.Success : ToastKind.Warning);
