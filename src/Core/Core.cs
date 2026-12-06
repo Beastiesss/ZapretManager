@@ -53,30 +53,37 @@ namespace ZapretManager
 
     public static class Settings
     {
+        static readonly object gate = new object();
         static readonly Dictionary<string, string> data = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         static string FilePath { get { return Path.Combine(Zapret.ManagerDataDir, "manager.ini"); } }
 
         static Settings()
         {
-            try
+            lock (gate)
             {
-                if (File.Exists(FilePath))
+                try
                 {
-                    foreach (string line in File.ReadAllLines(FilePath))
+                    if (File.Exists(FilePath))
                     {
-                        int i = line.IndexOf('=');
-                        if (i <= 0) continue;
-                        data[line.Substring(0, i).Trim()] = line.Substring(i + 1).Trim();
+                        foreach (string line in File.ReadAllLines(FilePath))
+                        {
+                            int i = line.IndexOf('=');
+                            if (i <= 0) continue;
+                            data[line.Substring(0, i).Trim()] = line.Substring(i + 1).Trim();
+                        }
                     }
                 }
+                catch { }
             }
-            catch { }
         }
 
         public static string Get(string key, string def)
         {
-            string v;
-            return data.TryGetValue(key, out v) ? v : def;
+            lock (gate)
+            {
+                string v;
+                return data.TryGetValue(key, out v) ? v : def;
+            }
         }
 
         public static bool GetBool(string key, bool def)
@@ -88,15 +95,21 @@ namespace ZapretManager
 
         public static void Set(string key, string value)
         {
-            data[key] = value;
-            try
+            lock (gate)
             {
-                Directory.CreateDirectory(Zapret.ManagerDataDir);
-                List<string> lines = new List<string>();
-                foreach (KeyValuePair<string, string> kv in data) lines.Add(kv.Key + "=" + kv.Value);
-                File.WriteAllLines(FilePath, lines.ToArray());
+                data[key] = value ?? "";
+                try
+                {
+                    Directory.CreateDirectory(Zapret.ManagerDataDir);
+                    List<string> lines = new List<string>(data.Count);
+                    foreach (KeyValuePair<string, string> kv in data)
+                        lines.Add(kv.Key + "=" + kv.Value);
+                    string tmp = FilePath + ".tmp";
+                    File.WriteAllLines(tmp, lines.ToArray(), new UTF8Encoding(false));
+                    File.Move(tmp, FilePath, true);
+                }
+                catch { }
             }
-            catch { }
         }
 
         public static void SetBool(string key, bool value) { Set(key, value ? "1" : "0"); }

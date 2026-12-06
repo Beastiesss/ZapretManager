@@ -184,7 +184,9 @@ namespace ZapretManager
                 Directory.CreateDirectory(Zapret.ManagerDataDir);
                 List<StrategyStatEntry> list = new List<StrategyStatEntry>(map.Values);
                 string json = JsonSerializer.Serialize(list, new JsonSerializerOptions { WriteIndented = true });
-                File.WriteAllText(FilePath, json, new UTF8Encoding(false));
+                string tmp = FilePath + ".tmp";
+                File.WriteAllText(tmp, json, new UTF8Encoding(false));
+                File.Move(tmp, FilePath, true);
             }
             catch { }
         }
