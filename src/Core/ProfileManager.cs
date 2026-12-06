@@ -126,6 +126,82 @@ namespace ZapretManager
             return copied;
         }
 
+        public static int MigrateFilterSettings(string fromRoot, string toRoot)
+        {
+            if (string.IsNullOrWhiteSpace(fromRoot) || string.IsNullOrWhiteSpace(toRoot)) return 0;
+            if (string.Equals(Zapret.NormalizeDir(fromRoot), Zapret.NormalizeDir(toRoot), StringComparison.OrdinalIgnoreCase))
+                return 0;
+
+            List<string> migrated = new List<string>();
+            try
+            {
+                string srcUtils = Path.Combine(fromRoot, "utils");
+                string dstUtils = Path.Combine(toRoot, "utils");
+                string srcBin = Path.Combine(fromRoot, "bin");
+                string dstBin = Path.Combine(toRoot, "bin");
+                string srcLists = Path.Combine(fromRoot, "lists");
+                string dstLists = Path.Combine(toRoot, "lists");
+
+                string srcGame = Path.Combine(srcUtils, "game_filter.enabled");
+                if (File.Exists(srcGame))
+                {
+                    Directory.CreateDirectory(dstUtils);
+                    File.Copy(srcGame, Path.Combine(dstUtils, "game_filter.enabled"), true);
+                    migrated.Add("Game Filter");
+                }
+
+                string srcYtWs = Path.Combine(srcUtils, "youtube_ws.enabled");
+                bool targetIsV2 = File.Exists(Path.Combine(dstBin, "winws2.exe"));
+                if (targetIsV2 && File.Exists(srcYtWs))
+                {
+                    Directory.CreateDirectory(dstUtils);
+                    File.Copy(srcYtWs, Path.Combine(dstUtils, "youtube_ws.enabled"), true);
+                    migrated.Add("YouTube WS");
+                }
+
+                int fakesCopied = 0;
+                foreach (string fakeFile in new[] { "ACTIVE_DISCORD_UDP.bin", "ACTIVE_GAME_UDP.bin" })
+                {
+                    string srcFake = Path.Combine(srcBin, fakeFile);
+                    if (File.Exists(srcFake) && new FileInfo(srcFake).Length > 0 && Directory.Exists(dstBin))
+                    {
+                        File.Copy(srcFake, Path.Combine(dstBin, fakeFile), true);
+                        fakesCopied++;
+                    }
+                }
+                if (fakesCopied > 0) migrated.Add("Fake-пакеты");
+
+                string srcIpset = Path.Combine(srcLists, "ipset-all.txt");
+                string dstIpset = Path.Combine(dstLists, "ipset-all.txt");
+                if (File.Exists(srcIpset) && Directory.Exists(dstLists))
+                {
+                    string raw = File.ReadAllText(srcIpset, Encoding.UTF8).Trim();
+                    bool isNone = raw.Contains("203.0.113.113/32");
+                    bool isAny = raw.Length == 0;
+                    if (isNone || isAny)
+                    {
+                        string dstBackup = dstIpset + ".backup";
+                        if (File.Exists(dstIpset) && !File.Exists(dstBackup))
+                        {
+                            string dstRaw = File.ReadAllText(dstIpset, Encoding.UTF8).Trim();
+                            if (dstRaw.Length > 0 && !dstRaw.Contains("203.0.113.113/32"))
+                                File.Copy(dstIpset, dstBackup, true);
+                        }
+                        File.WriteAllText(dstIpset, isNone ? "203.0.113.113/32\r\n" : "", Encoding.ASCII);
+                        migrated.Add("IPSet (" + (isNone ? "none" : "any") + ")");
+                    }
+                }
+
+                if (migrated.Count > 0)
+                    Log.Write("Перенесены настройки фильтров в новую версию: " + string.Join(", ", migrated), LogKind.Ok);
+            }
+            catch (Exception ex)
+            {
+                Log.Write("Ошибка переноса настроек фильтров: " + ex.Message, LogKind.Warn);
+            }
+            return migrated.Count;
+        }
+
         public static void ExportProfile(string jsonFilePath)
         {
             GameFilter gf = Zapret.HasActiveVersion ? Zapret.LoadGameFilter() : new GameFilter();

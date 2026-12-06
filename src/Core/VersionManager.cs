@@ -458,7 +458,10 @@ namespace ZapretManager
             CopyDirectory(sourceRoot, destDir);
             string norm = Zapret.NormalizeDir(destDir);
             if (!string.IsNullOrEmpty(previousRoot))
+            {
                 ProfileManager.MigrateUserLists(previousRoot, norm);
+                ProfileManager.MigrateFilterSettings(previousRoot, norm);
+            }
             Log.Write("Версия Zapret " + ver + " добавлена в " + norm, LogKind.Ok);
             return new ZapretVersionInfo
             {

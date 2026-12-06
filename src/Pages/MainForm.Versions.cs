@@ -317,7 +317,7 @@ namespace ZapretManager
 
                     BeginUi(delegate
                     {
-                        lblUpdateStatus.Text = "Установлена и активирована версия " + installed.Version + " (списки доменов перенесены).";
+                        lblUpdateStatus.Text = "Установлена и активирована версия " + installed.Version + " (списки и фильтры перенесены).";
                         LoadAllUiState();
                         RefreshStrategies();
                         RefreshStatus();
