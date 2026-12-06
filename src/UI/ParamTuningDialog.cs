@@ -239,33 +239,70 @@ namespace ZapretManager
                 Zapret.ApplyFake("ACTIVE_DISCORD_UDP.bin", BestDiscordFake);
         }
 
-        List<string> SelectFakeCandidates()
+        public static List<string> FilterUdpFakeCandidates(IList<string> allFakes)
         {
-            List<string> all = Zapret.FakeFiles();
             List<string> result = new List<string>();
+            if (allFakes == null || allFakes.Count == 0) return result;
+
+            List<string> udpOnly = new List<string>();
+            List<string> fallbackNonActive = new List<string>();
+            HashSet<string> seenInput = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (string raw in allFakes)
+            {
+                if (string.IsNullOrWhiteSpace(raw)) continue;
+                string name = raw.Trim();
+                if (!seenInput.Add(name)) continue;
+                if (name.StartsWith("ACTIVE_", StringComparison.OrdinalIgnoreCase)) continue;
+
+                fallbackNonActive.Add(name);
+                if (name.StartsWith("tls_", StringComparison.OrdinalIgnoreCase)
+                    || name.StartsWith("http_", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                udpOnly.Add(name);
+            }
+
+            List<string> pool = udpOnly.Count > 0 ? udpOnly : fallbackNonActive;
+            if (pool.Count == 0) return result;
+
             string[] preferred = new[]
             {
                 "quic_initial_www_google_com",
+                "quic_initial_www_google_com_2",
+                "quic_initial_www_google_com_3",
                 "quic_initial_rutube_ru",
                 "quic_initial_5ka_ru",
                 "quic_initial_4pda_to",
                 "stun",
                 "stun2"
             };
+
+            HashSet<string> added = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (string pref in preferred)
             {
-                foreach (string b in all)
+                foreach (string cand in pool)
                 {
-                    if (string.Equals(b, pref, StringComparison.OrdinalIgnoreCase) && !result.Contains(b))
-                        result.Add(b);
+                    if (string.Equals(cand, pref, StringComparison.OrdinalIgnoreCase) && added.Add(cand))
+                        result.Add(cand);
                 }
             }
-            foreach (string b in all)
+
+            List<string> remaining = new List<string>();
+            foreach (string cand in pool)
             {
-                if (result.Count >= 6) break;
-                if (!result.Contains(b)) result.Add(b);
+                if (added.Add(cand))
+                    remaining.Add(cand);
             }
+            remaining.Sort(StringComparer.OrdinalIgnoreCase);
+            result.AddRange(remaining);
+
             return result;
+        }
+
+        List<string> SelectFakeCandidates()
+        {
+            return FilterUdpFakeCandidates(Zapret.FakeFiles());
         }
 
         void Ui(Action action)
@@ -495,10 +532,11 @@ namespace ZapretManager
                         int bestFakeScore = -1;
                         long bestFakeMs = long.MaxValue;
 
-                        foreach (string fake in fakeCandidates)
+                        for (int fi = 0; fi < fakeCandidates.Count; fi++)
                         {
+                            string fake = fakeCandidates[fi];
                             token.ThrowIfCancellationRequested();
-                            Ui(delegate { lblStep.Text = "Шаг 3/3 — Discord UDP fake: " + fake + "…"; });
+                            Ui(delegate { lblStep.Text = string.Format("Шаг 3/3 — Discord UDP fake ({0}/{1}): {2}…", fi + 1, fakeCandidates.Count, fake); });
                             Zapret.ApplyFake("ACTIVE_DISCORD_UDP.bin", fake);
 
                             var r = await RunTuningProbeAsync(discordTargets, true, voiceEp, portRange, token).ConfigureAwait(false);

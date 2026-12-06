@@ -19,6 +19,7 @@ namespace ZapretManager.Tests
             Run("DnsManager.Presets have valid IPv4 addresses", TestDnsPresets);
             Run("Main WinDivert exclusion filter covers test port pool", TestMainWinwsExclusionAndPortPool);
             Run("Discord voice log parsing and IP Discovery packet format", TestDiscordVoiceLogAndIpDiscovery);
+            Run("ParamTuningDialog selects all UDP/QUIC/STUN fakes without 6-item cap", TestUdpFakeCandidateFiltering);
 
             Console.WriteLine();
             Console.WriteLine(string.Format("TOTAL: {0} passed, {1} failed", passed, failed));
@@ -213,6 +214,58 @@ namespace ZapretManager.Tests
             AssertTrue(!NetworkProbe.IsValidDiscordIpDiscoveryResponse(validResp, 74, 0x12345679u), "Mismatched SSRC rejected");
             AssertTrue(!NetworkProbe.IsValidDiscordIpDiscoveryResponse(req, 74, 0x12345678u), "Request type rejected");
             AssertTrue(!NetworkProbe.IsValidDiscordIpDiscoveryResponse(validResp, 73, 0x12345678u), "Short packet rejected");
+        }
+
+        static void TestUdpFakeCandidateFiltering()
+        {
+            string[] all27 = new[]
+            {
+                "ACTIVE_DISCORD_UDP",
+                "ACTIVE_GAME_UDP",
+                "quic_initial_4pda_to",
+                "quic_initial_5ka_ru",
+                "quic_initial_lemana_pro",
+                "quic_initial_rutube_ru",
+                "quic_initial_steamcommunity_com",
+                "quic_initial_steamstatic_com",
+                "quic_initial_steam_chat_com",
+                "quic_initial_tencent_com",
+                "quic_initial_www_google_com",
+                "quic_initial_www_google_com_2",
+                "quic_initial_www_google_com_3",
+                "stun",
+                "stun2",
+                "tls_clienthello_4pda_to",
+                "tls_clienthello_5ka_ru",
+                "tls_clienthello_awswaf_com",
+                "tls_clienthello_max_ru",
+                "tls_clienthello_sochi_park",
+                "tls_clienthello_steamstatic_com",
+                "tls_clienthello_steam_chat_com",
+                "tls_clienthello_teamspeak_com",
+                "tls_clienthello_www_google_com",
+                "tls_clienthello_www_google_com_2",
+                "tls_clienthello_www_google_com_3",
+                "tls_clienthello_www_sferum_ru"
+            };
+
+            List<string> udp = ParamTuningDialog.FilterUdpFakeCandidates(all27);
+            AssertEqual(13, udp.Count, "All 13 UDP/QUIC/STUN candidates without 6-item cap");
+            AssertEqual("quic_initial_www_google_com", udp[0], "Preferred first item");
+            AssertTrue(udp.Contains("quic_initial_lemana_pro"), "Includes quic_initial_lemana_pro");
+            AssertTrue(udp.Contains("quic_initial_steamcommunity_com"), "Includes quic_initial_steamcommunity_com");
+            AssertTrue(udp.Contains("quic_initial_tencent_com"), "Includes quic_initial_tencent_com");
+            AssertTrue(udp.Contains("stun"), "Includes stun");
+            AssertTrue(udp.Contains("stun2"), "Includes stun2");
+            foreach (string item in udp)
+            {
+                AssertTrue(!item.StartsWith("tls_", StringComparison.OrdinalIgnoreCase), "Excludes tls_* item: " + item);
+                AssertTrue(!item.StartsWith("ACTIVE_", StringComparison.OrdinalIgnoreCase), "Excludes ACTIVE_* item: " + item);
+            }
+
+            List<string> fallback = ParamTuningDialog.FilterUdpFakeCandidates(new[] { "ACTIVE_DISCORD_UDP", "tls_clienthello_www_google_com" });
+            AssertEqual(1, fallback.Count, "Fallback returns non-ACTIVE item when no UDP files exist");
+            AssertEqual("tls_clienthello_www_google_com", fallback[0], "Fallback value");
         }
     }
 }
