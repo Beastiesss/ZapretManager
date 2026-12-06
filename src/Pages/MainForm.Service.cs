@@ -158,7 +158,7 @@ namespace ZapretManager
             btnSvcHosts = RegisterButton(Theme.CreateButton("Обновить hosts"));
             btnSvcHosts.Width = 130;
             btnSvcHosts.Margin = new Padding(0, 0, 8, 6);
-            btnSvcHosts.Click += delegate { RunTask(() => { Zapret.UpdateHosts(); return true; }, "Обновление hosts"); };
+            btnSvcHosts.Click += delegate { RunTask(Zapret.UpdateHosts, "Обновление hosts"); };
 
             btnSvcRestartDiscord = RegisterButton(Theme.CreateButton("Перезапустить Discord", primary: true));
             btnSvcRestartDiscord.Width = 172;

@@ -1084,8 +1084,11 @@ namespace ZapretManager
             }
         }
 
-        public static void UpdateHosts()
+        public static bool UpdateHosts()
         {
+            const string BeginMark = "# ZapretManager BEGIN";
+            const string EndMark = "# ZapretManager END";
+
             Log.Write("Проверка файла hosts", LogKind.Head);
             string hostsFile = Path.Combine(Environment.SystemDirectory, "drivers\\etc\\hosts");
             string url = HostsUrl + "?t=" + Guid.NewGuid().ToString("N");
@@ -1095,35 +1098,102 @@ namespace ZapretManager
             {
                 Log.Write("Не удалось скачать hosts из репозитория: " + ex.Message, LogKind.Err);
                 Log.Write("Скопируйте вручную: " + HostsUrl, LogKind.Warn);
-                return;
+                return false;
             }
-            string first = null, last = null;
+
+            List<string> remoteLines = new List<string>();
             foreach (string l in text.Replace("\r", "").Split('\n'))
             {
                 string t = l.Trim();
-                if (t.Length == 0) continue;
-                if (first == null) first = t;
-                last = t;
+                if (t.Length > 0) remoteLines.Add(t);
             }
-            if (first == null) { Log.Write("Скачанный файл пуст.", LogKind.Err); return; }
-            string cur = "";
-            try { cur = File.ReadAllText(hostsFile); } catch { }
-            bool need = false;
-            if (cur.IndexOf(first, StringComparison.Ordinal) < 0) { Log.Write("Первая строка из репозитория не найдена в hosts", LogKind.Info); need = true; }
-            if (cur.IndexOf(last, StringComparison.Ordinal) < 0) { Log.Write("Последняя строка из репозитория не найдена в hosts", LogKind.Info); need = true; }
-            if (need)
+            if (remoteLines.Count == 0)
             {
-                string tmp = Path.Combine(Path.GetTempPath(), "zapret_hosts.txt");
-                File.WriteAllText(tmp, text, new UTF8Encoding(false));
-                Log.Write("Файл hosts нужно обновить. Скопируйте содержимое открывшегося файла в hosts вручную.", LogKind.Warn);
+                Log.Write("Скачанный файл hosts пуст.", LogKind.Err);
+                return false;
+            }
+
+            string cur = "";
+            try
+            {
+                if (File.Exists(hostsFile))
+                    cur = File.ReadAllText(hostsFile, Encoding.UTF8);
+            }
+            catch { }
+
+            string managedBody = BeginMark + "\r\n" + string.Join("\r\n", remoteLines) + "\r\n" + EndMark;
+            bool allPresent = true;
+            foreach (string rl in remoteLines)
+            {
+                if (cur.IndexOf(rl, StringComparison.OrdinalIgnoreCase) < 0)
+                {
+                    allPresent = false;
+                    break;
+                }
+            }
+            if (allPresent)
+            {
+                Log.Write("Файл hosts уже актуален.", LogKind.Ok);
+                return true;
+            }
+
+            try
+            {
+                Directory.CreateDirectory(ManagerDataDir);
+                string origBak = Path.Combine(ManagerDataDir, "hosts.orig.bak");
+                string lastBak = Path.Combine(ManagerDataDir, "hosts.bak");
+                if (File.Exists(hostsFile))
+                {
+                    if (!File.Exists(origBak)) File.Copy(hostsFile, origBak, false);
+                    File.Copy(hostsFile, lastBak, true);
+                }
+
+                List<string> cleaned = new List<string>();
+                bool insideBlock = false;
+                foreach (string raw in cur.Replace("\r", "").Split('\n'))
+                {
+                    string tr = raw.Trim();
+                    if (tr.Equals(BeginMark, StringComparison.OrdinalIgnoreCase)) { insideBlock = true; continue; }
+                    if (tr.Equals(EndMark, StringComparison.OrdinalIgnoreCase)) { insideBlock = false; continue; }
+                    if (!insideBlock) cleaned.Add(raw);
+                }
+                while (cleaned.Count > 0 && string.IsNullOrWhiteSpace(cleaned[cleaned.Count - 1]))
+                    cleaned.RemoveAt(cleaned.Count - 1);
+
+                StringBuilder sb = new StringBuilder();
+                if (cleaned.Count > 0)
+                {
+                    sb.Append(string.Join("\r\n", cleaned));
+                    sb.Append("\r\n\r\n");
+                }
+                sb.Append(managedBody);
+                sb.Append("\r\n");
+
+                if (File.Exists(hostsFile))
+                {
+                    FileAttributes attrs = File.GetAttributes(hostsFile);
+                    if ((attrs & FileAttributes.ReadOnly) != 0)
+                        File.SetAttributes(hostsFile, attrs & ~FileAttributes.ReadOnly);
+                }
+                File.WriteAllText(hostsFile, sb.ToString(), new UTF8Encoding(false));
+                string flushOut;
+                Sys.Run(Sys.Exe("ipconfig.exe"), "/flushdns", out flushOut, 10000);
+                Log.Write("Файл hosts автоматически обновлён (резервная копия: " + lastBak + ").", LogKind.Ok);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Log.Write("Не удалось автоматически записать hosts (" + ex.Message + ") — открываю файл для ручного копирования.", LogKind.Warn);
                 try
                 {
+                    string tmp = Path.Combine(Path.GetTempPath(), "zapret_hosts.txt");
+                    File.WriteAllText(tmp, text, new UTF8Encoding(false));
                     Process.Start("notepad.exe", "\"" + tmp + "\"");
                     Process.Start("explorer.exe", "/select,\"" + hostsFile + "\"");
                 }
-                catch (Exception ex) { Log.Write("Не удалось открыть файлы: " + ex.Message, LogKind.Err); }
+                catch { }
+                return false;
             }
-            else Log.Write("Файл hosts актуален.", LogKind.Ok);
         }
 
         public static int CheckUpdates(out string latest)
