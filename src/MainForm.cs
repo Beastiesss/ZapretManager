@@ -108,7 +108,17 @@ namespace ZapretManager
         int savedDnsIndex = 0;
 
         Panel pageProbe;
-        ListView lvProbe;
+        ListView lvProbeDiscord;
+        ListView lvProbeYouTube;
+        ListView lvProbeBase;
+        Panel probeArea;
+        Panel pnlBaseNetBar;
+        bool baseNetExpanded;
+        bool baseNetHovered;
+        bool baseNetTested;
+        int baseNetOk;
+        int baseNetDone;
+        int baseNetTotal;
         PingSparklineControl sparkline;
         Button btnProbeRun, btnProbeCancel;
         Label lblProbeSummary;
@@ -915,7 +925,10 @@ namespace ZapretManager
             }
 
             foreach (Button b in allButtons) Theme.StyleButton(b, p);
-            if (lvProbe != null) lvProbe.Invalidate();
+            if (lvProbeDiscord != null) lvProbeDiscord.Invalidate();
+            if (lvProbeYouTube != null) lvProbeYouTube.Invalidate();
+            if (lvProbeBase != null) lvProbeBase.Invalidate();
+            if (pnlBaseNetBar != null) pnlBaseNetBar.Invalidate();
             if (lvStrategies != null) lvStrategies.Invalidate();
             if (lvVersions != null) lvVersions.Invalidate();
             if (sparkline != null) sparkline.Invalidate();

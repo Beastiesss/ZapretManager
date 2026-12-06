@@ -12,21 +12,214 @@ namespace ZapretManager
 {
     public sealed partial class MainForm : Form
     {
+        sealed class BaseNetHeaderPanel : Panel
+        {
+            public BaseNetHeaderPanel()
+            {
+                DoubleBuffered = true;
+                ResizeRedraw = true;
+                SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
+            }
+        }
+
+        static string FriendlyProbeName(ProbeTarget t)
+        {
+            if (t == null || string.IsNullOrEmpty(t.Name)) return "";
+            switch (t.Name)
+            {
+                case "DiscordMain": return "Discord Сайт";
+                case "DiscordGateway": return "Gateway (TCP)";
+                case "DiscordCDN": return "Медиа / CDN";
+                case "DiscordUpdates": return "Обновления";
+                case "DiscordMediaWS": return "Media WS";
+                case "DiscordVoiceUDP": return "Голос (UDP)";
+                case "YouTubeWeb": return "YouTube Сайт";
+                case "YouTubeShort": return "youtu.be";
+                case "YouTubeImage": return "Превью";
+                case "YouTubeVideoRedirect": return "Видеопоток";
+                default: return t.Name;
+            }
+        }
+
+        ListView TargetListViewFor(ProbeTarget t)
+        {
+            string grp = t != null ? (t.Group ?? "") : "";
+            if (grp.StartsWith("Discord", StringComparison.OrdinalIgnoreCase)) return lvProbeDiscord;
+            if (grp.StartsWith("YouTube", StringComparison.OrdinalIgnoreCase)) return lvProbeYouTube;
+            return lvProbeBase;
+        }
+
+        static List<ProbeTarget> BuildDisplayProbeTargets(IList<ProbeTarget> httpTargets, out ProbeTarget mediaWsTarget, out ProbeTarget voiceUdpTarget)
+        {
+            DiscordVoiceEndpointInfo voiceEp = SmartWatchdog.FindRecentDiscordVoiceEndpoint();
+            mediaWsTarget = new ProbeTarget
+            {
+                Name = "DiscordMediaWS",
+                Address = voiceEp.HasMediaWss ? voiceEp.MediaWssUrl : "wss://gateway.discord.gg/?v=10&encoding=json",
+                Group = "Discord"
+            };
+            voiceUdpTarget = new ProbeTarget
+            {
+                Name = "DiscordVoiceUDP",
+                Address = voiceEp.HasVoiceUdp
+                    ? ("UDP:" + voiceEp.VoiceIp + ":" + voiceEp.VoicePort)
+                    : "STUN:stun.l.google.com:19302",
+                Group = "Discord"
+            };
+
+            List<ProbeTarget> list = new List<ProbeTarget>(httpTargets != null ? httpTargets.Count + 2 : 2);
+            int lastDiscordIdx = -1;
+            if (httpTargets != null)
+            {
+                foreach (ProbeTarget t in httpTargets)
+                {
+                    list.Add(t);
+                    if (t.Group != null && t.Group.StartsWith("Discord", StringComparison.OrdinalIgnoreCase))
+                        lastDiscordIdx = list.Count - 1;
+                }
+            }
+            if (lastDiscordIdx >= 0)
+            {
+                list.Insert(lastDiscordIdx + 1, voiceUdpTarget);
+                list.Insert(lastDiscordIdx + 1, mediaWsTarget);
+            }
+            else
+            {
+                list.Add(mediaWsTarget);
+                list.Add(voiceUdpTarget);
+            }
+            return list;
+        }
+
+        void UpdateProbeAreaLayout()
+        {
+            if (probeArea == null || probeArea.IsDisposed) return;
+            const int ColumnsHeight = 158;
+            const int BarGap = 6;
+            const int BarHeight = 30;
+            const int BaseListGap = 4;
+            const int BaseListHeight = 122;
+            const int TopPad = 8;
+            const int BottomPad = 8;
+
+            int desiredHeight = baseNetExpanded
+                ? (TopPad + ColumnsHeight + BarGap + BarHeight + BaseListGap + BaseListHeight + BottomPad)
+                : (TopPad + ColumnsHeight + BarGap + BarHeight + BottomPad);
+            if (probeArea.Height != desiredHeight)
+                probeArea.Height = desiredHeight;
+
+            int w = probeArea.ClientSize.Width;
+            if (w <= 0) return;
+            int half = Math.Max(140, (w - 8) / 2);
+            int rightW = Math.Max(140, w - half - 8);
+
+            if (lvProbeDiscord != null)
+                lvProbeDiscord.Bounds = new Rectangle(0, TopPad, half, ColumnsHeight);
+            if (lvProbeYouTube != null)
+                lvProbeYouTube.Bounds = new Rectangle(half + 8, TopPad, rightW, ColumnsHeight);
+            if (pnlBaseNetBar != null)
+                pnlBaseNetBar.Bounds = new Rectangle(0, TopPad + ColumnsHeight + BarGap, w, BarHeight);
+            if (lvProbeBase != null)
+            {
+                lvProbeBase.Visible = baseNetExpanded;
+                if (baseNetExpanded)
+                    lvProbeBase.Bounds = new Rectangle(0, TopPad + ColumnsHeight + BarGap + BarHeight + BaseListGap, w, BaseListHeight);
+            }
+        }
+
+        void PaintBaseNetBar(object sender, PaintEventArgs e)
+        {
+            if (pnlBaseNetBar == null || pnlBaseNetBar.IsDisposed) return;
+            ThemePalette p = Theme.Current;
+            Graphics g = e.Graphics;
+            int w = pnlBaseNetBar.Width;
+            int h = pnlBaseNetBar.Height;
+            if (w <= 2 || h <= 2) return;
+
+            bool scanning = probeCts != null && baseNetDone < baseNetTotal;
+            Color accentCol;
+            Color fill;
+            Color statusCol;
+            string rightText;
+
+            if (scanning)
+            {
+                accentCol = p.Accent;
+                fill = UiAnim.LerpColor(p.BgCard, p.Accent, p.IsDark ? 0.14f : 0.10f);
+                statusCol = p.Accent;
+                rightText = string.Format("проверка {0}/{1} (работает: {2})", baseNetDone, baseNetTotal, baseNetOk);
+            }
+            else if (!baseNetTested)
+            {
+                accentCol = p.Border;
+                fill = p.BgCard;
+                statusCol = p.TextSecondary;
+                rightText = baseNetTotal > 0 ? string.Format("0/{0} • не проверялось", baseNetTotal) : "не проверялась";
+            }
+            else if (baseNetTotal > 0 && baseNetOk == baseNetTotal)
+            {
+                accentCol = p.Success;
+                fill = UiAnim.LerpColor(p.BgCard, p.Success, p.IsDark ? 0.20f : 0.14f);
+                statusCol = p.Success;
+                rightText = string.Format("{0}/{1} работают", baseNetOk, baseNetTotal);
+            }
+            else if (baseNetOk > 0)
+            {
+                accentCol = p.Warning;
+                fill = UiAnim.LerpColor(p.BgCard, p.Warning, p.IsDark ? 0.22f : 0.16f);
+                statusCol = p.Warning;
+                rightText = string.Format("{0}/{1} работают", baseNetOk, baseNetTotal);
+            }
+            else
+            {
+                accentCol = p.Danger;
+                fill = UiAnim.LerpColor(p.BgCard, p.Danger, p.IsDark ? 0.22f : 0.16f);
+                statusCol = p.Danger;
+                rightText = string.Format("0/{0} работают", baseNetTotal);
+            }
+
+            if (baseNetHovered)
+                fill = UiAnim.LerpColor(fill, p.IsDark ? Color.White : Color.Black, 0.05f);
+
+            using (SolidBrush bg = new SolidBrush(fill))
+                g.FillRectangle(bg, 0, 0, w, h);
+
+            Color borderCol = baseNetTested || scanning ? UiAnim.LerpColor(p.Border, accentCol, 0.55f) : p.Border;
+            using (Pen pen = new Pen(borderCol, 1f))
+                g.DrawRectangle(pen, 0, 0, w - 1, h - 1);
+
+            using (SolidBrush stripe = new SolidBrush(accentCol))
+                g.FillRectangle(stripe, 0, 0, 4, h);
+
+            string leftText = (baseNetExpanded ? "▾  " : "▸  ") + "Базовая сеть (DNS / Cloudflare / Google)";
+            using (Font f = new Font("Segoe UI Semibold", 8.9f))
+            {
+                Size rightSize = TextRenderer.MeasureText(rightText, f);
+                int leftMaxW = Math.Max(60, w - rightSize.Width - 28);
+                Rectangle leftRect = new Rectangle(12, 0, leftMaxW, h);
+                Rectangle rightRect = new Rectangle(w - rightSize.Width - 14, 0, rightSize.Width + 6, h);
+                TextRenderer.DrawText(g, leftText, f, leftRect, p.TextPrimary,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+                TextRenderer.DrawText(g, rightText, f, rightRect, statusCol,
+                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
+            }
+        }
+
         Panel BuildProbePage()
         {
             Panel page = new ParticleHostPanel { Particles = particles };
 
             Panel topBar = RegisterCard(Theme.CreateCard(10));
             topBar.Dock = DockStyle.Top;
-            topBar.Height = 64;
+            topBar.Height = 60;
 
             btnProbeRun = RegisterButton(Theme.CreateButton("Проверить сейчас", primary: true));
-            btnProbeRun.Location = new Point(12, 14);
+            btnProbeRun.Location = new Point(12, 13);
             btnProbeRun.Size = new Size(162, 34);
             btnProbeRun.Click += delegate { StartProbe(); };
 
             btnProbeCancel = RegisterButton(Theme.CreateButton("Отмена"));
-            btnProbeCancel.Location = new Point(182, 14);
+            btnProbeCancel.Location = new Point(182, 13);
             btnProbeCancel.Size = new Size(92, 34);
             btnProbeCancel.Enabled = false;
             btnProbeCancel.Click += delegate { StopProbe(); };
@@ -35,7 +228,7 @@ namespace ZapretManager
             {
                 Text = "Готово к проверке",
                 Font = new Font("Segoe UI Semibold", 9.5f),
-                Location = new Point(286, 21),
+                Location = new Point(286, 20),
                 AutoSize = true
             });
 
@@ -44,8 +237,7 @@ namespace ZapretManager
             topBar.Controls.Add(lblProbeSummary);
 
             Panel compareCard = RegisterCard(Theme.CreateCard(12));
-            compareCard.Dock = DockStyle.Bottom;
-            compareCard.Height = 224;
+            compareCard.Dock = DockStyle.Fill;
 
             btnCompareRun = RegisterButton(Theme.CreateButton("Протестировать стратегии", primary: true));
             btnCompareRun.Location = new Point(12, 10);
@@ -76,8 +268,7 @@ namespace ZapretManager
             {
                 DropDownStyle = ComboBoxStyle.DropDownList,
                 Size = new Size(188, 28),
-                Font = new Font("Segoe UI", 9.2f),
-                Anchor = AnchorStyles.Top | AnchorStyles.Right
+                Font = new Font("Segoe UI", 9.2f)
             };
             cmbCompareVersion.SelectedIndexChanged += OnCompareVersionChanged;
             inputControls.Add(cmbCompareVersion);
@@ -86,7 +277,6 @@ namespace ZapretManager
             {
                 Location = new Point(12, 52),
                 Size = new Size(760, 158),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom,
                 View = View.Details,
                 FullRowSelect = true,
                 MultiSelect = false,
@@ -116,6 +306,9 @@ namespace ZapretManager
             compareCard.Resize += delegate
             {
                 cmbCompareVersion.Location = new Point(Math.Max(614, compareCard.ClientSize.Width - cmbCompareVersion.Width - 12), 12);
+                int stratW = Math.Max(200, compareCard.ClientSize.Width - 24);
+                int stratH = Math.Max(80, compareCard.ClientSize.Height - 64);
+                lvStrategies.Bounds = new Rectangle(12, 52, stratW, stratH);
             };
 
             compareCard.Controls.Add(btnCompareRun);
@@ -125,10 +318,10 @@ namespace ZapretManager
             compareCard.Controls.Add(cmbCompareVersion);
             compareCard.Controls.Add(lvStrategies);
 
-            Panel probeWrap = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 10, 0, 10), BackColor = Color.Transparent };
-            lvProbe = new ListView
+            probeArea = new Panel { Dock = DockStyle.Top, BackColor = Color.Transparent };
+
+            lvProbeDiscord = new ListView
             {
-                Dock = DockStyle.Fill,
                 View = View.Details,
                 FullRowSelect = true,
                 MultiSelect = false,
@@ -136,23 +329,74 @@ namespace ZapretManager
                 BorderStyle = BorderStyle.FixedSingle,
                 HeaderStyle = ColumnHeaderStyle.Nonclickable
             };
-            lvProbe.Columns.Add("Сервис", 165);
-            lvProbe.Columns.Add("Адрес", 225);
-            lvProbe.Columns.Add("IP", 120);
-            lvProbe.Columns.Add("Ping", 118);
-            lvProbe.Columns.Add("Детали", 180);
-            Theme.ConfigureThemedListView(lvProbe);
-            lvProbe.MouseMove += OnProbeListMouseMove;
-            lvProbe.MouseLeave += delegate { CloseProbeDetailPopup(); };
-            inputControls.Add(lvProbe);
-            probeWrap.Controls.Add(lvProbe);
+            lvProbeDiscord.Columns.Add("Discord", 140);
+            lvProbeDiscord.Columns.Add("Ping", 82);
+            lvProbeDiscord.Columns.Add("Статус", 190);
+            Theme.ConfigureThemedListView(lvProbeDiscord);
+            lvProbeDiscord.MouseMove += OnProbeListMouseMove;
+            lvProbeDiscord.MouseLeave += delegate { CloseProbeDetailPopup(); };
+            inputControls.Add(lvProbeDiscord);
 
-            Panel sparkWrap = new Panel { Dock = DockStyle.Top, Height = 124, Padding = new Padding(0, 10, 0, 0), BackColor = Color.Transparent };
+            lvProbeYouTube = new ListView
+            {
+                View = View.Details,
+                FullRowSelect = true,
+                MultiSelect = false,
+                ShowGroups = false,
+                BorderStyle = BorderStyle.FixedSingle,
+                HeaderStyle = ColumnHeaderStyle.Nonclickable
+            };
+            lvProbeYouTube.Columns.Add("YouTube", 140);
+            lvProbeYouTube.Columns.Add("Ping", 82);
+            lvProbeYouTube.Columns.Add("Статус", 190);
+            Theme.ConfigureThemedListView(lvProbeYouTube);
+            lvProbeYouTube.MouseMove += OnProbeListMouseMove;
+            lvProbeYouTube.MouseLeave += delegate { CloseProbeDetailPopup(); };
+            inputControls.Add(lvProbeYouTube);
+
+            pnlBaseNetBar = new BaseNetHeaderPanel { Cursor = Cursors.Hand };
+            pnlBaseNetBar.Paint += PaintBaseNetBar;
+            pnlBaseNetBar.MouseEnter += delegate { baseNetHovered = true; pnlBaseNetBar.Invalidate(); };
+            pnlBaseNetBar.MouseLeave += delegate { baseNetHovered = false; pnlBaseNetBar.Invalidate(); };
+            pnlBaseNetBar.Click += delegate
+            {
+                baseNetExpanded = !baseNetExpanded;
+                UpdateProbeAreaLayout();
+                pnlBaseNetBar.Invalidate();
+            };
+
+            lvProbeBase = new ListView
+            {
+                View = View.Details,
+                FullRowSelect = true,
+                MultiSelect = false,
+                ShowGroups = false,
+                Visible = false,
+                BorderStyle = BorderStyle.FixedSingle,
+                HeaderStyle = ColumnHeaderStyle.Nonclickable
+            };
+            lvProbeBase.Columns.Add("Сервис", 165);
+            lvProbeBase.Columns.Add("Группа", 145);
+            lvProbeBase.Columns.Add("Ping", 110);
+            lvProbeBase.Columns.Add("Статус", 200);
+            Theme.ConfigureThemedListView(lvProbeBase);
+            lvProbeBase.MouseMove += OnProbeListMouseMove;
+            lvProbeBase.MouseLeave += delegate { CloseProbeDetailPopup(); };
+            inputControls.Add(lvProbeBase);
+
+            probeArea.Controls.Add(lvProbeDiscord);
+            probeArea.Controls.Add(lvProbeYouTube);
+            probeArea.Controls.Add(pnlBaseNetBar);
+            probeArea.Controls.Add(lvProbeBase);
+            probeArea.Resize += delegate { UpdateProbeAreaLayout(); };
+            UpdateProbeAreaLayout();
+
+            Panel sparkWrap = new Panel { Dock = DockStyle.Top, Height = 114, Padding = new Padding(0, 8, 0, 0), BackColor = Color.Transparent };
             sparkline = new PingSparklineControl { Dock = DockStyle.Fill };
             sparkWrap.Controls.Add(sparkline);
 
-            page.Controls.Add(probeWrap);
             page.Controls.Add(compareCard);
+            page.Controls.Add(probeArea);
             page.Controls.Add(sparkWrap);
             page.Controls.Add(topBar);
             return page;
@@ -160,26 +404,44 @@ namespace ZapretManager
 
         void BuildProbeList(IList<ProbeTarget> targets = null)
         {
-            if (targets == null) targets = NetworkProbe.AllTargets();
-            lvProbe.BeginUpdate();
-            lvProbe.Items.Clear();
-            lvProbe.Groups.Clear();
-            probeRowResults.Clear();
-            string lastGroup = null;
-            foreach (ProbeTarget t in targets)
+            if (targets == null)
             {
-                if (!string.Equals(lastGroup, t.Group, StringComparison.Ordinal))
-                {
-                    lastGroup = t.Group;
-                    ListViewItem hdr = new ListViewItem(new string[] { t.Group, "", "", "", "" });
-                    hdr.Tag = "__group__";
-                    lvProbe.Items.Add(hdr);
-                }
-                ListViewItem it = new ListViewItem(new string[] { t.Name, t.Address, "", "…", "" });
-                it.Tag = t;
-                lvProbe.Items.Add(it);
+                ProbeTarget dummyMedia, dummyVoice;
+                targets = BuildDisplayProbeTargets(NetworkProbe.AllTargets(), out dummyMedia, out dummyVoice);
             }
-            lvProbe.EndUpdate();
+
+            lvProbeDiscord.BeginUpdate();
+            lvProbeYouTube.BeginUpdate();
+            lvProbeBase.BeginUpdate();
+            try
+            {
+                lvProbeDiscord.Items.Clear();
+                lvProbeYouTube.Items.Clear();
+                lvProbeBase.Items.Clear();
+                probeRowResults.Clear();
+
+                foreach (ProbeTarget t in targets)
+                {
+                    ListView dst = TargetListViewFor(t);
+                    ListViewItem it = dst == lvProbeBase
+                        ? new ListViewItem(new string[] { FriendlyProbeName(t), t.Group ?? "", "…", "" })
+                        : new ListViewItem(new string[] { FriendlyProbeName(t), "…", "" });
+                    it.Tag = t;
+                    dst.Items.Add(it);
+                }
+            }
+            finally
+            {
+                lvProbeDiscord.EndUpdate();
+                lvProbeYouTube.EndUpdate();
+                lvProbeBase.EndUpdate();
+            }
+
+            baseNetTotal = lvProbeBase.Items.Count;
+            baseNetOk = 0;
+            baseNetDone = 0;
+            baseNetTested = false;
+            if (pnlBaseNetBar != null) pnlBaseNetBar.Invalidate();
         }
 
         void StartProbe()
@@ -189,45 +451,17 @@ namespace ZapretManager
             if (httpTargets.Count == 0) return;
 
             DiscordVoiceEndpointInfo voiceEp = SmartWatchdog.FindRecentDiscordVoiceEndpoint();
-            ProbeTarget mediaWsTarget = new ProbeTarget
-            {
-                Name = "DiscordMediaWS",
-                Address = voiceEp.HasMediaWss ? voiceEp.MediaWssUrl : "wss://gateway.discord.gg/?v=10&encoding=json",
-                Group = "Discord"
-            };
-            ProbeTarget voiceUdpTarget = new ProbeTarget
-            {
-                Name = "DiscordVoiceUDP",
-                Address = voiceEp.HasVoiceUdp
-                    ? ("UDP:" + voiceEp.VoiceIp + ":" + voiceEp.VoicePort)
-                    : "STUN:stun.l.google.com:19302",
-                Group = "Discord"
-            };
-
-            List<ProbeTarget> displayTargets = new List<ProbeTarget>(httpTargets.Count + 2);
-            int lastDiscordIdx = -1;
-            foreach (ProbeTarget t in httpTargets)
-            {
-                displayTargets.Add(t);
-                if (t.Group != null && t.Group.StartsWith("Discord", StringComparison.OrdinalIgnoreCase))
-                    lastDiscordIdx = displayTargets.Count - 1;
-            }
-            if (lastDiscordIdx >= 0)
-            {
-                displayTargets.Insert(lastDiscordIdx + 1, voiceUdpTarget);
-                displayTargets.Insert(lastDiscordIdx + 1, mediaWsTarget);
-            }
-            else
-            {
-                displayTargets.Add(mediaWsTarget);
-                displayTargets.Add(voiceUdpTarget);
-            }
+            ProbeTarget mediaWsTarget, voiceUdpTarget;
+            List<ProbeTarget> displayTargets = BuildDisplayProbeTargets(httpTargets, out mediaWsTarget, out voiceUdpTarget);
 
             BuildProbeList(displayTargets);
             probeCts = new CancellationTokenSource();
             CancellationToken token = probeCts.Token;
             btnProbeRun.Enabled = false;
             btnProbeCancel.Enabled = true;
+            lblProbeSummary.Text = "Проверка… 0 / " + displayTargets.Count;
+            lblProbeSummary.ForeColor = Theme.Current.TextPrimary;
+            if (pnlBaseNetBar != null) pnlBaseNetBar.Invalidate();
             lblProbeSummary.Text = "Проверка… 0 / " + displayTargets.Count;
             lblProbeSummary.ForeColor = Theme.Current.TextPrimary;
 
@@ -347,7 +581,19 @@ namespace ZapretManager
             string low = d.ToLowerInvariant();
             title = d;
 
-            if (low.Contains("200"))
+            if (low.Contains("видео ok"))
+                body = "Потоковый узел googlevideo.com успешно отдал тестовый фрагмент (64 КБ) — воспроизведение видео работает.";
+            else if (low.Contains("видео оборв") || low.Contains("видео завис"))
+                body = "Загрузка видеопотока с googlevideo.com оборвалась или зависла — возможна DPI-блокировка по размеру потока. Попробуйте другую стратегию или параметр YouTube WS.";
+            else if (low.Contains("media ws"))
+                body = "Сигнальный голосовой WebSocket Discord (*.discord.media) успешно открыт и получил Hello — текстовые и голосовые каналы подключаются.";
+            else if (low.Contains("gateway ws"))
+                body = "Основной шлюз Discord (wss://gateway.discord.gg) ответил корректно.";
+            else if (low.Contains("голос udp"))
+                body = "Реальная проверка голосового сервера Discord 74-байтным UDP-пакетом IP Discovery. 3/3 — пакеты доходят без потерь; 0/3 или частичная потеря — причина высокого пинга (5000 мс) в голосовом канале.";
+            else if (low.Contains("stun"))
+                body = "Запасная проверка UDP через Google STUN (используется только если локальный лог Discord ещё не содержит адресов голосового сервера).";
+            else if (low.Contains("200"))
                 body = "Сервер ответил успешно (200 OK). Соединение проходит свободно, блокировок нет.";
             else if (low.Contains("204"))
                 body = "Сервер ответил успешно (204 No Content). Для служебных адресов проверки подключения это нормальный рабочий ответ.";
@@ -395,33 +641,27 @@ namespace ZapretManager
 
         void OnProbeListMouseMove(object sender, MouseEventArgs e)
         {
-            if (lvProbe == null || lvProbe.IsDisposed) return;
-            ListViewHitTestInfo hit = lvProbe.HitTest(e.Location);
-            if (hit.Item == null || hit.SubItem == null || hit.Item.SubItems.Count < 5)
+            ListView lv = sender as ListView;
+            if (lv == null || lv.IsDisposed) return;
+            ListViewHitTestInfo hit = lv.HitTest(e.Location);
+            if (hit.Item == null)
             {
                 CloseProbeDetailPopup();
-            CloseCompareDetailPopup();
+                CloseCompareDetailPopup();
                 return;
             }
 
-            bool isPingCol = hit.SubItem == hit.Item.SubItems[3];
-            bool isDetailCol = hit.SubItem == hit.Item.SubItems[4];
-            if (!isPingCol && !isDetailCol)
+            ProbeTarget target = hit.Item.Tag as ProbeTarget;
+            if (target == null)
             {
                 CloseProbeDetailPopup();
-            CloseCompareDetailPopup();
+                CloseCompareDetailPopup();
                 return;
             }
 
-            string cellText = (hit.SubItem.Text ?? "").Trim();
-            if (cellText.Length == 0 || cellText == "…" || cellText == "—")
-            {
-                CloseProbeDetailPopup();
-            CloseCompareDetailPopup();
-                return;
-            }
-
-            string key = (isPingCol ? "P|" : "D|") + hit.Item.Text + "|" + cellText;
+            ProbeResult pr;
+            probeRowResults.TryGetValue(hit.Item, out pr);
+            string key = lv.GetHashCode() + "|" + target.Name + "|" + (pr != null ? (pr.Detail + "|" + pr.Ip + "|" + pr.HttpMs + "|" + pr.PingMs) : "pending");
             if (probeDetailLastKey == key && probeDetailPopup != null && !probeDetailPopup.IsDisposed)
                 return;
 
@@ -429,35 +669,52 @@ namespace ZapretManager
             CloseCompareDetailPopup();
             probeDetailLastKey = key;
 
-            string title, body;
-            if (isPingCol)
+            string friendly = FriendlyProbeName(target);
+            string title = string.Equals(friendly, target.Name, StringComparison.OrdinalIgnoreCase)
+                ? target.Name
+                : (friendly + " (" + target.Name + ")");
+
+            StringBuilder sb = new StringBuilder();
+            sb.Append("• Адрес: ").Append(target.Address).Append('\n');
+            sb.Append("• IP: ").Append(pr != null && !string.IsNullOrEmpty(pr.Ip) ? pr.Ip : "не определён").Append('\n');
+
+            if (pr == null)
             {
-                ProbeResult pr;
-                probeRowResults.TryGetValue(hit.Item, out pr);
-                string icmpStr = (pr != null && pr.PingOk) ? (pr.PingMs + " мс") : "нет ответа";
-                string httpStr = (pr != null && pr.Target != null && pr.Target.PingOnly)
-                    ? "не проверяется (только ICMP)"
-                    : ((pr != null && pr.HttpOk) ? (pr.HttpMs + " мс") : "нет ответа");
-                title = hit.Item.Text + " — Ping (ICMP / HTTPS)";
-                body = "Формат: первое число — ICMP, второе — HTTPS.\n" +
-                       "• ICMP Ping: " + icmpStr + " (базовый сетевой отклик; при работе через TUN/VPN/Xray часто равен 0–1 мс).\n" +
-                       "• HTTPS: " + httpStr + " (реальная задержка открытия защищённого соединения через обход).";
+                sb.Append("• Статус: ещё не проверялся");
             }
             else
             {
-                ExplainProbeDetail(cellText, out title, out body);
-                title = hit.Item.Text + " — " + title;
+                if (target.Name == "DiscordVoiceUDP" || target.Name == "DiscordMediaWS")
+                {
+                    sb.Append("• Задержка: ").Append(pr.HttpMs >= 0 ? (pr.HttpMs + " мс") : "нет ответа");
+                }
+                else if (target.PingOnly)
+                {
+                    sb.Append("• ICMP Ping: ").Append(pr.PingOk ? (pr.PingMs + " мс") : "нет ответа");
+                }
+                else
+                {
+                    sb.Append("• Ping: ICMP ").Append(pr.PingOk ? (pr.PingMs + " мс") : "нет")
+                      .Append(" / HTTPS ").Append(pr.HttpOk ? (pr.HttpMs + " мс") : "нет");
+                }
+
+                if (!string.IsNullOrEmpty(pr.Detail))
+                {
+                    string detTitle, detBody;
+                    ExplainProbeDetail(pr.Detail, out detTitle, out detBody);
+                    sb.Append("\n• Статус: ").Append(pr.Detail).Append("\n\n").Append(detBody);
+                }
             }
 
-            probeDetailPopup = new HelpTooltipPopup(title, body);
+            probeDetailPopup = new HelpTooltipPopup(title, sb.ToString());
 
-            Rectangle cell = hit.SubItem.Bounds;
-            Point pt = lvProbe.PointToScreen(new Point(cell.Left, cell.Bottom + 4));
-            Rectangle wa = Screen.FromControl(lvProbe).WorkingArea;
+            Rectangle rowRect = hit.Item.Bounds;
+            Point pt = lv.PointToScreen(new Point(Math.Max(0, rowRect.Left + 8), rowRect.Bottom + 4));
+            Rectangle wa = Screen.FromControl(lv).WorkingArea;
             int x = Math.Max(wa.Left + 8, Math.Min(pt.X, wa.Right - probeDetailPopup.Width - 8));
             int y = pt.Y;
             if (y + probeDetailPopup.Height > wa.Bottom - 8)
-                y = lvProbe.PointToScreen(new Point(cell.Left, cell.Top)).Y - probeDetailPopup.Height - 4;
+                y = lv.PointToScreen(new Point(rowRect.Left, rowRect.Top)).Y - probeDetailPopup.Height - 4;
             if (y < wa.Top + 8) y = wa.Top + 8;
 
             probeDetailPopup.ShowNoActivateAt(new Point(x, y));
@@ -519,11 +776,36 @@ namespace ZapretManager
             return r.Target != null && (r.Target.PingOnly ? r.PingOk : r.HttpOk);
         }
 
+        void UpdateBaseNetStats()
+        {
+            if (lvProbeBase == null || lvProbeBase.IsDisposed) return;
+            int tot = lvProbeBase.Items.Count;
+            int done = 0;
+            int ok = 0;
+            foreach (ListViewItem it in lvProbeBase.Items)
+            {
+                ProbeResult pr;
+                if (probeRowResults.TryGetValue(it, out pr) && pr != null)
+                {
+                    done++;
+                    if (ProbeReachable(pr)) ok++;
+                }
+            }
+            baseNetTotal = tot;
+            baseNetDone = done;
+            baseNetOk = ok;
+            if (done > 0) baseNetTested = true;
+            if (pnlBaseNetBar != null && !pnlBaseNetBar.IsDisposed) pnlBaseNetBar.Invalidate();
+        }
+
         void ApplyProbeResult(ProbeResult r)
         {
             if (r == null || r.Target == null) return;
+            ListView targetLv = TargetListViewFor(r.Target);
+            if (targetLv == null || targetLv.IsDisposed) return;
+
             ListViewItem it = null;
-            foreach (ListViewItem i in lvProbe.Items)
+            foreach (ListViewItem i in targetLv.Items)
             {
                 if (ReferenceEquals(i.Tag, r.Target)) { it = i; break; }
                 ProbeTarget t = i.Tag as ProbeTarget;
@@ -535,15 +817,27 @@ namespace ZapretManager
                 }
             }
             if (it == null) return;
+
             probeRowResults[it] = r;
-            it.SubItems[2].Text = r.Ip ?? "";
-            it.SubItems[3].Text = FormatCombinedPing(r);
-            it.SubItems[4].Text = r.Detail ?? "";
+            if (targetLv == lvProbeBase)
+            {
+                it.SubItems[2].Text = FormatCombinedPing(r);
+                it.SubItems[3].Text = r.Detail ?? "";
+            }
+            else
+            {
+                it.SubItems[1].Text = FormatCombinedPing(r);
+                it.SubItems[2].Text = r.Detail ?? "";
+            }
+
             bool good = ProbeReachable(r);
             bool partialVoice = !good
                 && string.Equals(r.Target.Name, "DiscordVoiceUDP", StringComparison.OrdinalIgnoreCase)
                 && r.HttpMs >= 0;
             it.ForeColor = good ? Theme.Current.Success : (partialVoice ? Theme.Current.Warning : Theme.Current.Danger);
+
+            if (targetLv == lvProbeBase)
+                UpdateBaseNetStats();
         }
 
         void EndProbe(
@@ -558,6 +852,7 @@ namespace ZapretManager
             if (all == null)
             {
                 lblProbeSummary.Text = "Проверка прервана";
+                UpdateBaseNetStats();
                 return;
             }
 
@@ -640,10 +935,15 @@ namespace ZapretManager
             if (sparkline != null) sparkline.AddSample(lastDiscordMs, lastDiscordOk, lastYouTubeMs, lastYouTubeOk);
 
             ThemePalette p = Theme.Current;
-            lblProbeSummary.Text = string.Format("Доступно: {0}/{1}   •   Discord: {2}/{3}   •   YouTube/Google: {4}/{5}",
-                ok, all.Count, okDiscord, nDiscord, okGoogle, nGoogle);
+            lblProbeSummary.Text = string.Format("Доступно: {0}/{1}   •   Discord: {2}/{3}   •   YouTube: {4}/{5}",
+                ok, all.Count, okDiscord, nDiscord, okYouTube, nYouTube);
             lblProbeSummary.ForeColor = ok == all.Count ? p.Success : (ok == 0 ? p.Danger : p.Warning);
-            if (lvProbe != null) lvProbe.Invalidate();
+            baseNetTested = true;
+            UpdateBaseNetStats();
+            if (lvProbeDiscord != null) lvProbeDiscord.Invalidate();
+            if (lvProbeYouTube != null) lvProbeYouTube.Invalidate();
+            if (lvProbeBase != null) lvProbeBase.Invalidate();
+            if (pnlBaseNetBar != null) pnlBaseNetBar.Invalidate();
 
             DateTime now = DateTime.Now;
             if (chkProbeAuto.Checked && lastProbeTotal > 0)
