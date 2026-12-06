@@ -1337,11 +1337,12 @@ namespace ZapretManager
             }
         }
 
-        void ShowFromTray()
+        internal void ShowFromTray()
         {
             Show();
             ShowInTaskbar = true;
             WindowState = FormWindowState.Normal;
+            BringToFront();
             Activate();
             if (Theme.Current.HasParticles)
             {

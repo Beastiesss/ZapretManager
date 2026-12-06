@@ -6,6 +6,9 @@ namespace ZapretManager
 {
     internal static class Program
     {
+        const string SingleInstanceMutexName = "Local\\ZapretManager_SingleInstance_v2";
+        const string WakeupEventName = "Local\\ZapretManager_WakeupEvent_v2";
+
         [STAThread]
         private static void Main(string[] args)
         {
@@ -17,47 +20,96 @@ namespace ZapretManager
                 return;
             }
 
-            Application.EnableVisualStyles();
-            Application.SetCompatibleTextRenderingDefault(false);
-            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
-            Application.ThreadException += delegate(object sender, ThreadExceptionEventArgs e)
+            bool createdNew;
+            using (Mutex singleInstanceMutex = new Mutex(true, SingleInstanceMutexName, out createdNew))
             {
-                Log.Write("Ошибка интерфейса: " + e.Exception.Message, LogKind.Err);
-            };
-            AppDomain.CurrentDomain.UnhandledException += delegate(object sender, UnhandledExceptionEventArgs e)
-            {
-                Exception ex = e.ExceptionObject as Exception;
-                Log.Write("Критическая ошибка: " + (ex != null ? ex.ToString() : Convert.ToString(e.ExceptionObject)), LogKind.Err);
-            };
-            Log.Write("Старт процесса, аргументы: [" + string.Join(" ", args) + "]", LogKind.Info);
-            try
-            {
-                Theme.LoadSaved();
-                bool startInTray = Array.IndexOf(args, "--tray") >= 0;
-                bool runAutoSelect = false;
-
-                if (!startInTray && Theme.IsFirstRun())
+                if (!createdNew)
                 {
-                    using (FirstRunWizard wiz = new FirstRunWizard(Zapret.HasActiveVersion))
+                    try
                     {
-                        if (wiz.ShowDialog() == DialogResult.OK)
-                            runAutoSelect = wiz.RunSmartAutoSelect;
-                        else
-                            Theme.MarkFirstRunCompleted();
+                        EventWaitHandle existingWake;
+                        if (EventWaitHandle.TryOpenExisting(WakeupEventName, out existingWake))
+                        {
+                            using (existingWake)
+                                existingWake.Set();
+                        }
                     }
+                    catch { }
+                    return;
                 }
 
-                MainForm form = new MainForm(args, runAutoSelect);
-                if (startInTray)
-                    form.HideToTray();
-                Application.Run(form);
-                Log.Write("Процесс завершён нормально.", LogKind.Info);
-            }
-            catch (Exception ex)
-            {
-                Log.Write("Окно не создано: " + ex, LogKind.Err);
-                MessageBox.Show("Не удалось запустить Zapret Manager:\n\n" + ex.Message +
-                    "\n\nПодробности: " + Zapret.LogFile, "Zapret Manager", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+                Application.ThreadException += delegate(object sender, ThreadExceptionEventArgs e)
+                {
+                    Log.Write("Ошибка интерфейса: " + e.Exception.Message, LogKind.Err);
+                };
+                AppDomain.CurrentDomain.UnhandledException += delegate(object sender, UnhandledExceptionEventArgs e)
+                {
+                    Exception ex = e.ExceptionObject as Exception;
+                    Log.Write("Критическая ошибка: " + (ex != null ? ex.ToString() : Convert.ToString(e.ExceptionObject)), LogKind.Err);
+                };
+                Log.Write("Старт процесса, аргументы: [" + string.Join(" ", args) + "]", LogKind.Info);
+
+                EventWaitHandle wakeEvent = null;
+                RegisteredWaitHandle wakeReg = null;
+                try
+                {
+                    Theme.LoadSaved();
+                    bool startInTray = Array.IndexOf(args, "--tray") >= 0;
+                    bool runAutoSelect = false;
+
+                    if (!startInTray && Theme.IsFirstRun())
+                    {
+                        using (FirstRunWizard wiz = new FirstRunWizard(Zapret.HasActiveVersion))
+                        {
+                            if (wiz.ShowDialog() == DialogResult.OK)
+                                runAutoSelect = wiz.RunSmartAutoSelect;
+                            else
+                                Theme.MarkFirstRunCompleted();
+                        }
+                    }
+
+                    MainForm form = new MainForm(args, runAutoSelect);
+                    try
+                    {
+                        wakeEvent = new EventWaitHandle(false, EventResetMode.AutoReset, WakeupEventName);
+                        wakeReg = ThreadPool.RegisterWaitForSingleObject(
+                            wakeEvent,
+                            delegate(object state, bool timedOut)
+                            {
+                                if (timedOut || form.IsDisposed) return;
+                                try
+                                {
+                                    if (form.IsHandleCreated)
+                                        form.BeginInvoke(new Action(form.ShowFromTray));
+                                }
+                                catch { }
+                            },
+                            null,
+                            -1,
+                            false);
+                    }
+                    catch { }
+
+                    if (startInTray)
+                        form.HideToTray();
+                    Application.Run(form);
+                    Log.Write("Процесс завершён нормально.", LogKind.Info);
+                }
+                catch (Exception ex)
+                {
+                    Log.Write("Окно не создано: " + ex, LogKind.Err);
+                    MessageBox.Show("Не удалось запустить Zapret Manager:\n\n" + ex.Message +
+                        "\n\nПодробности: " + Zapret.LogFile, "Zapret Manager", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+                finally
+                {
+                    try { if (wakeReg != null) wakeReg.Unregister(null); } catch { }
+                    try { if (wakeEvent != null) wakeEvent.Dispose(); } catch { }
+                    try { singleInstanceMutex.ReleaseMutex(); } catch { }
+                }
             }
         }
     }
