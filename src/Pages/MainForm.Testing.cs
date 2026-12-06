@@ -725,11 +725,7 @@ namespace ZapretManager
                 }
                 finally
                 {
-                    if (testProc != null)
-                    {
-                        try { if (!testProc.HasExited) testProc.Kill(); } catch { }
-                        finally { testProc.Dispose(); }
-                    }
+                    Zapret.UnregisterAndKillIsolatedTestProcess(testProc);
                 }
             }
 
@@ -797,11 +793,8 @@ namespace ZapretManager
                         }
                         catch (IsolatedPortExhaustedException)
                         {
-                            if (testProc != null)
-                            {
-                                try { if (!testProc.HasExited) testProc.Kill(); } catch { }
-                                finally { testProc.Dispose(); testProc = null; }
-                            }
+                            Zapret.UnregisterAndKillIsolatedTestProcess(testProc);
+                            testProc = null;
                             int oldStart = portSlot.Start;
                             var next = NetworkProbe.FindFreePortRange(BlockSize, oldStart + BlockSize, minFree, excludeStart: oldStart);
                             portSlot.Start = next.Start;

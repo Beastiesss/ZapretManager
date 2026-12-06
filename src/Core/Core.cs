@@ -555,6 +555,58 @@ namespace ZapretManager
             return args.Trim();
         }
 
+        static readonly object testProcGate = new object();
+        static readonly HashSet<int> activeTestPids = new HashSet<int>();
+        static bool testExitHooked;
+
+        static void RegisterTestPid(int pid)
+        {
+            lock (testProcGate)
+            {
+                if (!testExitHooked)
+                {
+                    testExitHooked = true;
+                    AppDomain.CurrentDomain.ProcessExit += delegate { KillAllIsolatedTestProcesses(); };
+                }
+                activeTestPids.Add(pid);
+            }
+        }
+
+        public static void UnregisterAndKillIsolatedTestProcess(Process proc)
+        {
+            if (proc == null) return;
+            int pid = -1;
+            try { pid = proc.Id; } catch { }
+            try { if (!proc.HasExited) proc.Kill(); } catch { }
+            finally { proc.Dispose(); }
+            if (pid > 0)
+            {
+                lock (testProcGate) activeTestPids.Remove(pid);
+            }
+        }
+
+        public static void KillAllIsolatedTestProcesses()
+        {
+            List<int> pids;
+            lock (testProcGate)
+            {
+                if (activeTestPids.Count == 0) return;
+                pids = new List<int>(activeTestPids);
+                activeTestPids.Clear();
+            }
+            foreach (int pid in pids)
+            {
+                try
+                {
+                    using (Process p = Process.GetProcessById(pid))
+                    {
+                        if (!p.HasExited) p.Kill();
+                    }
+                }
+                catch { }
+            }
+        }
+
         public static Process StartIsolatedTestProcess(string strategy, int portStart, int portEnd)
         {
             LoadUserLists();
@@ -591,7 +643,9 @@ namespace ZapretManager
             };
             try
             {
-                return Process.Start(psi);
+                Process proc = Process.Start(psi);
+                if (proc != null) RegisterTestPid(proc.Id);
+                return proc;
             }
             catch (Exception ex)
             {

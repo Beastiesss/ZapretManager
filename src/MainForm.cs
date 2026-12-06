@@ -1363,6 +1363,7 @@ namespace ZapretManager
             if (probeCts != null) probeCts.Cancel();
             if (compareCts != null) compareCts.Cancel();
             if (updateCts != null) updateCts.Cancel();
+            Zapret.KillAllIsolatedTestProcesses();
             if (particleOverlay != null) particleOverlay.Dispose();
             if (catOverlay != null) catOverlay.Dispose();
             CloseProbeDetailPopup();
