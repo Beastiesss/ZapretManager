@@ -159,7 +159,9 @@ namespace ZapretManager.Tests
         static void TestMainWinwsExclusionAndPortPool()
         {
             string filter = Zapret.GetMainWinwsExclusionFilter();
-            AssertTrue(filter.StartsWith("!((tcp", StringComparison.Ordinal), "exclusion filter starts with negated tcp group");
+            AssertTrue(filter.Contains("!tcp or"), "exclusion filter uses WinDivert atom negation for tcp");
+            AssertTrue(filter.Contains("!udp or"), "exclusion filter uses WinDivert atom negation for udp");
+            AssertTrue(!filter.Contains("!("), "exclusion filter must not use unsupported !(...) group negation");
             AssertTrue(filter.Contains(Zapret.IsolatedPortPoolStart.ToString()), "filter contains pool start");
             AssertTrue(filter.Contains(Zapret.IsolatedPortPoolEnd.ToString()), "filter contains pool end");
 

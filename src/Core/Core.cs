@@ -507,8 +507,8 @@ namespace ZapretManager
         public static string GetMainWinwsExclusionFilter()
         {
             return string.Format(
-                "!((tcp and ((tcp.SrcPort >= {0} and tcp.SrcPort <= {1}) or (tcp.DstPort >= {0} and tcp.DstPort <= {1}))) or " +
-                "(udp and ((udp.SrcPort >= {0} and udp.SrcPort <= {1}) or (udp.DstPort >= {0} and udp.DstPort <= {1}))))",
+                "(!tcp or ((tcp.SrcPort < {0} or tcp.SrcPort > {1}) and (tcp.DstPort < {0} or tcp.DstPort > {1}))) and " +
+                "(!udp or ((udp.SrcPort < {0} or udp.SrcPort > {1}) and (udp.DstPort < {0} or udp.DstPort > {1})))",
                 IsolatedPortPoolStart, IsolatedPortPoolEnd);
         }
 
@@ -523,7 +523,7 @@ namespace ZapretManager
                 if (Sys.Run(Sys.Exe("sc.exe"), "qc " + ServiceName, out qcOut, 5000) == 0 && !string.IsNullOrEmpty(qcOut))
                 {
                     if (qcOut.IndexOf("--wf-raw-filter", StringComparison.OrdinalIgnoreCase) >= 0
-                        && qcOut.IndexOf(IsolatedPortPoolStart.ToString(), StringComparison.Ordinal) >= 0)
+                        && qcOut.IndexOf("tcp.SrcPort < " + IsolatedPortPoolStart, StringComparison.Ordinal) >= 0)
                     {
                         mainBypassHasTestExclusion = true;
                         return true;
@@ -884,17 +884,23 @@ namespace ZapretManager
             try { Registry.SetValue(RegPath, RegValue, name, RegistryValueKind.String); }
             catch (Exception ex) { Log.Write("Не удалось записать имя стратегии в реестр: " + ex.Message, LogKind.Warn); }
             Settings.Set("LastStrategy", name);
-            mainBypassHasTestExclusion = IsV2;
 
             Sys.Run(Sys.Exe("sc.exe"), "start " + ServiceName, out o, 30000);
             if (WaitWinws(6000))
-                Log.Write("Служба zapret установлена и запущена (автозапуск при загрузке Windows включён).", LogKind.Ok);
-            else
             {
-                Log.Write("Служба создана, но winws.exe не запустился. " + o.Trim(), LogKind.Warn);
-                Log.Write("Запустите диагностику — возможен конфликт с VPN/антивирусом/другим обходом.", LogKind.Warn);
+                Thread.Sleep(700);
+                if (IsWinwsRunning())
+                {
+                    mainBypassHasTestExclusion = IsV2;
+                    Log.Write("Служба zapret установлена и запущена (автозапуск при загрузке Windows включён).", LogKind.Ok);
+                    return true;
+                }
             }
-            return true;
+
+            mainBypassHasTestExclusion = false;
+            Log.Write("Служба создана, но winws.exe не запустился. " + o.Trim(), LogKind.Err);
+            Log.Write("Запустите диагностику — возможен конфликт с VPN/антивирусом/другим обходом.", LogKind.Warn);
+            return false;
         }
 
         public static void RemoveServices()
@@ -942,6 +948,7 @@ namespace ZapretManager
             string args;
             try { args = BuildArgs(name, forService: false); }
             catch (Exception ex) { Log.Write("Не удалось разобрать " + name + ".bat: " + ex.Message, LogKind.Err); return false; }
+            Process startedProc = null;
             try
             {
                 ProcessStartInfo psi = new ProcessStartInfo(exePath, args);
@@ -949,26 +956,41 @@ namespace ZapretManager
                 psi.UseShellExecute = false;
                 psi.CreateNoWindow = true;
                 psi.WindowStyle = ProcessWindowStyle.Hidden;
-                Process.Start(psi);
+                startedProc = Process.Start(psi);
             }
             catch (Exception ex)
             {
+                if (startedProc != null) startedProc.Dispose();
                 Log.Write("Не удалось запустить " + WinwsExeName + ": " + ex.Message, LogKind.Err);
                 return false;
             }
-            Settings.Set("LastStrategy", name);
-            if (WaitWinws(4000))
+            try
             {
-                Thread.Sleep(700);
-                if (IsWinwsRunning())
+                Settings.Set("LastStrategy", name);
+                if (WaitWinws(4000))
                 {
-                    mainBypassHasTestExclusion = IsV2;
-                    Log.Write("Обход запущен.", LogKind.Ok);
-                    return true;
+                    Thread.Sleep(700);
+                    if (IsWinwsRunning())
+                    {
+                        mainBypassHasTestExclusion = IsV2;
+                        Log.Write("Обход запущен.", LogKind.Ok);
+                        return true;
+                    }
                 }
+                string exitInfo = "";
+                try
+                {
+                    if (startedProc != null && startedProc.HasExited)
+                        exitInfo = " (код " + startedProc.ExitCode + ")";
+                }
+                catch { }
+                Log.Write("winws.exe завершился сразу после запуска" + exitInfo + ". Проверьте диагностику (конфликты, VPN, антивирус).", LogKind.Err);
+                return false;
             }
-            Log.Write("winws.exe завершился сразу после запуска. Проверьте диагностику (конфликты, VPN, антивирус).", LogKind.Err);
-            return false;
+            finally
+            {
+                if (startedProc != null) startedProc.Dispose();
+            }
         }
 
         public static bool StartBypass(string name)
@@ -987,7 +1009,15 @@ namespace ZapretManager
                 Log.Write("Запуск службы zapret", LogKind.Head);
                 string o;
                 Sys.Run(Sys.Exe("net.exe"), "start " + ServiceName, out o, 30000);
-                if (WaitWinws(6000)) { Log.Write("Служба запущена.", LogKind.Ok); return true; }
+                if (WaitWinws(6000))
+                {
+                    Thread.Sleep(700);
+                    if (IsWinwsRunning())
+                    {
+                        Log.Write("Служба запущена.", LogKind.Ok);
+                        return true;
+                    }
+                }
                 Log.Write("Служба не запустила winws.exe. " + o.Trim(), LogKind.Err);
                 return false;
             }
