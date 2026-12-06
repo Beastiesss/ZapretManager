@@ -1627,6 +1627,7 @@ namespace ZapretManager
                             stab.DiscordMediaWsTested,
                             stab.DiscordMediaWsOk);
                         StrategyStats.RecordStability(strategy, stab.StabilityPct, stab.JitterMs, stab.AvgMs);
+                        UpdateStrategyInfo();
 
                         bool voiceAllGood = stab.DiscordVoiceUsedFallback
                             || (stab.DiscordVoiceUdpSent > 0 && stab.DiscordVoiceUdpReplies == stab.DiscordVoiceUdpSent);

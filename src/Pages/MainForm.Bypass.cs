@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Text;
 using System.Threading;
@@ -133,24 +134,41 @@ namespace ZapretManager
                 Text = "Стратегии обхода (general*.bat)",
                 Font = new Font("Segoe UI Semibold", 10f),
                 Dock = DockStyle.Top,
-                Height = 26
+                Height = 24
             });
+            pnlStratCols = new BaseNetHeaderPanel
+            {
+                Dock = DockStyle.Top,
+                Height = 20
+            };
+            pnlStratCols.Paint += OnPaintStrategyColsHeader;
             lblStrategyPath = RegisterSecondary(new Label
             {
                 Text = "",
                 Font = new Font("Segoe UI", 8.2f),
                 Dock = DockStyle.Bottom,
-                Height = 24,
-                TextAlign = ContentAlignment.BottomLeft
+                Height = 38,
+                Padding = new Padding(0, 4, 0, 0),
+                TextAlign = ContentAlignment.TopLeft
             });
             listStrategies = new ListBox
             {
                 Dock = DockStyle.Fill,
                 BorderStyle = BorderStyle.FixedSingle,
                 IntegralHeight = false,
-                Font = new Font("Segoe UI", 9.5f)
+                DrawMode = DrawMode.OwnerDrawFixed,
+                ItemHeight = 25,
+                Font = new Font("Segoe UI", 9f)
             };
             inputControls.Add(listStrategies);
+            listStrategies.DrawItem += OnDrawStrategyListItem;
+            listStrategies.MouseMove += OnStrategyListMouseMove;
+            listStrategies.MouseLeave += delegate { ClearStrategyListHover(); CloseBypassStrategyPopup(); };
+            listStrategies.SizeChanged += delegate
+            {
+                if (pnlStratCols != null) pnlStratCols.Invalidate();
+                listStrategies.Invalidate();
+            };
             listStrategies.SelectedIndexChanged += delegate { UpdateStrategyInfo(); };
             listStrategies.DoubleClick += delegate
             {
@@ -159,8 +177,9 @@ namespace ZapretManager
             };
 
             stratCard.Controls.Add(listStrategies);
-            stratCard.Controls.Add(lblStratHead);
             stratCard.Controls.Add(lblStrategyPath);
+            stratCard.Controls.Add(pnlStratCols);
+            stratCard.Controls.Add(lblStratHead);
 
             TableLayoutPanel rightCol = new TableLayoutPanel
             {
@@ -447,10 +466,320 @@ namespace ZapretManager
             return page;
         }
 
+        const int StratColDcW = 28;
+        const int StratColVoiceW = 42;
+        const int StratColYtW = 28;
+        const int StratColPingW = 48;
+        const int StratColStabW = 42;
+        const int StratColPadRight = 6;
+
+        static void ComputeStratColX(int rightEdge, out int xDc, out int xVoice, out int xYt, out int xPing, out int xStab)
+        {
+            xStab = rightEdge - StratColStabW;
+            xPing = xStab - StratColPingW;
+            xYt = xPing - StratColYtW;
+            xVoice = xYt - StratColVoiceW;
+            xDc = xVoice - StratColDcW;
+        }
+
+        void OnPaintStrategyColsHeader(object sender, PaintEventArgs e)
+        {
+            if (pnlStratCols == null || pnlStratCols.IsDisposed) return;
+            ThemePalette p = Theme.Current;
+            Graphics g = e.Graphics;
+            int w = pnlStratCols.Width;
+            int h = pnlStratCols.Height;
+            if (w <= 2 || h <= 2) return;
+
+            using (SolidBrush bg = new SolidBrush(p.BgSidebar))
+                g.FillRectangle(bg, 0, 0, w, h);
+            using (Pen borderPen = new Pen(p.Border))
+                g.DrawLine(borderPen, 0, h - 1, w - 1, h - 1);
+
+            int contentW = (listStrategies != null && !listStrategies.IsDisposed && listStrategies.ClientSize.Width > 0)
+                ? listStrategies.ClientSize.Width
+                : w;
+            int borderOffset = (listStrategies != null && listStrategies.IsHandleCreated) ? 1 : 0;
+            int rightEdge = Math.Max(200, contentW - StratColPadRight + borderOffset);
+            int xDc, xVoice, xYt, xPing, xStab;
+            ComputeStratColX(rightEdge, out xDc, out xVoice, out xYt, out xPing, out xStab);
+
+            using (Font hf = new Font("Segoe UI Semibold", 8.0f))
+            {
+                int nameW = Math.Max(40, xDc - 24);
+                TextRenderer.DrawText(g, "Конфиг", hf, new Rectangle(22, 0, nameW, h - 1), p.TextMuted,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+                TextRenderer.DrawText(g, "ДС", hf, new Rectangle(xDc, 0, StratColDcW, h - 1), p.TextMuted,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                TextRenderer.DrawText(g, "Голос", hf, new Rectangle(xVoice, 0, StratColVoiceW, h - 1), p.TextMuted,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                TextRenderer.DrawText(g, "ЮТ", hf, new Rectangle(xYt, 0, StratColYtW, h - 1), p.TextMuted,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                TextRenderer.DrawText(g, "Пинг", hf, new Rectangle(xPing, 0, StratColPingW, h - 1), p.TextMuted,
+                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
+                TextRenderer.DrawText(g, "Стаб.", hf, new Rectangle(xStab, 0, StratColStabW, h - 1), p.TextMuted,
+                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
+            }
+        }
+
+        void OnDrawStrategyListItem(object sender, DrawItemEventArgs e)
+        {
+            if (listStrategies == null || e.Index < 0 || e.Index >= listStrategies.Items.Count || e.Bounds.Width <= 0)
+                return;
+
+            string name = listStrategies.Items[e.Index] as string ?? "";
+            ThemePalette p = Theme.Current;
+            Graphics g = e.Graphics;
+            bool selected = (e.State & DrawItemState.Selected) != 0;
+            bool hovered = !selected && e.Index == hoveredStrategyIdx;
+
+            Color bg = selected ? p.BgSelected : (hovered ? p.BgHover : p.BgInput);
+            using (SolidBrush br = new SolidBrush(bg))
+                g.FillRectangle(br, e.Bounds);
+
+            if (selected)
+            {
+                using (SolidBrush acc = new SolidBrush(p.Accent))
+                    g.FillRectangle(acc, e.Bounds.Left, e.Bounds.Top, 3, e.Bounds.Height);
+            }
+
+            StrategyStatEntry st = StrategyStats.Get(name);
+            bool hasData = st != null && st.HasData;
+
+            int dotX = e.Bounds.Left + 9;
+            int dotY = e.Bounds.Top + (e.Bounds.Height - 7) / 2;
+            SmoothingMode prevSmooth = g.SmoothingMode;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            if (!hasData)
+            {
+                using (Pen pen = new Pen(p.TextMuted, 1.3f))
+                    g.DrawEllipse(pen, dotX, dotY, 7, 7);
+            }
+            else
+            {
+                using (SolidBrush dotBr = new SolidBrush(StrategyTierColor(st.PriorityTier, st.VoiceTested)))
+                    g.FillEllipse(dotBr, dotX, dotY, 7, 7);
+            }
+            g.SmoothingMode = prevSmooth;
+
+            int rightEdge = e.Bounds.Right - StratColPadRight;
+            int xDc, xVoice, xYt, xPing, xStab;
+            ComputeStratColX(rightEdge, out xDc, out xVoice, out xYt, out xPing, out xStab);
+
+            int nameX = e.Bounds.Left + 22;
+            int nameRight = hasData ? xDc : (rightEdge - 92);
+            int nameW = Math.Max(40, nameRight - nameX - 4);
+            Rectangle nameRect = new Rectangle(nameX, e.Bounds.Top, nameW, e.Bounds.Height);
+            Color nameCol = hasData ? p.TextPrimary : p.TextSecondary;
+            using (Font nf = new Font("Segoe UI", 9.0f, selected ? FontStyle.Bold : FontStyle.Regular))
+            {
+                TextRenderer.DrawText(g, name, nf, nameRect, nameCol,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            }
+
+            if (hasData)
+            {
+                using (Font mf = new Font("Segoe UI Semibold", 8.2f))
+                using (Font rf = new Font("Segoe UI", 8.2f))
+                {
+                    Color dcCol = st.DiscordWorking ? p.Success : p.Danger;
+                    TextRenderer.DrawText(g, st.DiscordWorking ? "OK" : "нет", mf,
+                        new Rectangle(xDc, e.Bounds.Top, StratColDcW, e.Bounds.Height), dcCol,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+
+                    Color voiceCol;
+                    if (st.VoicePerfect) voiceCol = p.Success;
+                    else if (st.VoiceWorking) voiceCol = p.Warning;
+                    else if (st.VoiceTested && !st.VoiceWorking) voiceCol = p.Danger;
+                    else if (st.VoiceUsedFallback && st.VoiceUdpSent > 0) voiceCol = st.VoiceUdpReplies > 0 ? p.Success : p.Danger;
+                    else voiceCol = p.TextMuted;
+
+                    TextRenderer.DrawText(g, st.FormatVoice(), mf,
+                        new Rectangle(xVoice, e.Bounds.Top, StratColVoiceW, e.Bounds.Height), voiceCol,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+
+                    Color ytCol = st.YouTubeWorking ? p.Success : p.Danger;
+                    TextRenderer.DrawText(g, st.YouTubeWorking ? "OK" : "нет", mf,
+                        new Rectangle(xYt, e.Bounds.Top, StratColYtW, e.Bounds.Height), ytCol,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+
+                    string pingTxt = st.AvgPingMs >= 0 ? (st.AvgPingMs + " мс") : "—";
+                    TextRenderer.DrawText(g, pingTxt, rf,
+                        new Rectangle(xPing, e.Bounds.Top, StratColPingW, e.Bounds.Height), p.TextSecondary,
+                        TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
+
+                    Color stabCol;
+                    if (st.StabilityPct < 0) stabCol = p.TextMuted;
+                    else if (st.StabilityPct >= 67) stabCol = p.Success;
+                    else if (st.StabilityPct >= 50) stabCol = p.Warning;
+                    else stabCol = p.Danger;
+
+                    string stabTxt = st.StabilityPct >= 0 ? (st.StabilityPct + "%") : "—";
+                    TextRenderer.DrawText(g, stabTxt, mf,
+                        new Rectangle(xStab, e.Bounds.Top, StratColStabW, e.Bounds.Height), stabCol,
+                        TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
+                }
+            }
+            else
+            {
+                using (Font uf = new Font("Segoe UI", 8.0f))
+                {
+                    TextRenderer.DrawText(g, "не проверен", uf,
+                        new Rectangle(rightEdge - 90, e.Bounds.Top, 90, e.Bounds.Height), p.TextMuted,
+                        TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
+                }
+            }
+        }
+
+        void ClearStrategyListHover()
+        {
+            int prev = hoveredStrategyIdx;
+            if (prev < 0) return;
+            hoveredStrategyIdx = -1;
+            if (listStrategies != null && !listStrategies.IsDisposed && prev < listStrategies.Items.Count)
+            {
+                try { listStrategies.Invalidate(listStrategies.GetItemRectangle(prev)); } catch { }
+            }
+        }
+
+        void CloseBypassStrategyPopup()
+        {
+            bypassStrategyPopupKey = null;
+            if (bypassStrategyPopup != null)
+            {
+                try { bypassStrategyPopup.Close(); bypassStrategyPopup.Dispose(); } catch { }
+                bypassStrategyPopup = null;
+            }
+        }
+
+        void OnStrategyListMouseMove(object sender, MouseEventArgs e)
+        {
+            if (listStrategies == null || listStrategies.IsDisposed) return;
+            int idx = listStrategies.IndexFromPoint(e.Location);
+            if (idx < 0 || idx >= listStrategies.Items.Count)
+            {
+                ClearStrategyListHover();
+                CloseBypassStrategyPopup();
+                return;
+            }
+
+            Rectangle rowRect;
+            try { rowRect = listStrategies.GetItemRectangle(idx); }
+            catch
+            {
+                ClearStrategyListHover();
+                CloseBypassStrategyPopup();
+                return;
+            }
+            if (!rowRect.Contains(e.Location))
+            {
+                ClearStrategyListHover();
+                CloseBypassStrategyPopup();
+                return;
+            }
+
+            if (idx != hoveredStrategyIdx)
+            {
+                int prev = hoveredStrategyIdx;
+                hoveredStrategyIdx = idx;
+                if (prev >= 0 && prev < listStrategies.Items.Count)
+                {
+                    try { listStrategies.Invalidate(listStrategies.GetItemRectangle(prev)); } catch { }
+                }
+                listStrategies.Invalidate(rowRect);
+            }
+
+            string name = listStrategies.Items[idx] as string;
+            if (string.IsNullOrEmpty(name))
+            {
+                CloseBypassStrategyPopup();
+                return;
+            }
+
+            StrategyStatEntry st = StrategyStats.Get(name);
+            string key = name + "|" + (st != null ? (st.TestedAt.Ticks + "|" + st.StabilityPct + "|" + st.VoiceUdpReplies + "|" + st.TotalOk) : "untested");
+            if (bypassStrategyPopupKey == key && bypassStrategyPopup != null && !bypassStrategyPopup.IsDisposed)
+                return;
+
+            CloseBypassStrategyPopup();
+            bypassStrategyPopupKey = key;
+
+            StringBuilder sb = new StringBuilder();
+            if (st != null && st.HasData)
+            {
+                sb.Append("• Discord: ").Append(st.DiscordWorking ? "OK" : "нет")
+                  .Append(" (").Append(st.DiscordOk).Append('/').Append(st.DiscordTotal).Append(")\n");
+
+                if (st.VoiceTested)
+                {
+                    sb.Append("• Голос UDP: ").Append(st.FormatVoice());
+                    if (st.VoiceUdpMs >= 0) sb.Append(" (").Append(st.VoiceUdpMs).Append(" мс)");
+                    sb.Append('\n');
+                }
+                else
+                {
+                    sb.Append("• Голос UDP: ").Append(st.FormatVoice()).Append('\n');
+                }
+
+                if (st.MediaWsTested)
+                    sb.Append("• Media WS: ").Append(st.MediaWsOk ? "OK" : "сбой").Append('\n');
+
+                sb.Append("• YouTube: ").Append(st.YouTubeWorking ? "OK" : "нет")
+                  .Append(" (").Append(st.YouTubeOk).Append('/').Append(st.YouTubeTotal).Append(')');
+                if (st.YouTubeVideoTested)
+                    sb.Append(st.YouTubeVideoOk ? " — видео OK" : " — видео недоступно");
+                sb.Append('\n');
+
+                sb.Append("• Средний пинг: ").Append(st.AvgPingMs >= 0 ? st.AvgPingMs + " мс" : "—").Append('\n');
+                sb.Append("• Стабильность: ").Append(st.FormatStability()).Append('\n');
+                sb.Append("• Проверено: ").Append(st.TestedAt.ToString("dd.MM HH:mm"));
+
+                List<ProbeResult> details = null;
+                lock (compareRowDetails)
+                {
+                    compareRowDetails.TryGetValue(name, out details);
+                }
+                if (details != null && details.Count > 0)
+                {
+                    sb.Append("\n\nСерверы:");
+                    foreach (ProbeResult r in details)
+                    {
+                        if (r == null || r.Target == null) continue;
+                        bool good = ProbeReachable(r);
+                        long ms = EffectivePingMs(r);
+                        sb.Append("\n• ").Append(FriendlyProbeName(r.Target)).Append(" — ");
+                        if (good)
+                            sb.Append(ms >= 0 ? (ms + " мс") : "OK");
+                        else
+                            sb.Append(string.IsNullOrWhiteSpace(r.Detail) ? "нет ответа" : r.Detail);
+                    }
+                }
+            }
+            else
+            {
+                sb.Append("Стратегия ещё не проверялась.\nНажмите «Автоподбор» или «Протестировать стратегии» на вкладке «Тестирование».");
+            }
+
+            bypassStrategyPopup = new HelpTooltipPopup(name, sb.ToString());
+
+            Point pt = listStrategies.PointToScreen(new Point(rowRect.Right + 6, rowRect.Top));
+            Rectangle wa = Screen.FromControl(listStrategies).WorkingArea;
+            int x = pt.X;
+            int y = pt.Y;
+            if (x + bypassStrategyPopup.Width > wa.Right - 8)
+                x = Math.Max(wa.Left + 8, Math.Min(listStrategies.PointToScreen(new Point(rowRect.Left + 12, rowRect.Top)).X, wa.Right - bypassStrategyPopup.Width - 8));
+            if (y + bypassStrategyPopup.Height > wa.Bottom - 8)
+                y = Math.Max(wa.Top + 8, wa.Bottom - bypassStrategyPopup.Height - 8);
+            if (y < wa.Top + 8) y = wa.Top + 8;
+
+            bypassStrategyPopup.ShowNoActivateAt(new Point(x, y));
+        }
+
         void RefreshStrategies()
         {
             string prev = listStrategies.SelectedItem as string ?? Settings.Get("LastStrategy", "");
             List<string> sorted = StrategyStats.SortStrategies(Zapret.Strategies());
+            hoveredStrategyIdx = -1;
             listStrategies.BeginUpdate();
             listStrategies.Items.Clear();
             foreach (string s in sorted) listStrategies.Items.Add(s);
@@ -459,10 +788,12 @@ namespace ZapretManager
             if (idx < 0 && listStrategies.Items.Count > 0) idx = 0;
             if (idx >= 0) listStrategies.SelectedIndex = idx;
             UpdateStrategyInfo();
+            if (pnlStratCols != null) pnlStratCols.Invalidate();
         }
 
         void UpdateStrategyInfo()
         {
+            if (lblStrategyPath == null || listStrategies == null) return;
             string s = listStrategies.SelectedItem as string;
             if (s == null)
             {
@@ -471,10 +802,28 @@ namespace ZapretManager
             }
             int totalKey = KeyTargets().Count;
             StrategyStatEntry st = StrategyStats.Get(s);
-            string summary = st != null && st.HasData
-                ? st.FormatSummary(totalKey)
-                : ("0/" + totalKey + "  •  —");
-            lblStrategyPath.Text = s + ".bat   •   " + summary;
+            if (st != null && st.HasData)
+            {
+                int tot = st.YouTubeTotal + st.DiscordTotal;
+                if (tot <= 0) tot = totalKey;
+                lblStrategyPath.Text = string.Format(
+                    "{0}.bat  •  ДС: {1}  •  Голос: {2}  •  YouTube: {3}\nСерверов: {4}/{5}  •  Пинг: {6}  •  Стаб.: {7}  •  {8}",
+                    s,
+                    st.DiscordWorking ? "OK" : "нет",
+                    st.FormatVoice(),
+                    st.YouTubeWorking ? "OK" : "нет",
+                    st.TotalOk,
+                    tot,
+                    st.AvgPingMs >= 0 ? (st.AvgPingMs + " мс") : "—",
+                    st.FormatStability(),
+                    st.TestedAt.ToString("dd.MM HH:mm"));
+            }
+            else
+            {
+                lblStrategyPath.Text = s + ".bat  •  ещё не проверялась\nЗапустите «Автоподбор» или «Тестирование» для оценки Discord, голоса и YouTube.";
+            }
+            listStrategies.Invalidate();
+            if (pnlStratCols != null) pnlStratCols.Invalidate();
         }
 
         void StartParameterTuning()

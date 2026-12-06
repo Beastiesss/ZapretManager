@@ -84,6 +84,10 @@ namespace ZapretManager
         Label lblHeroDetail;
         Button btnStart, btnStop, btnRestart, btnInstall, btnRemove, btnSmartSelect;
         ListBox listStrategies;
+        Panel pnlStratCols;
+        int hoveredStrategyIdx = -1;
+        HelpTooltipPopup bypassStrategyPopup;
+        string bypassStrategyPopupKey;
         Label lblStrategyPath;
         ComboBox cmbFakeDiscord, cmbFakeGame;
         Button btnApplyFakes, btnResetFakes;
@@ -745,6 +749,9 @@ namespace ZapretManager
         void SwitchPage(int index)
         {
             if (index < 0 || index >= navEntries.Count) return;
+            CloseProbeDetailPopup();
+            CloseCompareDetailPopup();
+            CloseBypassStrategyPopup();
             currentPageIndex = index;
             for (int i = 0; i < navEntries.Count; i++)
             {
@@ -762,6 +769,12 @@ namespace ZapretManager
             }
             UpdateNavStyles();
             UpdateLivePingSchedule();
+            if (index == 0)
+            {
+                if (listStrategies != null) listStrategies.Invalidate();
+                if (pnlStratCols != null) pnlStratCols.Invalidate();
+                UpdateStrategyInfo();
+            }
             if (index == 2) LoadUserListsIntoUi();
             if (index == 3) RefreshVersionsList();
             if (index == 4) { RefreshServiceDetails(); ScanConflictsAsync(showToast: false); }
@@ -929,6 +942,8 @@ namespace ZapretManager
             if (lvProbeYouTube != null) lvProbeYouTube.Invalidate();
             if (lvProbeBase != null) lvProbeBase.Invalidate();
             if (pnlBaseNetBar != null) pnlBaseNetBar.Invalidate();
+            if (listStrategies != null) listStrategies.Invalidate();
+            if (pnlStratCols != null) pnlStratCols.Invalidate();
             if (lvStrategies != null) lvStrategies.Invalidate();
             if (lvVersions != null) lvVersions.Invalidate();
             if (sparkline != null) sparkline.Invalidate();
@@ -1409,6 +1424,7 @@ namespace ZapretManager
             if (catOverlay != null) catOverlay.Dispose();
             CloseProbeDetailPopup();
             CloseCompareDetailPopup();
+            CloseBypassStrategyPopup();
             if (sidebarTip != null) { sidebarTip.Dispose(); sidebarTip = null; }
             if (navAnimTimer != null) navAnimTimer.Dispose();
             if (updateBadgeTimer != null) { updateBadgeTimer.Stop(); updateBadgeTimer.Dispose(); }
