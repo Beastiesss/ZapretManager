@@ -1018,7 +1018,7 @@ namespace ZapretManager
             string d = cmbFakeDiscord.SelectedItem as string;
             string g = cmbFakeGame.SelectedItem as string;
             if (d == null || g == null) return;
-            bool ok = Zapret.ApplyFake("ACTIVE_DISCORD_UDP.bin", d) & Zapret.ApplyFake("ACTIVE_GAME_UDP.bin", g);
+            bool ok = Zapret.ApplyFakePair("ACTIVE_DISCORD_UDP.bin", d, "ACTIVE_GAME_UDP.bin", g);
             if (ok)
             {
                 savedFakeDiscord = d;
@@ -1027,6 +1027,10 @@ namespace ZapretManager
                 FlashApplySuccess(btnApplyFakes);
                 Log.Write("Fake-файлы применены. Перезапустите обход.", LogKind.Info);
                 Notify("Fake-пакеты применены. Перезапустите обход для вступления в силу.", ToastKind.Success);
+            }
+            else
+            {
+                Notify("Не удалось применить Fake-пакеты — прежние файлы сохранены.", ToastKind.Warning);
             }
         }
 
@@ -1045,7 +1049,7 @@ namespace ZapretManager
 
             string d = cmbFakeDiscord.SelectedItem as string;
             string g = cmbFakeGame.SelectedItem as string;
-            if (d != null && g != null && (Zapret.ApplyFake("ACTIVE_DISCORD_UDP.bin", d) & Zapret.ApplyFake("ACTIVE_GAME_UDP.bin", g)))
+            if (d != null && g != null && Zapret.ApplyFakePair("ACTIVE_DISCORD_UDP.bin", d, "ACTIVE_GAME_UDP.bin", g))
             {
                 savedFakeDiscord = d;
                 savedFakeGame = g;

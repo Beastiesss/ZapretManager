@@ -1333,14 +1333,56 @@ namespace ZapretManager
             return null;
         }
 
-        public static bool ApplyFake(string activeFile, string fakeName)
+        public static bool AtomicCopyFile(string sourcePath, string destPath)
         {
+            if (string.IsNullOrEmpty(sourcePath) || string.IsNullOrEmpty(destPath) || !File.Exists(sourcePath))
+                return false;
+
+            string tempPath = destPath + ".tmp." + Guid.NewGuid().ToString("N");
             try
             {
-                string ap = Bin + activeFile;
-                string src = Bin + fakeName + ".bin";
-                if (File.Exists(ap)) File.Delete(ap);
-                File.Copy(src, ap, true);
+                File.Copy(sourcePath, tempPath, true);
+                File.Move(tempPath, destPath, true);
+                return true;
+            }
+            catch
+            {
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+                throw;
+            }
+        }
+
+        public static void AtomicWriteBytes(string destPath, byte[] data)
+        {
+            string tempPath = destPath + ".tmp." + Guid.NewGuid().ToString("N");
+            try
+            {
+                File.WriteAllBytes(tempPath, data);
+                File.Move(tempPath, destPath, true);
+            }
+            catch
+            {
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+                throw;
+            }
+        }
+
+        public static bool ApplyFake(string activeFile, string fakeName)
+        {
+            if (string.IsNullOrEmpty(Bin) || string.IsNullOrEmpty(activeFile) || string.IsNullOrEmpty(fakeName))
+                return false;
+
+            string ap = Bin + activeFile;
+            string src = Bin + fakeName + ".bin";
+            if (!File.Exists(src))
+            {
+                Log.Write("Не найден файл Fake-пакета: " + src, LogKind.Err);
+                return false;
+            }
+
+            try
+            {
+                AtomicCopyFile(src, ap);
                 Log.Write(activeFile + " ← " + fakeName + ".bin", LogKind.Ok);
                 return true;
             }
@@ -1349,6 +1391,85 @@ namespace ZapretManager
                 Log.Write("Не удалось заменить " + activeFile + ": " + ex.Message, LogKind.Err);
                 return false;
             }
+        }
+
+        public static bool ApplyFakePairInDir(
+            string dir,
+            string firstActiveFile,
+            string firstFakeName,
+            string secondActiveFile,
+            string secondFakeName)
+        {
+            if (string.IsNullOrEmpty(dir)
+                || string.IsNullOrEmpty(firstActiveFile)
+                || string.IsNullOrEmpty(firstFakeName)
+                || string.IsNullOrEmpty(secondActiveFile)
+                || string.IsNullOrEmpty(secondFakeName))
+                return false;
+
+            string firstSrc = Path.Combine(dir, firstFakeName + ".bin");
+            string secondSrc = Path.Combine(dir, secondFakeName + ".bin");
+            if (!File.Exists(firstSrc) || !File.Exists(secondSrc))
+            {
+                Log.Write("Не найден исходный Fake-файл для пакетной замены.", LogKind.Err);
+                return false;
+            }
+
+            string firstDest = Path.Combine(dir, firstActiveFile);
+            string secondDest = Path.Combine(dir, secondActiveFile);
+            bool firstExisted = File.Exists(firstDest);
+            byte[] firstBackup = null;
+            if (firstExisted)
+            {
+                try { firstBackup = File.ReadAllBytes(firstDest); }
+                catch (Exception ex)
+                {
+                    Log.Write("Не удалось прочитать резервную копию " + firstActiveFile + ": " + ex.Message, LogKind.Err);
+                    return false;
+                }
+            }
+
+            try
+            {
+                AtomicCopyFile(firstSrc, firstDest);
+            }
+            catch (Exception ex)
+            {
+                Log.Write("Не удалось заменить " + firstActiveFile + ": " + ex.Message, LogKind.Err);
+                return false;
+            }
+
+            try
+            {
+                AtomicCopyFile(secondSrc, secondDest);
+            }
+            catch (Exception ex)
+            {
+                try
+                {
+                    if (firstExisted && firstBackup != null)
+                        AtomicWriteBytes(firstDest, firstBackup);
+                    else if (!firstExisted && File.Exists(firstDest))
+                        File.Delete(firstDest);
+                }
+                catch { }
+                Log.Write("Не удалось заменить " + secondActiveFile + " — выполнен откат " + firstActiveFile + ": " + ex.Message, LogKind.Err);
+                return false;
+            }
+
+            Log.Write(firstActiveFile + " ← " + firstFakeName + ".bin", LogKind.Ok);
+            Log.Write(secondActiveFile + " ← " + secondFakeName + ".bin", LogKind.Ok);
+            return true;
+        }
+
+        public static bool ApplyFakePair(
+            string firstActiveFile,
+            string firstFakeName,
+            string secondActiveFile,
+            string secondFakeName)
+        {
+            if (string.IsNullOrEmpty(Bin)) return false;
+            return ApplyFakePairInDir(Bin, firstActiveFile, firstFakeName, secondActiveFile, secondFakeName);
         }
 
         public static void OpenTests()
