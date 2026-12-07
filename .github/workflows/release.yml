@@ -10,6 +10,11 @@ on:
         description: 'Тег релиза (должен совпадать с <Version> в src/ZapretManager.csproj, например v2.3.1)'
         required: true
         type: string
+      draft:
+        description: 'Создать релиз как черновик (false = опубликовать сразу)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -210,7 +215,7 @@ jobs:
             }
           }
 
-      - name: Generate release notes template
+      - name: Generate release notes
         shell: pwsh
         run: |
           $commitSha = '${{ github.sha }}'
@@ -220,10 +225,27 @@ jobs:
           $lZipName = $env:LIGHT_ZIP_NAME
           $lZipSha = $env:LIGHT_ZIP_SHA256
           $lExeSha = $env:LIGHT_EXE_SHA256
+
+          $whatsNewBlock = "## Что нового`n`n- (Описание изменений не указано.)"
+          $mdPath = 'src/UI/ModernDialogs.cs'
+          if (Test-Path $mdPath) {
+            $srcText = [System.IO.File]::ReadAllText($mdPath, [System.Text.Encoding]::UTF8)
+            $m = [regex]::Match($srcText, 'public\s+const\s+string\s+BuiltInReleaseNotes\s*=\s*(?<body>[\s\S]*?);')
+            if ($m.Success) {
+              $parts = [regex]::Matches($m.Groups['body'].Value, '"((?:\\.|[^"\\])*)"')
+              $sb = New-Object System.Text.StringBuilder
+              foreach ($p in $parts) {
+                [void]$sb.Append([regex]::Unescape($p.Groups[1].Value))
+              }
+              $extracted = $sb.ToString().Trim()
+              if (-not [string]::IsNullOrWhiteSpace($extracted)) {
+                $whatsNewBlock = $extracted
+              }
+            }
+          }
+
           $lines = @(
-            '## Что нового'
-            ''
-            '- (Добавьте описание изменений перед публикацией черновика релиза.)'
+            $whatsNewBlock
             ''
             '---'
             ''
@@ -254,21 +276,35 @@ jobs:
           $body = ($lines -join "`n") + "`n"
           [System.IO.File]::WriteAllText((Join-Path (Resolve-Path 'dist').Path 'release-body.md'), $body, [System.Text.UTF8Encoding]::new($false))
 
-      - name: Create or update Draft GitHub Release
+      - name: Create or update GitHub Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = $env:RELEASE_TAG
+          $isDraft = '${{ github.event.inputs.draft }}' -eq 'true'
           gh release view $tag 2>$null 1>$null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag $env:LIGHT_ZIP_PATH $env:PORTABLE_ZIP_PATH dist/SHA256SUMS.txt --clobber
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            gh release edit $tag --notes-file dist/release-body.md
+            $editArgs = @('release', 'edit', $tag, '--title', "Zapret Manager $tag", '--notes-file', 'dist/release-body.md')
+            if ($isDraft) {
+              $editArgs += '--draft'
+            }
+            else {
+              $editArgs += @('--draft=false', '--latest')
+            }
+            & gh @editArgs
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           else {
-            $argsList = @('release', 'create', $tag, $env:LIGHT_ZIP_PATH, $env:PORTABLE_ZIP_PATH, 'dist/SHA256SUMS.txt', '--draft', '--title', "Zapret Manager $tag", '--notes-file', 'dist/release-body.md')
+            $argsList = @('release', 'create', $tag, $env:LIGHT_ZIP_PATH, $env:PORTABLE_ZIP_PATH, 'dist/SHA256SUMS.txt', '--title', "Zapret Manager $tag", '--notes-file', 'dist/release-body.md')
+            if ($isDraft) {
+              $argsList += '--draft'
+            }
+            else {
+              $argsList += '--latest'
+            }
             if ('${{ github.event_name }}' -eq 'workflow_dispatch') {
               $argsList += @('--target', '${{ github.sha }}')
             }
