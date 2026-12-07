@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Text;
 using System.Threading;
@@ -181,23 +182,163 @@ namespace ZapretManager
             return page;
         }
 
+        sealed class TerminalIconButton : Control
+        {
+            readonly GlyphKind glyph;
+            readonly bool dangerHover;
+            bool hovered;
+            bool pressed;
+            Bitmap cachedGlyph;
+            int cachedGlyphSize;
+            int cachedGlyphArgb;
+
+            public TerminalIconButton(GlyphKind glyphKind, bool dangerHover = false)
+            {
+                glyph = glyphKind;
+                this.dangerHover = dangerHover;
+                DoubleBuffered = true;
+                Cursor = Cursors.Hand;
+                TabStop = false;
+                BackColor = Theme.Current.BgMain;
+                SetStyle(ControlStyles.AllPaintingInWmPaint
+                    | ControlStyles.UserPaint
+                    | ControlStyles.OptimizedDoubleBuffer
+                    | ControlStyles.ResizeRedraw
+                    | ControlStyles.SupportsTransparentBackColor, true);
+
+                MouseEnter += delegate { hovered = true; Invalidate(); };
+                MouseLeave += delegate { hovered = false; pressed = false; Invalidate(); };
+                MouseDown += delegate(object s, MouseEventArgs e)
+                {
+                    if (e.Button == MouseButtons.Left) { pressed = true; Invalidate(); }
+                };
+                MouseUp += delegate
+                {
+                    if (pressed) { pressed = false; Invalidate(); }
+                };
+            }
+
+            public void RefreshTheme()
+            {
+                BackColor = Theme.Current.BgMain;
+                if (cachedGlyph != null)
+                {
+                    cachedGlyph.Dispose();
+                    cachedGlyph = null;
+                }
+                Invalidate();
+            }
+
+            static GraphicsPath RoundedRect(float x, float y, float w, float h, float r)
+            {
+                GraphicsPath p = new GraphicsPath();
+                float d = r * 2f;
+                p.AddArc(x, y, d, d, 180, 90);
+                p.AddArc(x + w - d, y, d, d, 270, 90);
+                p.AddArc(x + w - d, y + h - d, d, d, 0, 90);
+                p.AddArc(x, y + h - d, d, d, 90, 90);
+                p.CloseFigure();
+                return p;
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                ThemePalette p = Theme.Current;
+                Graphics g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.Clear(p.BgMain);
+
+                int w = ClientSize.Width;
+                int h = ClientSize.Height;
+                if (w <= 4 || h <= 4) return;
+
+                Color fill = pressed ? p.BgSelected : (hovered ? p.BgHover : p.BgCard);
+                Color border = hovered ? (dangerHover ? p.Danger : p.Accent) : p.Border;
+                float r = Math.Max(4f, Math.Min(w, h) / 5f);
+
+                using (GraphicsPath rp = RoundedRect(0.5f, 0.5f, w - 1f, h - 1f, r))
+                {
+                    using (SolidBrush br = new SolidBrush(fill))
+                        g.FillPath(br, rp);
+                    using (Pen pen = new Pen(border, 1f))
+                        g.DrawPath(pen, rp);
+                }
+
+                int iconSz = Math.Max(14, (int)Math.Round(Math.Min(w, h) * 0.52));
+                Color iconCol = hovered ? (dangerHover ? p.Danger : p.Accent) : p.TextSecondary;
+                int argb = iconCol.ToArgb();
+                if (cachedGlyph == null || cachedGlyphSize != iconSz || cachedGlyphArgb != argb)
+                {
+                    if (cachedGlyph != null) cachedGlyph.Dispose();
+                    cachedGlyph = AppIcons.RenderGlyph(glyph, iconSz, iconCol);
+                    cachedGlyphSize = iconSz;
+                    cachedGlyphArgb = argb;
+                }
+
+                int ix = (w - iconSz) / 2;
+                int iy = (h - iconSz) / 2;
+                g.DrawImage(cachedGlyph, ix, iy, iconSz, iconSz);
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing && cachedGlyph != null)
+                {
+                    cachedGlyph.Dispose();
+                    cachedGlyph = null;
+                }
+                base.Dispose(disposing);
+            }
+        }
+
         Panel BuildLogPage()
         {
             Panel page = new ParticleHostPanel { Particles = particles };
-            Panel bar = new Panel { Dock = DockStyle.Top, Height = 44, Padding = new Padding(0, 0, 0, 8) };
+            Panel bar = new Panel { Dock = DockStyle.Top, Height = 40, Padding = new Padding(0, 0, 0, 6), BackColor = Color.Transparent };
 
-            btnLogSave = RegisterButton(Theme.CreateButton("Сохранить в файл…"));
-            btnLogSave.Location = new Point(0, 0);
-            btnLogSave.Size = new Size(156, 32);
+            terminalTip = new ToolTip
+            {
+                OwnerDraw = true,
+                InitialDelay = 160,
+                ReshowDelay = 60,
+                AutoPopDelay = 3500
+            };
+            terminalTip.Popup += delegate(object s, PopupEventArgs e)
+            {
+                string tip = terminalTip != null ? (terminalTip.GetToolTip(e.AssociatedControl) ?? "") : "";
+                using (Font tf = new Font("Segoe UI", 8.4f))
+                {
+                    Size sz = TextRenderer.MeasureText(tip, tf, new Size(S(260), S(40)), TextFormatFlags.NoPadding);
+                    e.ToolTipSize = new Size(sz.Width + S(16), sz.Height + S(10));
+                }
+            };
+            terminalTip.Draw += delegate(object s, DrawToolTipEventArgs e)
+            {
+                ThemePalette tp = Theme.Current;
+                using (SolidBrush bg = new SolidBrush(tp.BgCard))
+                    e.Graphics.FillRectangle(bg, e.Bounds);
+                using (Pen bd = new Pen(tp.Accent, 1f))
+                    e.Graphics.DrawRectangle(bd, 0, 0, e.Bounds.Width - 1, e.Bounds.Height - 1);
+                using (Font tf = new Font("Segoe UI", 8.4f))
+                    TextRenderer.DrawText(e.Graphics, e.ToolTipText, tf, e.Bounds, tp.TextPrimary,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            };
+
+            btnLogSave = new TerminalIconButton(GlyphKind.Save) { Location = new Point(0, 0), Size = new Size(34, 32) };
             btnLogSave.Click += delegate { SaveLog(); };
+            terminalTip.SetToolTip(btnLogSave, "Сохранить");
 
-            btnLogClear = RegisterButton(Theme.CreateButton("Очистить"));
-            btnLogClear.Location = new Point(164, 0);
-            btnLogClear.Size = new Size(104, 32);
+            btnLogClear = new TerminalIconButton(GlyphKind.Trash, dangerHover: true) { Location = new Point(42, 0), Size = new Size(34, 32) };
             btnLogClear.Click += delegate { txtLog.Clear(); };
+            terminalTip.SetToolTip(btnLogClear, "Очистить");
+
+            btnLogOpenDir = new TerminalIconButton(GlyphKind.Folder) { Location = new Point(84, 0), Size = new Size(34, 32) };
+            btnLogOpenDir.Click += delegate { Directory.CreateDirectory(Zapret.LogsDir); OpenDir(Zapret.LogsDir); };
+            terminalTip.SetToolTip(btnLogOpenDir, "Открыть папку");
 
             bar.Controls.Add(btnLogSave);
             bar.Controls.Add(btnLogClear);
+            bar.Controls.Add(btnLogOpenDir);
 
             txtLog = new RichTextBox
             {

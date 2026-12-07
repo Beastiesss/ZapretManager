@@ -201,7 +201,8 @@ namespace ZapretManager
 
         Panel pageLog;
         RichTextBox txtLog;
-        Button btnLogSave, btnLogClear;
+        TerminalIconButton btnLogSave, btnLogClear, btnLogOpenDir;
+        ToolTip terminalTip;
 
         Panel pageAbout;
         readonly List<LinkLabel> allLinks = new List<LinkLabel>();
@@ -850,7 +851,7 @@ namespace ZapretManager
                     }
                 }
             };
-            AddNav("Лог", "Подробный журнал операций и ошибок", GlyphKind.Terminal, pageLog);
+            AddNav("Терминал", "Журнал операций, проверок и ошибок в реальном времени", GlyphKind.Terminal, pageLog);
             AddNav("О программе", "Описание Zapret Manager, обратная связь и вопрос-ответ", GlyphKind.Info, pageAbout);
 
             catOverlay = new CatOverlayWindow(this, particles, catBox);
@@ -1053,6 +1054,9 @@ namespace ZapretManager
                 txtLog.BackColor = p.LogBg;
                 txtLog.ForeColor = p.TextPrimary;
             }
+            if (btnLogSave != null) btnLogSave.RefreshTheme();
+            if (btnLogClear != null) btnLogClear.RefreshTheme();
+            if (btnLogOpenDir != null) btnLogOpenDir.RefreshTheme();
 
             if (lnkFlowseal != null)
             {
@@ -1447,7 +1451,7 @@ namespace ZapretManager
                 BeginUi(delegate
                 {
                     busy = false;
-                    SetStatusText(title + (ok ? " — готово" : " — ошибка, см. лог"));
+                    SetStatusText(title + (ok ? " — готово" : " — ошибка, см. терминал"));
                     if (startedInTray || !Visible)
                         tray.ShowBalloonTip(4000, "Zapret Manager", title + (ok ? " — готово" : " — ошибка"), ok ? ToolTipIcon.Info : ToolTipIcon.Error);
                     RefreshStatus();
@@ -1589,6 +1593,7 @@ namespace ZapretManager
             ClosePresetDropdown(immediate: true);
             CloseUpdateDropdown(immediate: true);
             if (sidebarTip != null) { sidebarTip.Dispose(); sidebarTip = null; }
+            if (terminalTip != null) { terminalTip.Dispose(); terminalTip = null; }
             if (navAnimTimer != null) navAnimTimer.Dispose();
             if (updateBadgeTimer != null) { updateBadgeTimer.Stop(); updateBadgeTimer.Dispose(); }
             if (toasts != null) toasts.Dispose();

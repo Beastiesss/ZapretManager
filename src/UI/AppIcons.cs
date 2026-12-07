@@ -31,7 +31,9 @@ namespace ZapretManager
         Power,
         Check,
         Warning,
-        Info
+        Info,
+        Save,
+        Trash
     }
 
     public static class AppIcons
@@ -423,6 +425,45 @@ namespace ZapretManager
                             g.DrawEllipse(pen, s * 0.14f, s * 0.14f, s * 0.72f, s * 0.72f);
                             g.FillEllipse(brush, s * 0.45f, s * 0.28f, s * 0.10f, s * 0.10f);
                             g.DrawLine(pen, s * 0.50f, s * 0.46f, s * 0.50f, s * 0.70f);
+                            break;
+
+                        case GlyphKind.Save:
+                            g.DrawPolygon(pen, new[]
+                            {
+                                new PointF(s * 0.18f, s * 0.16f),
+                                new PointF(s * 0.68f, s * 0.16f),
+                                new PointF(s * 0.84f, s * 0.32f),
+                                new PointF(s * 0.84f, s * 0.84f),
+                                new PointF(s * 0.18f, s * 0.84f)
+                            });
+                            g.DrawLines(pen, new[]
+                            {
+                                new PointF(s * 0.32f, s * 0.16f),
+                                new PointF(s * 0.32f, s * 0.38f),
+                                new PointF(s * 0.62f, s * 0.38f),
+                                new PointF(s * 0.62f, s * 0.16f)
+                            });
+                            DrawRoundedRect(g, pen, s * 0.30f, s * 0.56f, s * 0.40f, s * 0.28f, s * 0.04f);
+                            break;
+
+                        case GlyphKind.Trash:
+                            g.DrawLine(pen, s * 0.18f, s * 0.28f, s * 0.82f, s * 0.28f);
+                            g.DrawLines(pen, new[]
+                            {
+                                new PointF(s * 0.38f, s * 0.28f),
+                                new PointF(s * 0.38f, s * 0.17f),
+                                new PointF(s * 0.62f, s * 0.17f),
+                                new PointF(s * 0.62f, s * 0.28f)
+                            });
+                            g.DrawLines(pen, new[]
+                            {
+                                new PointF(s * 0.25f, s * 0.28f),
+                                new PointF(s * 0.30f, s * 0.84f),
+                                new PointF(s * 0.70f, s * 0.84f),
+                                new PointF(s * 0.75f, s * 0.28f)
+                            });
+                            g.DrawLine(pen, s * 0.42f, s * 0.43f, s * 0.43f, s * 0.71f);
+                            g.DrawLine(pen, s * 0.58f, s * 0.43f, s * 0.57f, s * 0.71f);
                             break;
                     }
                 }
