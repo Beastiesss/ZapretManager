@@ -285,7 +285,7 @@ namespace ZapretManager
                 View = View.Details,
                 FullRowSelect = true,
                 MultiSelect = false,
-                BorderStyle = BorderStyle.FixedSingle,
+                BorderStyle = BorderStyle.None,
                 HeaderStyle = ColumnHeaderStyle.Nonclickable
             };
             lvStrategies.Columns.Add("#", 32);
@@ -334,7 +334,7 @@ namespace ZapretManager
                 FullRowSelect = true,
                 MultiSelect = false,
                 ShowGroups = false,
-                BorderStyle = BorderStyle.FixedSingle,
+                BorderStyle = BorderStyle.None,
                 HeaderStyle = ColumnHeaderStyle.Nonclickable
             };
             lvProbeDiscord.Columns.Add("Discord", 140);
@@ -351,7 +351,7 @@ namespace ZapretManager
                 FullRowSelect = true,
                 MultiSelect = false,
                 ShowGroups = false,
-                BorderStyle = BorderStyle.FixedSingle,
+                BorderStyle = BorderStyle.None,
                 HeaderStyle = ColumnHeaderStyle.Nonclickable
             };
             lvProbeYouTube.Columns.Add("YouTube", 140);
@@ -380,7 +380,7 @@ namespace ZapretManager
                 MultiSelect = false,
                 ShowGroups = false,
                 Visible = false,
-                BorderStyle = BorderStyle.FixedSingle,
+                BorderStyle = BorderStyle.None,
                 HeaderStyle = ColumnHeaderStyle.Nonclickable
             };
             lvProbeBase.Columns.Add("Сервис", 165);

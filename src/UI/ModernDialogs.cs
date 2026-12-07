@@ -1761,10 +1761,11 @@ namespace ZapretManager
 
             txtHex = new TextBox
             {
-                Location = new Point(sc(74), sc(255)),
-                Size = new Size(sc(92), sc(24)),
+                Location = new Point(sc(78), sc(258)),
+                Size = new Size(sc(84), sc(20)),
                 Font = new Font("Consolas", 9.6f, FontStyle.Bold),
-                BorderStyle = BorderStyle.FixedSingle,
+                BorderStyle = BorderStyle.None,
+                AutoSize = false,
                 BackColor = p.BgInput,
                 ForeColor = p.TextPrimary,
                 MaxLength = 7,
@@ -1951,6 +1952,16 @@ namespace ZapretManager
             g.Clear(p.BgMain);
             using (Pen border = new Pen(p.Border, Math.Max(1f, 1.5f * dpiScale)))
                 g.DrawRectangle(border, 0.5f, 0.5f, ClientSize.Width - 1.5f, ClientSize.Height - 1.5f);
+
+            if (txtHex != null && !txtHex.IsDisposed)
+            {
+                Rectangle hexFrame = txtHex.Bounds;
+                hexFrame.Inflate(Math.Max(2, (int)Math.Round(4 * dpiScale)), Math.Max(2, (int)Math.Round(3 * dpiScale)));
+                using (SolidBrush hbg = new SolidBrush(p.BgInput))
+                    g.FillRectangle(hbg, hexFrame);
+                using (Pen hpen = new Pen(p.Border, 1f))
+                    g.DrawRectangle(hpen, hexFrame);
+            }
 
             using (Font tf = new Font("Segoe UI Semibold", 10.5f))
                 TextRenderer.DrawText(g, "Палитра цвета", tf, new Point(pad18, top14), p.TextPrimary);

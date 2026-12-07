@@ -59,6 +59,8 @@ namespace ZapretManager
 
         const int DWMWA_USE_IMMERSIVE_DARK_MODE_20 = 20;
         const int DWMWA_USE_IMMERSIVE_DARK_MODE_19 = 19;
+        const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+        const int DWMWCP_ROUND = 2;
         const int DWMWA_CAPTION_COLOR = 35;
         const int DWMWA_TEXT_COLOR = 36;
         const uint SWP_NOSIZE = 0x0001;
@@ -218,7 +220,7 @@ namespace ZapretManager
             BgInput = Color.FromArgb(26, 26, 28),
             BgHover = Color.FromArgb(48, 48, 52),
             BgSelected = Color.FromArgb(54, 54, 59),
-            Border = Color.FromArgb(62, 62, 66),
+            Border = Color.FromArgb(44, 44, 48),
             TextPrimary = Color.FromArgb(242, 242, 243),
             TextSecondary = Color.FromArgb(168, 168, 173),
             TextMuted = Color.FromArgb(118, 118, 124),
@@ -266,7 +268,7 @@ namespace ZapretManager
             BgInput = Color.FromArgb(23, 23, 25),
             BgHover = Color.FromArgb(45, 45, 49),
             BgSelected = Color.FromArgb(50, 50, 55),
-            Border = Color.FromArgb(58, 58, 62),
+            Border = Color.FromArgb(40, 40, 44),
             TextPrimary = Color.FromArgb(244, 244, 245),
             TextSecondary = Color.FromArgb(170, 170, 175),
             TextMuted = Color.FromArgb(120, 120, 126),
@@ -445,6 +447,9 @@ namespace ZapretManager
             if (form == null || !form.IsHandleCreated) return;
             try
             {
+                int corner = DWMWCP_ROUND;
+                DwmSetWindowAttribute(form.Handle, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
+
                 int val = p.IsDark ? 1 : 0;
                 if (DwmSetWindowAttribute(form.Handle, DWMWA_USE_IMMERSIVE_DARK_MODE_20, ref val, sizeof(int)) != 0)
                     DwmSetWindowAttribute(form.Handle, DWMWA_USE_IMMERSIVE_DARK_MODE_19, ref val, sizeof(int));
@@ -470,12 +475,16 @@ namespace ZapretManager
             if (root == null || root.IsDisposed) return;
             try
             {
-                if (root.IsHandleCreated)
+                if (root is ComboBox cb)
                 {
-                    if (root is ComboBox)
-                        SetWindowTheme(root.Handle, p.IsDark ? "DarkMode_CFD" : "Explorer", null);
-                    else if (root is ScrollableControl || root is ListView || root is ListBox || root is TextBoxBase)
-                        SetWindowTheme(root.Handle, p.IsDark ? "DarkMode_Explorer" : "Explorer", null);
+                    if (cb.FlatStyle != FlatStyle.Flat)
+                        cb.FlatStyle = FlatStyle.Flat;
+                    if (cb.IsHandleCreated)
+                        SetWindowTheme(cb.Handle, p.IsDark ? "DarkMode_CFD" : "Explorer", null);
+                }
+                else if (root.IsHandleCreated && (root is ScrollableControl || root is ListView || root is ListBox || root is TextBoxBase))
+                {
+                    SetWindowTheme(root.Handle, p.IsDark ? "DarkMode_Explorer" : "Explorer", null);
                 }
             }
             catch { }

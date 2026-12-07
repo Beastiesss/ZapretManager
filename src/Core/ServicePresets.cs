@@ -240,17 +240,13 @@ namespace ZapretManager
                 BackColor = p.BgCard,
                 Padding = new Padding(8)
             };
-            host.Paint += delegate(object s, PaintEventArgs e)
-            {
-                using (Pen pen = new Pen(p.Border))
-                    e.Graphics.DrawRectangle(pen, 0, 0, host.Width - 1, host.Height - 1);
-            };
 
             txtSearch = new TextBox
             {
-                Location = new Point(8, 8),
-                Size = new Size(274, 26),
-                BorderStyle = BorderStyle.FixedSingle,
+                Location = new Point(12, 11),
+                Size = new Size(266, 20),
+                BorderStyle = BorderStyle.None,
+                AutoSize = false,
                 BackColor = p.BgInput,
                 ForeColor = p.TextPrimary,
                 Font = new Font("Segoe UI", 9.2f),
@@ -261,11 +257,27 @@ namespace ZapretManager
             {
                 Location = new Point(8, 40),
                 Size = new Size(274, 212),
-                BorderStyle = BorderStyle.FixedSingle,
+                BorderStyle = BorderStyle.None,
                 BackColor = p.BgInput,
                 ForeColor = p.TextPrimary,
                 Font = new Font("Segoe UI", 9.2f),
                 IntegralHeight = false
+            };
+
+            host.Paint += delegate(object s, PaintEventArgs e)
+            {
+                ThemePalette cur = Theme.Current;
+                using (Pen pen = new Pen(cur.Border))
+                    e.Graphics.DrawRectangle(pen, 0, 0, host.Width - 1, host.Height - 1);
+                if (txtSearch != null && !txtSearch.IsDisposed)
+                {
+                    Rectangle box = txtSearch.Bounds;
+                    box.Inflate(4, 3);
+                    using (SolidBrush br = new SolidBrush(cur.BgInput))
+                        e.Graphics.FillRectangle(br, box);
+                    using (Pen bp = new Pen(cur.Border, 1f))
+                        e.Graphics.DrawRectangle(bp, box);
+                }
             };
 
             txtSearch.TextChanged += delegate { Refill(txtSearch.Text); };

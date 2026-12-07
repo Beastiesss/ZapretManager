@@ -89,8 +89,8 @@ namespace ZapretManager
             });
             conflictsChipsPanel = new FlowLayoutPanel
             {
-                Location = new Point(14, 62),
-                Size = new Size(740, 40),
+                Location = new Point(14, 40),
+                Size = new Size(740, 62),
                 BackColor = Color.Transparent,
                 WrapContents = true,
                 AutoScroll = true,
@@ -277,15 +277,14 @@ namespace ZapretManager
             {
                 if (count == 0)
                 {
+                    lblConflictsStatus.Visible = true;
                     lblConflictsStatus.Text = "Сторонних конфликтующих сервисов (GoodbyeDPI, VPN, системный прокси) не обнаружено.";
                     lblConflictsStatus.ForeColor = p.Success;
                 }
                 else
                 {
-                    lblConflictsStatus.Text = conflictsIgnoredThisSession
-                        ? "Обнаружены конфликты (" + count + ")  •  проигнорировано до перезапуска (отметьте нужные или нажмите ×):"
-                        : "Обнаружены конфликты (" + count + ")  •  отметьте нужные для выгрузки или нажмите × на чипе:";
-                    lblConflictsStatus.ForeColor = conflictsIgnoredThisSession ? p.TextSecondary : p.Warning;
+                    lblConflictsStatus.Visible = false;
+                    lblConflictsStatus.Text = "";
                 }
             }
 

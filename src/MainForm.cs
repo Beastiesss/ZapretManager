@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -45,9 +47,8 @@ namespace ZapretManager
 
         const int SidebarWidth = 64;
         ToolTip sidebarTip;
+        WindowTitleBar titleBar;
         ParticleHostPanel sidebarPanel;
-        ParticleHostPanel sidebarHeader;
-        PictureBox pbBrand;
         ParticleHostPanel sidebarNavPanel;
         System.Windows.Forms.Timer navAnimTimer;
         float navIndicatorY = 14f;
@@ -353,6 +354,349 @@ namespace ZapretManager
             }
         }
 
+        const int WS_MINIMIZEBOX = 0x00020000;
+        const int WS_MAXIMIZEBOX = 0x00010000;
+        const int CS_DBLCLKS = 0x0008;
+        const int WM_GETMINMAXINFO = 0x0024;
+        const int WM_NCHITTEST = 0x0084;
+        const int WM_NCLBUTTONDOWN = 0x00A1;
+        const int HTCLIENT = 1;
+        const int HTCAPTION = 2;
+        const int HTLEFT = 10;
+        const int HTRIGHT = 11;
+        const int HTTOP = 12;
+        const int HTTOPLEFT = 13;
+        const int HTTOPRIGHT = 14;
+        const int HTBOTTOM = 15;
+        const int HTBOTTOMLEFT = 16;
+        const int HTBOTTOMRIGHT = 17;
+        const int HTTRANSPARENT = -1;
+
+        [DllImport("user32.dll")]
+        static extern bool ReleaseCapture();
+
+        [DllImport("user32.dll")]
+        static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct POINT
+        {
+            public int x;
+            public int y;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct MINMAXINFO
+        {
+            public POINT ptReserved;
+            public POINT ptMaxSize;
+            public POINT ptMaxPosition;
+            public POINT ptMinTrackSize;
+            public POINT ptMaxTrackSize;
+        }
+
+        sealed class WindowTitleBar : Control
+        {
+            readonly Form owner;
+            int hoverIdx = -1;
+            int pressedIdx = -1;
+
+            int Sc(int px) { return Theme.Scale(this, px); }
+
+            public WindowTitleBar(Form ownerForm)
+            {
+                owner = ownerForm;
+                DoubleBuffered = true;
+                TabStop = false;
+                Dock = DockStyle.Top;
+                Height = 34;
+                BackColor = Theme.Current.BgMain;
+                SetStyle(ControlStyles.AllPaintingInWmPaint
+                    | ControlStyles.UserPaint
+                    | ControlStyles.OptimizedDoubleBuffer
+                    | ControlStyles.ResizeRedraw, true);
+
+                MouseMove += delegate(object s, MouseEventArgs e)
+                {
+                    int hit = HitButton(e.Location);
+                    if (hit != hoverIdx)
+                    {
+                        hoverIdx = hit;
+                        Invalidate();
+                    }
+                };
+                MouseLeave += delegate
+                {
+                    if (hoverIdx != -1 || pressedIdx != -1)
+                    {
+                        hoverIdx = -1;
+                        pressedIdx = -1;
+                        Invalidate();
+                    }
+                };
+                MouseDown += delegate(object s, MouseEventArgs e)
+                {
+                    if (e.Button != MouseButtons.Left || owner == null) return;
+                    int hit = HitButton(e.Location);
+                    if (hit >= 0)
+                    {
+                        pressedIdx = hit;
+                        Invalidate();
+                        return;
+                    }
+                    if (e.Clicks >= 2)
+                    {
+                        owner.WindowState = owner.WindowState == FormWindowState.Maximized
+                            ? FormWindowState.Normal
+                            : FormWindowState.Maximized;
+                        return;
+                    }
+                    ReleaseCapture();
+                    SendMessage(owner.Handle, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero);
+                };
+                MouseUp += delegate(object s, MouseEventArgs e)
+                {
+                    int pIdx = pressedIdx;
+                    int hit = HitButton(e.Location);
+                    pressedIdx = -1;
+                    Invalidate();
+                    if (e.Button != MouseButtons.Left || owner == null || pIdx < 0 || pIdx != hit)
+                        return;
+                    if (hit == 0)
+                        owner.WindowState = FormWindowState.Minimized;
+                    else if (hit == 1)
+                        owner.WindowState = owner.WindowState == FormWindowState.Maximized
+                            ? FormWindowState.Normal
+                            : FormWindowState.Maximized;
+                    else if (hit == 2)
+                        owner.Close();
+                };
+            }
+
+            Rectangle GetButtonRect(int idx)
+            {
+                int bw = Sc(32);
+                int bh = Sc(24);
+                int gap = Sc(4);
+                int padR = Sc(8);
+                int y = Math.Max(0, (ClientSize.Height - bh) / 2);
+                int xClose = ClientSize.Width - padR - bw;
+                int xMax = xClose - gap - bw;
+                int xMin = xMax - gap - bw;
+                if (idx == 0) return new Rectangle(xMin, y, bw, bh);
+                if (idx == 1) return new Rectangle(xMax, y, bw, bh);
+                return new Rectangle(xClose, y, bw, bh);
+            }
+
+            int HitButton(Point pt)
+            {
+                for (int i = 0; i < 3; i++)
+                {
+                    if (GetButtonRect(i).Contains(pt))
+                        return i;
+                }
+                return -1;
+            }
+
+            protected override void WndProc(ref Message m)
+            {
+                if (m.Msg == WM_NCHITTEST && owner != null && owner.WindowState != FormWindowState.Maximized)
+                {
+                    Point pt = PointToClient(new Point(
+                        (int)(short)(m.LParam.ToInt64() & 0xFFFF),
+                        (int)(short)((m.LParam.ToInt64() >> 16) & 0xFFFF)));
+                    int edge = Math.Max(4, Sc(5));
+                    if ((pt.Y <= edge || pt.X <= edge || pt.X >= ClientSize.Width - edge) && HitButton(pt) < 0)
+                    {
+                        m.Result = (IntPtr)HTTRANSPARENT;
+                        return;
+                    }
+                }
+                base.WndProc(ref m);
+            }
+
+            static GraphicsPath RoundedRect(Rectangle r, float radius)
+            {
+                GraphicsPath gp = new GraphicsPath();
+                float d = Math.Max(1f, radius * 2f);
+                gp.AddArc(r.X, r.Y, d, d, 180, 90);
+                gp.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+                gp.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+                gp.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+                gp.CloseFigure();
+                return gp;
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                ThemePalette p = Theme.Current;
+                Graphics g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.Clear(p.BgMain);
+
+                int w = ClientSize.Width;
+                int h = ClientSize.Height;
+                if (w <= 4 || h <= 4) return;
+
+                Rectangle rMin = GetButtonRect(0);
+                using (Font tf = new Font("Segoe UI Semibold", 8.8f))
+                {
+                    TextRenderer.DrawText(g, "Zapret Manager", tf,
+                        new Rectangle(Sc(14), 0, Math.Max(40, rMin.Left - Sc(20)), h),
+                        p.TextSecondary,
+                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+                }
+
+                float dpiF = Theme.GetDpiFactor(this);
+                float strokeW = Math.Max(1.4f, 1.55f * dpiF);
+                float rad = Math.Max(4f, Sc(6));
+
+                for (int i = 0; i < 3; i++)
+                {
+                    Rectangle r = GetButtonRect(i);
+                    bool hov = hoverIdx == i;
+                    bool prs = pressedIdx == i;
+
+                    if (hov || prs)
+                    {
+                        Color pillCol = i == 2
+                            ? (prs ? Color.FromArgb(185, 28, 28) : Color.FromArgb(220, 38, 38))
+                            : (prs ? p.BgSelected : p.BgHover);
+                        using (GraphicsPath rp = RoundedRect(r, rad))
+                        using (SolidBrush br = new SolidBrush(pillCol))
+                            g.FillPath(br, rp);
+                    }
+
+                    Color glyphCol = i == 2 && (hov || prs)
+                        ? Color.White
+                        : (hov ? p.TextPrimary : p.TextSecondary);
+
+                    using (Pen pen = new Pen(glyphCol, strokeW)
+                    {
+                        StartCap = LineCap.Round,
+                        EndCap = LineCap.Round,
+                        LineJoin = LineJoin.Round
+                    })
+                    {
+                        float cx = r.X + r.Width / 2f;
+                        float cy = r.Y + r.Height / 2f;
+                        if (i == 0)
+                        {
+                            float half = Sc(5);
+                            g.DrawLine(pen, cx - half, cy + 0.5f, cx + half, cy + 0.5f);
+                        }
+                        else if (i == 1)
+                        {
+                            if (owner != null && owner.WindowState == FormWindowState.Maximized)
+                            {
+                                float sq = Sc(7);
+                                float off = Math.Max(2f, Sc(2));
+                                float x0 = cx - sq / 2f - off / 2f;
+                                float y0 = cy - sq / 2f + off / 2f;
+                                g.DrawRectangle(pen, x0, y0, sq, sq);
+                                g.DrawLines(pen, new[]
+                                {
+                                    new PointF(x0 + off, y0),
+                                    new PointF(x0 + off, y0 - off),
+                                    new PointF(x0 + off + sq, y0 - off),
+                                    new PointF(x0 + off + sq, y0 - off + sq),
+                                    new PointF(x0 + sq, y0 - off + sq)
+                                });
+                            }
+                            else
+                            {
+                                float sz = Sc(9);
+                                Rectangle box = new Rectangle(
+                                    (int)Math.Round(cx - sz / 2f),
+                                    (int)Math.Round(cy - sz / 2f),
+                                    (int)Math.Round(sz),
+                                    (int)Math.Round(sz));
+                                using (GraphicsPath gp = RoundedRect(box, Math.Max(1.5f, 2.2f * dpiF)))
+                                    g.DrawPath(pen, gp);
+                            }
+                        }
+                        else
+                        {
+                            float arm = Math.Max(3.5f, Sc(4));
+                            g.DrawLine(pen, cx - arm, cy - arm, cx + arm, cy + arm);
+                            g.DrawLine(pen, cx + arm, cy - arm, cx - arm, cy + arm);
+                        }
+                    }
+                }
+            }
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.Style |= WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
+                cp.ClassStyle |= CS_DBLCLKS;
+                return cp;
+            }
+        }
+
+        void WmGetMinMaxInfo(IntPtr lParam)
+        {
+            if (Handle == IntPtr.Zero) return;
+            Screen scr = Screen.FromHandle(Handle);
+            Rectangle wa = scr.WorkingArea;
+            Rectangle bnd = scr.Bounds;
+            MINMAXINFO mmi = Marshal.PtrToStructure<MINMAXINFO>(lParam);
+            mmi.ptMaxPosition.x = Math.Abs(wa.Left - bnd.Left);
+            mmi.ptMaxPosition.y = Math.Abs(wa.Top - bnd.Top);
+            mmi.ptMaxSize.x = wa.Width;
+            mmi.ptMaxSize.y = wa.Height;
+            if (MinimumSize.Width > 0) mmi.ptMinTrackSize.x = MinimumSize.Width;
+            if (MinimumSize.Height > 0) mmi.ptMinTrackSize.y = MinimumSize.Height;
+            Marshal.StructureToPtr(mmi, lParam, true);
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == WM_GETMINMAXINFO)
+            {
+                WmGetMinMaxInfo(m.LParam);
+                return;
+            }
+            if (m.Msg == WM_NCHITTEST && WindowState != FormWindowState.Maximized)
+            {
+                base.WndProc(ref m);
+                if ((int)m.Result == HTCLIENT)
+                {
+                    Point pt = PointToClient(new Point(
+                        (int)(short)(m.LParam.ToInt64() & 0xFFFF),
+                        (int)(short)((m.LParam.ToInt64() >> 16) & 0xFFFF)));
+                    int grip = Math.Max(4, S(6));
+                    bool left = pt.X <= grip;
+                    bool right = pt.X >= ClientSize.Width - grip;
+                    bool top = pt.Y <= grip;
+                    bool bottom = pt.Y >= ClientSize.Height - grip;
+                    if (top && left) m.Result = (IntPtr)HTTOPLEFT;
+                    else if (top && right) m.Result = (IntPtr)HTTOPRIGHT;
+                    else if (bottom && left) m.Result = (IntPtr)HTBOTTOMLEFT;
+                    else if (bottom && right) m.Result = (IntPtr)HTBOTTOMRIGHT;
+                    else if (left) m.Result = (IntPtr)HTLEFT;
+                    else if (right) m.Result = (IntPtr)HTRIGHT;
+                    else if (top) m.Result = (IntPtr)HTTOP;
+                    else if (bottom) m.Result = (IntPtr)HTBOTTOM;
+                }
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            if (WindowState != FormWindowState.Maximized && ClientSize.Width > 2 && ClientSize.Height > 2)
+            {
+                using (Pen pen = new Pen(Theme.Current.Border, 1f))
+                    e.Graphics.DrawRectangle(pen, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
+            }
+        }
+
         int S(int px) { return Theme.Scale(this, px); }
 
         public MainForm(string[] args, StartupBootResult boot = null)
@@ -362,6 +706,8 @@ namespace ZapretManager
             bootResult = boot;
 
             Text = "Zapret Manager";
+            FormBorderStyle = FormBorderStyle.None;
+            Padding = new Padding(2);
             StartPosition = FormStartPosition.CenterScreen;
             Size = new Size(1100, 800);
             MinimumSize = new Size(980, 780);
@@ -370,6 +716,12 @@ namespace ZapretManager
             try { Icon = AppIcons.GetAppIcon(); } catch { }
 
             BuildLayout();
+            SizeChanged += delegate
+            {
+                Padding = WindowState == FormWindowState.Maximized ? Padding.Empty : new Padding(2);
+                if (titleBar != null && !titleBar.IsDisposed) titleBar.Invalidate();
+                Invalidate();
+            };
             Move += delegate { CloseUpdateDropdown(immediate: true); ClosePresetDropdown(immediate: true); ClosePresetTooltip(); };
             Resize += delegate { CloseUpdateDropdown(immediate: true); ClosePresetDropdown(immediate: true); ClosePresetTooltip(); };
             toasts = new ToastManager(this, bottomOffset: 14);
@@ -613,24 +965,14 @@ namespace ZapretManager
         void BuildLayout()
         {
             sidebarTip = new ToolTip { InitialDelay = 250, ReshowDelay = 120, AutoPopDelay = 4000 };
+            titleBar = new WindowTitleBar(this);
+
             sidebarPanel = new ParticleHostPanel { Dock = DockStyle.Left, Width = SidebarWidth, Padding = new Padding(0) };
             sidebarPanel.Paint += delegate(object s, PaintEventArgs e)
             {
                 using (Pen pen = new Pen(Theme.Current.Border, 1f))
                     e.Graphics.DrawLine(pen, sidebarPanel.Width - 1, 0, sidebarPanel.Width - 1, sidebarPanel.Height);
             };
-
-            sidebarHeader = new ParticleHostPanel { Dock = DockStyle.Top, Height = 64, Padding = new Padding(0) };
-            pbBrand = new PictureBox
-            {
-                Location = new Point(14, 14),
-                Size = new Size(36, 36),
-                SizeMode = PictureBoxSizeMode.Zoom,
-                BackColor = Color.Transparent,
-                Image = AppIcons.GetBrandBitmap(36)
-            };
-            sidebarTip.SetToolTip(pbBrand, "Zapret Manager  v" + SelfUpdater.CurrentVersion);
-            sidebarHeader.Controls.Add(pbBrand);
 
             sidebarFooter = new ParticleHostPanel { Dock = DockStyle.Bottom, Height = 68, Padding = new Padding(0) };
             btnSidePower = new AnimatedPowerButton
@@ -641,7 +983,7 @@ namespace ZapretManager
             btnSidePower.Click += delegate { ToggleBypassQuick(); };
             sidebarFooter.Controls.Add(btnSidePower);
 
-            sidebarNavPanel = new ParticleHostPanel { Dock = DockStyle.Fill, Padding = new Padding(8, 6, 8, 6), AutoScroll = false };
+            sidebarNavPanel = new ParticleHostPanel { Dock = DockStyle.Fill, Padding = new Padding(8, 8, 8, 6), AutoScroll = false };
             sidebarNavPanel.Paint += delegate(object s, PaintEventArgs e)
             {
                 if (currentPageIndex < 0 || currentPageIndex >= navEntries.Count) return;
@@ -687,7 +1029,6 @@ namespace ZapretManager
 
             sidebarPanel.Controls.Add(sidebarNavPanel);
             sidebarPanel.Controls.Add(sidebarFooter);
-            sidebarPanel.Controls.Add(sidebarHeader);
 
             Panel rightWrap = new Panel { Dock = DockStyle.Fill };
 
@@ -756,8 +1097,12 @@ namespace ZapretManager
             rightWrap.Controls.Add(contentHost);
             rightWrap.Controls.Add(headerPanel);
 
-            Controls.Add(rightWrap);
-            Controls.Add(sidebarPanel);
+            Panel bodyWrap = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent };
+            bodyWrap.Controls.Add(rightWrap);
+            bodyWrap.Controls.Add(sidebarPanel);
+
+            Controls.Add(bodyWrap);
+            Controls.Add(titleBar);
         }
 
         void PositionHeaderPills()
@@ -1004,10 +1349,16 @@ namespace ZapretManager
 
             BackColor = p.BgMain;
             ForeColor = p.TextPrimary;
+            Invalidate();
+
+            if (titleBar != null && !titleBar.IsDisposed)
+            {
+                titleBar.BackColor = p.BgMain;
+                titleBar.Invalidate();
+            }
 
             sidebarPanel.BackColor = p.BgSidebar;
             sidebarPanel.Invalidate();
-            sidebarHeader.BackColor = p.BgSidebar;
             sidebarNavPanel.BackColor = p.BgSidebar;
             sidebarFooter.BackColor = p.BgSidebar;
 

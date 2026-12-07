@@ -336,12 +336,13 @@ namespace ZapretManager
 
                 txtDataDir = new TextBox
                 {
-                    Location = new Point(S(14), S(38)),
-                    Size = new Size(Math.Max(S(160), btnBrowse.Left - S(26)), S(24)),
+                    Location = new Point(S(19), S(40)),
+                    Size = new Size(Math.Max(S(150), btnBrowse.Left - S(36)), S(20)),
                     Font = new Font("Consolas", 9.1f),
                     BackColor = p.BgInput,
                     ForeColor = p.TextPrimary,
-                    BorderStyle = BorderStyle.FixedSingle,
+                    BorderStyle = BorderStyle.None,
+                    AutoSize = false,
                     Text = Zapret.ManagerDataDir.TrimEnd('\\')
                 };
 
@@ -356,6 +357,18 @@ namespace ZapretManager
                         if (fbd.ShowDialog(this) == DialogResult.OK && !string.IsNullOrWhiteSpace(fbd.SelectedPath))
                             txtDataDir.Text = fbd.SelectedPath.Trim();
                     }
+                };
+
+                pathCard.Paint += delegate(object s, PaintEventArgs e)
+                {
+                    if (txtDataDir == null || txtDataDir.IsDisposed) return;
+                    Rectangle box = txtDataDir.Bounds;
+                    box.Inflate(S(5), S(4));
+                    ThemePalette cur = Theme.Current;
+                    using (SolidBrush br = new SolidBrush(cur.BgInput))
+                        e.Graphics.FillRectangle(br, box);
+                    using (Pen pen = new Pen(cur.Border, 1f))
+                        e.Graphics.DrawRectangle(pen, box);
                 };
 
                 pathCard.Controls.Add(lblPathCap);
@@ -790,7 +803,7 @@ namespace ZapretManager
                 {
                     Location = new Point(S(12), S(12)),
                     Size = new Size(w - S(24), Math.Max(S(80), pnlStep3Box.Height - S(24))),
-                    BorderStyle = BorderStyle.FixedSingle,
+                    BorderStyle = BorderStyle.None,
                     BackColor = p.BgInput,
                     ForeColor = p.TextPrimary,
                     Font = new Font("Segoe UI", 9.0f),

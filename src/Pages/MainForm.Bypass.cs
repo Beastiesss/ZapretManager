@@ -155,7 +155,7 @@ namespace ZapretManager
             listStrategies = new ListBox
             {
                 Dock = DockStyle.Fill,
-                BorderStyle = BorderStyle.FixedSingle,
+                BorderStyle = BorderStyle.None,
                 IntegralHeight = false,
                 DrawMode = DrawMode.OwnerDrawFixed,
                 ItemHeight = 25,
@@ -286,12 +286,12 @@ namespace ZapretManager
             gameCard.Controls.Add(chkGameTcp);
             gameCard.Controls.Add(chkGameUdp);
             gameCard.Controls.Add(RegisterSecondary(new Label { Text = "TCP:", Location = new Point(12, 58), AutoSize = true }));
-            txtTcp = new TextBox { Location = new Point(48, 55), Width = 104, Text = "1024-65535", BorderStyle = BorderStyle.FixedSingle };
+            txtTcp = new TextBox { Location = new Point(52, 57), Width = 96, Height = 20, Text = "1024-65535", BorderStyle = BorderStyle.None, AutoSize = false };
             txtTcp.TextChanged += delegate { if (!suppressSettingEvents) UpdateFilterApplyButtons(); };
             inputControls.Add(txtTcp);
             gameCard.Controls.Add(txtTcp);
             gameCard.Controls.Add(RegisterSecondary(new Label { Text = "UDP:", Location = new Point(164, 58), AutoSize = true }));
-            txtUdp = new TextBox { Location = new Point(202, 55), Width = 104, Text = "1024-65535", BorderStyle = BorderStyle.FixedSingle };
+            txtUdp = new TextBox { Location = new Point(206, 57), Width = 96, Height = 20, Text = "1024-65535", BorderStyle = BorderStyle.None, AutoSize = false };
             txtUdp.TextChanged += delegate { if (!suppressSettingEvents) UpdateFilterApplyButtons(); };
             inputControls.Add(txtUdp);
             gameCard.Controls.Add(txtUdp);
@@ -306,13 +306,28 @@ namespace ZapretManager
             btnGameReset.Size = new Size(106, 26);
             btnGameReset.Click += delegate { ResetGameFilter(); };
             gameCard.Controls.Add(btnGameReset);
+            gameCard.Paint += delegate(object s, PaintEventArgs e)
+            {
+                ThemePalette cur = Theme.Current;
+                foreach (TextBox tb in new[] { txtTcp, txtUdp })
+                {
+                    if (tb == null || tb.IsDisposed) continue;
+                    Rectangle box = tb.Bounds;
+                    box.Inflate(S(4), S(2));
+                    using (SolidBrush br = new SolidBrush(cur.BgInput))
+                        e.Graphics.FillRectangle(br, box);
+                    using (Pen pen = new Pen(cur.Border, 1f))
+                        e.Graphics.DrawRectangle(pen, box);
+                }
+            };
             gameCard.Resize += delegate
             {
                 badgeGame.Location = new Point(lblGameTitle.Right + S(8), Math.Max(0, lblGameTitle.Top - S(1)));
-                int minBtnX = Math.Max(S(314), txtUdp.Right + S(8));
+                int minBtnX = Math.Max(S(314), txtUdp.Right + S(12));
                 int btnX = Math.Max(minBtnX, gameCard.ClientSize.Width - btnGameApply.Width - S(14));
                 btnGameApply.Location = new Point(btnX, S(26));
                 btnGameReset.Location = new Point(btnX, S(56));
+                gameCard.Invalidate();
             };
 
             Panel ipsetCard = RegisterCard(Theme.CreateCard(10));

@@ -339,10 +339,11 @@ namespace ZapretManager
             txtSettingsActiveDir = new TextBox
             {
                 ReadOnly = true,
-                BorderStyle = BorderStyle.FixedSingle,
+                BorderStyle = BorderStyle.None,
+                AutoSize = false,
                 Font = new Font("Consolas", 9.0f),
-                Location = new Point(14, 60),
-                Size = new Size(520, 26),
+                Location = new Point(18, 64),
+                Size = new Size(512, 20),
                 Text = Zapret.ManagerDataDir.TrimEnd('\\')
             };
             inputControls.Add(txtSettingsActiveDir);
@@ -375,6 +376,17 @@ namespace ZapretManager
             cardActiveDir.Controls.Add(btnActiveDirChange);
             cardActiveDir.Controls.Add(btnActiveDirOpen);
             cardActiveDir.Controls.Add(lblSettingsActiveDirWarn);
+            cardActiveDir.Paint += delegate(object s, PaintEventArgs e)
+            {
+                if (txtSettingsActiveDir == null || txtSettingsActiveDir.IsDisposed) return;
+                Rectangle box = txtSettingsActiveDir.Bounds;
+                box.Inflate(S(5), S(4));
+                ThemePalette p = Theme.Current;
+                using (SolidBrush br = new SolidBrush(p.BgInput))
+                    e.Graphics.FillRectangle(br, box);
+                using (Pen pen = new Pen(p.Border, 1f))
+                    e.Graphics.DrawRectangle(pen, box);
+            };
             cardActiveDir.Resize += delegate
             {
                 int cw = cardActiveDir.ClientSize.Width;
@@ -397,12 +409,15 @@ namespace ZapretManager
                 }
                 if (txtSettingsActiveDir != null && !txtSettingsActiveDir.IsDisposed && btnActiveDirChange != null)
                 {
-                    int boxY = rowY + Math.Max(0, (btnH - txtSettingsActiveDir.Height) / 2);
-                    txtSettingsActiveDir.Location = new Point(padL, boxY);
-                    txtSettingsActiveDir.Width = Math.Max(S(140), btnActiveDirChange.Left - padL - gap);
+                    int boxH = S(20);
+                    int boxY = rowY + Math.Max(0, (btnH - boxH) / 2);
+                    txtSettingsActiveDir.Height = boxH;
+                    txtSettingsActiveDir.Location = new Point(padL + S(5), boxY);
+                    txtSettingsActiveDir.Width = Math.Max(S(130), btnActiveDirChange.Left - padL - gap - S(10));
                 }
                 if (lblSettingsActiveDirWarn != null && !lblSettingsActiveDirWarn.IsDisposed)
                     lblSettingsActiveDirWarn.Width = Math.Max(S(180), cw - padL - padR);
+                cardActiveDir.Invalidate();
             };
 
             Panel spacer3 = new Panel { Dock = DockStyle.Top, Height = 12 };
@@ -689,7 +704,7 @@ namespace ZapretManager
             {
                 Dock = DockStyle.Fill,
                 ReadOnly = true,
-                BorderStyle = BorderStyle.FixedSingle,
+                BorderStyle = BorderStyle.None,
                 Font = new Font("Consolas", 9.2f),
                 WordWrap = false,
                 ScrollBars = RichTextBoxScrollBars.Both,

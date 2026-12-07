@@ -89,7 +89,7 @@ namespace ZapretManager
                 ScrollBars = ScrollBars.Both,
                 WordWrap = false,
                 Font = new Font("Consolas", 9.5f),
-                BorderStyle = BorderStyle.FixedSingle
+                BorderStyle = BorderStyle.None
             };
             inputControls.Add(txtGeneralUser);
             cardGen.Controls.Add(txtGeneralUser);
@@ -123,7 +123,7 @@ namespace ZapretManager
                 ScrollBars = ScrollBars.Both,
                 WordWrap = false,
                 Font = new Font("Consolas", 9.5f),
-                BorderStyle = BorderStyle.FixedSingle
+                BorderStyle = BorderStyle.None
             };
             inputControls.Add(txtExcludeUser);
             cardExc.Controls.Add(txtExcludeUser);

@@ -173,7 +173,7 @@ namespace ZapretManager
                 View = View.Details,
                 FullRowSelect = true,
                 MultiSelect = false,
-                BorderStyle = BorderStyle.FixedSingle,
+                BorderStyle = BorderStyle.None,
                 HeaderStyle = ColumnHeaderStyle.Nonclickable,
                 BackColor = p.BgInput,
                 ForeColor = p.TextPrimary

@@ -30,7 +30,7 @@ namespace ZapretManager
             topCard.Controls.Add(lblFlowsealTitle);
 
             string flowsealHelpTitle = "Только официальные релизы Flowseal";
-            string flowsealHelpBody = "Устанавливайте ТОЛЬКО оригинальные релизы из официального репозитория Flowseal (github.com/Flowseal/zapret-discord-youtube/releases) или через «Автообновление с GitHub».\n\nНе скачивайте архивы со сторонних сайтов и из поисковиков — высок риск установить поддельную сборку с вредоносным кодом.";
+            string flowsealHelpBody = "Устанавливайте ТОЛЬКО оригинальные релизы из официального репозитория Flowseal (github.com/Flowseal/zapret-discord-youtube/releases) или через «Обновить с GitHub».\n\nНе скачивайте архивы со сторонних сайтов и из поисковиков — высок риск установить поддельную сборку с вредоносным кодом.";
             topCard.Controls.Add(new HelpBadgeControl(flowsealHelpTitle, flowsealHelpBody)
             {
                 Location = new Point(lblFlowsealTitle.Left + lblFlowsealTitle.PreferredSize.Width + 8, lblFlowsealTitle.Top - 1)
@@ -54,8 +54,8 @@ namespace ZapretManager
                 WrapContents = false
             };
 
-            btnVerAutoUpdate = RegisterButton(Theme.CreateButton("Автообновление с GitHub", primary: true));
-            btnVerAutoUpdate.Width = 210;
+            btnVerAutoUpdate = RegisterButton(Theme.CreateButton("Обновить с GitHub", primary: true));
+            btnVerAutoUpdate.Width = 168;
             btnVerAutoUpdate.Margin = new Padding(0, 0, 8, 0);
             btnVerAutoUpdate.Click += delegate { RunGitHubAutoUpdate(); };
 
@@ -98,7 +98,7 @@ namespace ZapretManager
                 View = View.Details,
                 FullRowSelect = true,
                 MultiSelect = false,
-                BorderStyle = BorderStyle.FixedSingle,
+                BorderStyle = BorderStyle.None,
                 HeaderStyle = ColumnHeaderStyle.Nonclickable
             };
             lvVersions.Columns.Add("Версия", 210);
