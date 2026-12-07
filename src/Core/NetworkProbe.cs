@@ -369,38 +369,30 @@ namespace ZapretManager
         public static (int Start, int End) FindFreePortRange(
             int blockSize = 100, int preferredStart = 58200, int minFreeRequired = 24, int excludeStart = -1)
         {
-            const int MinPort = 49200;
-            const int MaxPort = 65000;
-            blockSize = Math.Max(20, Math.Min(500, blockSize));
-            minFreeRequired = Math.Max(8, Math.Min(blockSize, minFreeRequired));
+            return FindFreePortRange(blockSize, preferredStart, minFreeRequired, excludeStart, null);
+        }
 
-            HashSet<int> busy = GetBusyTcpPorts();
-            List<int> starts = new List<int>();
+        public static (int Start, int End) FindFreePortRange(
+            int blockSize, int preferredStart, int minFreeRequired, int excludeStart, HashSet<int> busyPortsOverride)
+        {
             int poolStart = Zapret.IsolatedPortPoolStart;
             int poolEnd = Zapret.IsolatedPortPoolEnd;
+            int poolSpan = poolEnd - poolStart + 1;
+            blockSize = Math.Max(20, Math.Min(poolSpan, blockSize));
+            minFreeRequired = Math.Max(8, Math.Min(blockSize, minFreeRequired));
+
+            HashSet<int> busy = busyPortsOverride ?? GetBusyTcpPorts();
+            List<int> starts = new List<int>();
 
             if (preferredStart >= poolStart && preferredStart + blockSize - 1 <= poolEnd && preferredStart != excludeStart)
                 starts.Add(preferredStart);
 
             for (int s = poolStart; s + blockSize - 1 <= poolEnd; s += blockSize)
             {
-                if (s != excludeStart && !starts.Contains(s)) starts.Add(s);
+                if (s != excludeStart && !starts.Contains(s))
+                    starts.Add(s);
             }
 
-            if (preferredStart >= MinPort && preferredStart + blockSize - 1 <= MaxPort && preferredStart != excludeStart && !starts.Contains(preferredStart))
-                starts.Add(preferredStart);
-
-            for (int s = poolEnd + 1; s + blockSize - 1 <= MaxPort; s += blockSize)
-            {
-                if (s != excludeStart && !starts.Contains(s)) starts.Add(s);
-            }
-            for (int s = MinPort; s + blockSize - 1 < poolStart; s += blockSize)
-            {
-                if (s != excludeStart && !starts.Contains(s)) starts.Add(s);
-            }
-
-            int bestStart = -1;
-            int bestFree = 0;
             foreach (int start in starts)
             {
                 int end = start + blockSize - 1;
@@ -414,17 +406,9 @@ namespace ZapretManager
                             return (start, end);
                     }
                 }
-                if (free > bestFree)
-                {
-                    bestFree = free;
-                    bestStart = start;
-                }
             }
 
-            if (bestStart >= MinPort && bestFree > 0)
-                return (bestStart, bestStart + blockSize - 1);
-
-            throw new IsolatedPortExhaustedException("Не удалось найти свободный диапазон локальных TCP-портов для изолированного тестирования.");
+            throw new IsolatedPortExhaustedException(string.Format("Выделенный пул тестовых портов {0}–{1} исчерпан.", poolStart, poolEnd));
         }
 
         public static async Task<List<ProbeResult>> QuickIsolatedAsync(
