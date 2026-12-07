@@ -13,6 +13,8 @@ namespace ZapretManager
     {
         public bool SelfUpdateChecked;
         public GitHubReleaseInfo PreloadedSelfUpdate;
+        public bool SelfUpdateAutoAttemptFailed;
+        public bool UpdateStagedRestartRequired;
         public string PreloadedCurrentReleaseNotes;
         public List<ConflictItem> PreloadedConflicts;
     }
@@ -73,7 +75,7 @@ namespace ZapretManager
             };
         }
 
-        void SetStep(string text, Color color, double targetProgress)
+        void SetStep(string text, Color color, double targetProgress, bool resetAnim = true)
         {
             if (IsDisposed || !IsHandleCreated) return;
             try
@@ -83,7 +85,7 @@ namespace ZapretManager
                     if (IsDisposed) return;
                     targetLine = text ?? "";
                     lineColor = color;
-                    lineStartMs = clock.ElapsedMilliseconds;
+                    if (resetAnim) lineStartMs = clock.ElapsedMilliseconds;
                     bootProgress = Math.Max(bootProgress, Math.Min(1.0, targetProgress));
                     Invalidate();
                 });
@@ -104,11 +106,12 @@ namespace ZapretManager
                 bool autoUpd = Settings.GetBool("SelfAutoUpdate", true);
                 if (autoUpd)
                 {
-                    SetStep("check update zapretmanager/", p.TextSecondary, 0.34);
+                    SetStep("check update zapretmanager/", p.TextSecondary, 0.28);
                     long t0 = clock.ElapsedMilliseconds;
+                    GitHubReleaseInfo pendingRel = null;
                     using (CancellationTokenSource updCts = CancellationTokenSource.CreateLinkedTokenSource(token))
                     {
-                        updCts.CancelAfter(3500);
+                        updCts.CancelAfter(5000);
                         try
                         {
                             GitHubReleaseInfo rel = await SelfUpdater.CheckLatestAsync(updCts.Token).ConfigureAwait(false);
@@ -120,9 +123,10 @@ namespace ZapretManager
                                 if (VersionManager.IsNewerVersion(rel.CleanVersion, SelfUpdater.CurrentVersion))
                                 {
                                     result.PreloadedSelfUpdate = rel;
+                                    pendingRel = rel;
                                     long waitRem = Math.Max(0, 320 - (clock.ElapsedMilliseconds - t0));
                                     if (waitRem > 0) await Task.Delay((int)waitRem, token).ConfigureAwait(false);
-                                    SetStep("update available: " + rel.TagName, p.Accent, 0.50);
+                                    SetStep("update available: " + rel.TagName, p.Accent, 0.36);
                                 }
                                 else
                                 {
@@ -146,6 +150,66 @@ namespace ZapretManager
                             SetStep("update check skipped", p.TextMuted, 0.50);
                         }
                     }
+
+                    if (pendingRel != null && !string.IsNullOrEmpty(pendingRel.ZipDownloadUrl))
+                    {
+                        await Task.Delay(280, token).ConfigureAwait(false);
+                        try
+                        {
+                            SetStep("download " + pendingRel.TagName + " 0%", p.Accent, 0.40);
+                            using (CancellationTokenSource dlCts = CancellationTokenSource.CreateLinkedTokenSource(token))
+                            {
+                                dlCts.CancelAfter(TimeSpan.FromMinutes(5));
+                                int lastPct = 0;
+                                bool installShown = false;
+                                IProgress<int> dlProgress = new Progress<int>(pct =>
+                                {
+                                    int clamped = Math.Max(0, Math.Min(100, pct));
+                                    if (clamped > lastPct && !installShown)
+                                    {
+                                        lastPct = clamped;
+                                        SetStep("download " + pendingRel.TagName + " " + clamped + "%", p.Accent,
+                                            0.40 + (clamped / 100.0) * 0.42, resetAnim: false);
+                                    }
+                                });
+                                Action<string> statusCb = msg =>
+                                {
+                                    if (!installShown && !string.IsNullOrEmpty(msg) &&
+                                        !msg.StartsWith("Скачивание", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        installShown = true;
+                                        SetStep("install " + pendingRel.TagName + "/", p.Accent, 0.90);
+                                    }
+                                };
+
+                                await SelfUpdater.DownloadAndStageUpdateAsync(pendingRel, dlProgress, statusCb, dlCts.Token).ConfigureAwait(false);
+                                if (!installShown)
+                                {
+                                    SetStep("install " + pendingRel.TagName + "/", p.Accent, 0.90);
+                                    await Task.Delay(220, token).ConfigureAwait(false);
+                                }
+                                result.UpdateStagedRestartRequired = true;
+                                SetStep("restart/", p.Success, 1.0);
+                                await Task.Delay(340, token).ConfigureAwait(false);
+                                BeginCloseFade();
+                                return;
+                            }
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            if (token.IsCancellationRequested) throw;
+                            result.SelfUpdateAutoAttemptFailed = true;
+                            Log.Write("Автообновление при запуске превысило таймаут — продолжен запуск текущей версии.", LogKind.Warn);
+                            SetStep("update timeout, continuing", p.Warning, 0.50);
+                        }
+                        catch (Exception ex)
+                        {
+                            result.SelfUpdateAutoAttemptFailed = true;
+                            Log.Write("Автообновление при запуске не удалось: " + ex.Message, LogKind.Warn);
+                            SetStep("update failed, continuing", p.Warning, 0.50);
+                        }
+                    }
+
                     await Task.Delay(340, token).ConfigureAwait(false);
                 }
 

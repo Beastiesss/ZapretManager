@@ -68,6 +68,11 @@ namespace ZapretManager
                             splash.ShowDialog();
                             bootResult = splash.Result;
                         }
+                        if (bootResult != null && bootResult.UpdateStagedRestartRequired)
+                        {
+                            Log.Write("Автообновление подготовлено при запуске, завершение процесса для перезапуска.", LogKind.Ok);
+                            return;
+                        }
                     }
 
                     MainForm form = new MainForm(args, bootResult);

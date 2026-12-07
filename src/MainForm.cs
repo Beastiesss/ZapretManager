@@ -967,7 +967,7 @@ namespace ZapretManager
             {
                 if (bootResult.PreloadedSelfUpdate != null)
                 {
-                    if (needOnboarding)
+                    if (needOnboarding || bootResult.SelfUpdateAutoAttemptFailed)
                     {
                         pendingSelfUpdate = bootResult.PreloadedSelfUpdate;
                         StartUpdateBadgeAnimation();
