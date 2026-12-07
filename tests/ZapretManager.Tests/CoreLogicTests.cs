@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Net;
 
 namespace ZapretManager.Tests
@@ -22,6 +23,10 @@ namespace ZapretManager.Tests
             Run("ParamTuningDialog selects all UDP/QUIC/STUN fakes without 6-item cap", TestUdpFakeCandidateFiltering);
             Run("StrategyStats priority tiers (DS+Voice+YT -> DS -> YT) and voice persistence", TestStrategyPriorityTiersAndVoicePersistence);
             Run("UpdateDropdownPopup formats GitHub release notes cleanly", TestUpdateReleaseNotesFormatting);
+            Run("NetworkProbe.FindFreePortRange throws when pool 58200-58999 is exhausted", TestPortPoolExhaustion);
+            Run("ParamTuningDialog rejects zero-hit and STUN-only fake candidates", TestParamTuningScoringAndStunIsolation);
+            Run("Zapret.ApplyFakePairInDir copies atomically and rolls back on failure", TestAtomicFakeCopyAndPairRollback);
+            Run("SelfUpdater.BuildUpdateScript avoids delayed expansion and verifies before cleanup", TestSelfUpdaterScriptHardening);
 
             Console.WriteLine();
             Console.WriteLine(string.Format("TOTAL: {0} passed, {1} failed", passed, failed));
@@ -136,12 +141,13 @@ namespace ZapretManager.Tests
         static void TestFindFreePortRange()
         {
             var r1 = NetworkProbe.FindFreePortRange(100, 58200, 16);
-            AssertTrue(r1.Start >= 49200 && r1.Start <= 64900, "r1 start in range");
+            AssertTrue(r1.Start >= Zapret.IsolatedPortPoolStart && r1.End <= Zapret.IsolatedPortPoolEnd, "r1 inside isolated pool");
             AssertEqual(99, r1.End - r1.Start, "r1 span");
             AssertTrue(NetworkProbe.HasEnoughFreePorts(r1.Start, r1.End, 16), "r1 free");
 
             var r2 = NetworkProbe.FindFreePortRange(100, r1.Start, 16, excludeStart: r1.Start);
             AssertTrue(r2.Start != r1.Start, "r2 excludes r1");
+            AssertTrue(r2.Start >= Zapret.IsolatedPortPoolStart && r2.End <= Zapret.IsolatedPortPoolEnd, "r2 inside isolated pool");
             AssertEqual(99, r2.End - r2.Start, "r2 span");
         }
 
@@ -376,6 +382,190 @@ namespace ZapretManager.Tests
             GitHubReleaseInfo parsed = SelfUpdater.ParseReleaseJson("{\"tag_name\":\"v2.3.0\",\"body\":\"## Test\\r\\n---\\r\\n- Hello\"}");
             AssertEqual("2.3.0", parsed.CleanVersion, "ParseReleaseJson extracts CleanVersion");
             AssertEqual("## Test\r\n---\r\n- Hello", parsed.ReleaseNotes, "ParseReleaseJson extracts ReleaseNotes");
+        }
+
+        static void TestPortPoolExhaustion()
+        {
+            HashSet<int> allBusy = new HashSet<int>();
+            for (int p = Zapret.IsolatedPortPoolStart; p <= Zapret.IsolatedPortPoolEnd; p++)
+                allBusy.Add(p);
+
+            bool threw = false;
+            try
+            {
+                NetworkProbe.FindFreePortRange(100, Zapret.IsolatedPortPoolStart, 16, -1, allBusy);
+            }
+            catch (IsolatedPortExhaustedException)
+            {
+                threw = true;
+            }
+            AssertTrue(threw, "FindFreePortRange throws IsolatedPortExhaustedException when 58200-58999 is full");
+
+            HashSet<int> partialBusy = new HashSet<int>();
+            for (int p = Zapret.IsolatedPortPoolStart; p < 58900; p++)
+                partialBusy.Add(p);
+
+            var r = NetworkProbe.FindFreePortRange(100, Zapret.IsolatedPortPoolStart, 16, -1, partialBusy);
+            AssertEqual(58900, r.Start, "Selects last remaining pool block 58900");
+            AssertEqual(58999, r.End, "Ends strictly at 58999");
+        }
+
+        static void TestParamTuningScoringAndStunIsolation()
+        {
+            var zeroHit = new ParamTuningDialog.TuningProbeOutcome
+            {
+                OkCount = 0,
+                TotalCount = 5,
+                AvgMs = -1,
+                VoiceOk = false,
+                VoiceReplies = 0,
+                VoiceSent = 3,
+                VoiceMs = -1,
+                UsedFallbackStun = false,
+                Error = null
+            };
+            AssertEqual(false, ParamTuningDialog.IsIpsetCandidateViable(zeroHit), "Zero-hit IPSet rejected");
+            AssertEqual(0, ParamTuningDialog.ScoreIpsetCandidate(zeroHit), "Zero-hit IPSet score=0");
+            AssertEqual(false, ParamTuningDialog.IsYoutubeWsCandidateViable(zeroHit), "Zero-hit YouTube WS rejected");
+            AssertEqual(0, ParamTuningDialog.ScoreYoutubeWsCandidate(zeroHit), "Zero-hit YouTube WS score=0");
+            AssertEqual(false, ParamTuningDialog.IsDiscordFakeCandidateViable(zeroHit), "Zero-hit Discord fake rejected");
+            AssertEqual(0, ParamTuningDialog.ScoreDiscordFakeCandidate(zeroHit), "Zero-hit Discord fake score=0");
+            AssertEqual(false, ParamTuningDialog.IsBetterCandidate(0, 10, 0, long.MaxValue), "Score 0 never wins");
+
+            var stunOnly = new ParamTuningDialog.TuningProbeOutcome
+            {
+                OkCount = 0,
+                TotalCount = 3,
+                AvgMs = 45,
+                VoiceOk = true,
+                VoiceReplies = 1,
+                VoiceSent = 1,
+                VoiceMs = 40,
+                UsedFallbackStun = true,
+                Error = null
+            };
+            AssertEqual(false, ParamTuningDialog.IsIpsetCandidateViable(stunOnly), "STUN-only does not qualify IPSet");
+            AssertEqual(0, ParamTuningDialog.ScoreIpsetCandidate(stunOnly), "STUN-only IPSet score=0");
+            AssertEqual(false, ParamTuningDialog.IsDiscordFakeCandidateViable(stunOnly), "STUN does not qualify Discord fake");
+            AssertEqual(0, ParamTuningDialog.ScoreDiscordFakeCandidate(stunOnly), "STUN Discord fake score=0");
+
+            var stunWithHttp = new ParamTuningDialog.TuningProbeOutcome
+            {
+                OkCount = 3,
+                TotalCount = 3,
+                AvgMs = 60,
+                VoiceOk = true,
+                VoiceReplies = 1,
+                VoiceSent = 1,
+                VoiceMs = 35,
+                UsedFallbackStun = true,
+                Error = null
+            };
+            AssertEqual(true, ParamTuningDialog.IsIpsetCandidateViable(stunWithHttp), "HTTP+STUN IPSet viable from HTTP");
+            AssertEqual(30, ParamTuningDialog.ScoreIpsetCandidate(stunWithHttp), "STUN adds zero bonus to IPSet score");
+            AssertEqual(false, ParamTuningDialog.IsDiscordFakeCandidateViable(stunWithHttp), "HTTP+STUN cannot elect Discord fake");
+
+            var realFullVoice = new ParamTuningDialog.TuningProbeOutcome
+            {
+                OkCount = 2,
+                TotalCount = 3,
+                AvgMs = 55,
+                VoiceOk = true,
+                VoiceReplies = 3,
+                VoiceSent = 3,
+                VoiceMs = 42,
+                UsedFallbackStun = false,
+                Error = null
+            };
+            var realPartialVoice = new ParamTuningDialog.TuningProbeOutcome
+            {
+                OkCount = 2,
+                TotalCount = 3,
+                AvgMs = 30,
+                VoiceOk = true,
+                VoiceReplies = 2,
+                VoiceSent = 3,
+                VoiceMs = 28,
+                UsedFallbackStun = false,
+                Error = null
+            };
+            AssertEqual(true, ParamTuningDialog.IsDiscordFakeCandidateViable(realFullVoice), "Real voice Discord fake viable");
+            int sFull = ParamTuningDialog.ScoreDiscordFakeCandidate(realFullVoice);
+            int sPartial = ParamTuningDialog.ScoreDiscordFakeCandidate(realPartialVoice);
+            AssertEqual(370, sFull, "Full voice score=370");
+            AssertEqual(220, sPartial, "Partial voice score=220");
+            AssertEqual(true, ParamTuningDialog.IsBetterCandidate(sFull, 42, sPartial, 28), "Full voice beats partial");
+            AssertEqual(true, ParamTuningDialog.IsBetterCandidate(sFull, 30, sFull, 42), "Equal score breaks tie by lower latency");
+        }
+
+        static void TestAtomicFakeCopyAndPairRollback()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "zm_fake_test_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                string dActive = Path.Combine(dir, "ACTIVE_DISCORD_UDP.bin");
+                string gActive = Path.Combine(dir, "ACTIVE_GAME_UDP.bin");
+                File.WriteAllText(dActive, "orig_d");
+                File.WriteAllText(gActive, "orig_g");
+                File.WriteAllText(Path.Combine(dir, "good1.bin"), "new_d");
+                File.WriteAllText(Path.Combine(dir, "good2.bin"), "new_g");
+
+                AssertEqual(false, Zapret.AtomicCopyFile(Path.Combine(dir, "missing.bin"), dActive), "Missing source returns false");
+                AssertEqual("orig_d", File.ReadAllText(dActive), "Original active file kept on missing source");
+
+                AssertEqual(false, Zapret.ApplyFakePairInDir(dir, "ACTIVE_DISCORD_UDP.bin", "good1", "ACTIVE_GAME_UDP.bin", "missing_game"),
+                    "Pair rejects missing second fake");
+                AssertEqual("orig_d", File.ReadAllText(dActive), "First file untouched when second missing");
+                AssertEqual("orig_g", File.ReadAllText(gActive), "Second file untouched when missing");
+
+                using (FileStream fsLock = new FileStream(gActive, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                {
+                    AssertEqual(false, Zapret.ApplyFakePairInDir(dir, "ACTIVE_DISCORD_UDP.bin", "good1", "ACTIVE_GAME_UDP.bin", "good2"),
+                        "Pair returns false when second target is locked");
+                }
+                AssertEqual("orig_d", File.ReadAllText(dActive), "First file rolled back when second write fails");
+                AssertEqual("orig_g", File.ReadAllText(gActive), "Second file unchanged after failed move");
+
+                AssertEqual(true, Zapret.ApplyFakePairInDir(dir, "ACTIVE_DISCORD_UDP.bin", "good1", "ACTIVE_GAME_UDP.bin", "good2"),
+                    "Pair succeeds once lock released");
+                AssertEqual("new_d", File.ReadAllText(dActive), "First file updated cleanly");
+                AssertEqual("new_g", File.ReadAllText(gActive), "Second file updated cleanly");
+            }
+            finally
+            {
+                try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch { }
+            }
+        }
+
+        static void TestSelfUpdaterScriptHardening()
+        {
+            string script = SelfUpdater.BuildUpdateScript(
+                12345,
+                @"C:\Apps!\ZapretManager",
+                @"C:\Temp\ext",
+                @"C:\Temp\ext_root",
+                @"C:\Data\update_backup\id1",
+                @"C:\Data\logs",
+                @"C:\Data\logs\update.log",
+                @"C:\Data\pending_update_backup.txt",
+                "v2.3.1");
+
+            AssertTrue(!script.Contains("enabledelayedexpansion"), "Must not use enabledelayedexpansion (! paths)");
+            AssertTrue(script.Contains(@"C:\Apps!\ZapretManager"), "Preserves ! in path");
+            AssertTrue(script.Contains("ZapretManager.exe"), "Includes ZapretManager.exe");
+            AssertTrue(script.Contains("ZapretManager.dll"), "Includes ZapretManager.dll");
+            AssertTrue(script.Contains("ZapretManager.deps.json"), "Includes ZapretManager.deps.json");
+            AssertTrue(script.Contains("ZapretManager.runtimeconfig.json"), "Includes ZapretManager.runtimeconfig.json");
+            AssertTrue(script.Contains(":rollback"), "Includes rollback label");
+            AssertTrue(script.Contains(":launch_failed"), "Includes launch_failed label");
+            AssertTrue(script.Contains(":backup_failed"), "Includes backup_failed label");
+            AssertTrue(script.Contains("[VERIFY_OK]"), "Includes VERIFY_OK log");
+            AssertTrue(script.Contains("[LAUNCH_OK]"), "Includes LAUNCH_OK log");
+
+            int idxStart = script.IndexOf("start \"\"", StringComparison.Ordinal);
+            int idxRmBak = script.IndexOf("rmdir /S /Q \"%BAK_DIR%\"", StringComparison.Ordinal);
+            AssertTrue(idxStart > 0 && idxRmBak > idxStart, "Starts new EXE before deleting backup");
         }
     }
 }

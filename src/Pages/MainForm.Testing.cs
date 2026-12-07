@@ -262,7 +262,7 @@ namespace ZapretManager
             btnCompareStability.Enabled = false;
             btnCompareStability.Click += delegate { StartSelectedStabilityTest(); };
             if (sidebarTip != null)
-                sidebarTip.SetToolTip(btnCompareStability, "Проверить стабильность выбранной стратегии (6 раундов по всем серверам + WebSocket Discord)");
+                sidebarTip.SetToolTip(btnCompareStability, "Проверить стабильность выбранной стратегии (6 HTTP-раундов + WebSocket + 4 UDP-пакета голоса Discord)");
 
             cmbCompareVersion = new ComboBox
             {
