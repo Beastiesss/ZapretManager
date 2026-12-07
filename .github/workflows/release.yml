@@ -64,7 +64,7 @@ jobs:
           }
           Write-Host "ZERO_COMMENTS_OK ($($files.Count) files checked)"
 
-      - name: Build Release
+      - name: Build Release (Light)
         shell: pwsh
         run: |
           dotnet build src/ZapretManager.csproj -c Release --no-incremental
@@ -76,60 +76,110 @@ jobs:
           dotnet run --project tests/ZapretManager.Tests/ZapretManager.Tests.csproj -c Release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Package portable zip and compute SHA-256
+      - name: Publish Portable (self-contained single-file)
+        shell: pwsh
+        run: |
+          dotnet publish src/ZapretManager.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -p:DebugSymbols=false -o dist/publish-portable
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Package Light and Portable zips and compute SHA-256
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $relBin = 'src\bin\Release\net8.0-windows'
-          $distDir = 'dist'
-          $stageDir = 'dist\stage'
-          if (Test-Path $distDir) { Remove-Item -Recurse -Force $distDir }
-          New-Item -ItemType Directory -Path $stageDir | Out-Null
+          $pubPortable = 'dist\publish-portable'
+          $distDir = (Resolve-Path 'dist').Path
+          $stageLight = Join-Path $distDir 'stage-light'
+          $stagePortable = Join-Path $distDir 'stage-portable'
+          if (Test-Path $stageLight) { Remove-Item -Recurse -Force $stageLight }
+          if (Test-Path $stagePortable) { Remove-Item -Recurse -Force $stagePortable }
+          New-Item -ItemType Directory -Path $stageLight | Out-Null
+          New-Item -ItemType Directory -Path $stagePortable | Out-Null
 
           foreach ($name in @('ZapretManager.exe', 'ZapretManager.dll', 'ZapretManager.deps.json', 'ZapretManager.runtimeconfig.json')) {
-            Copy-Item (Join-Path $relBin $name) (Join-Path $stageDir $name) -Force
+            Copy-Item (Join-Path $relBin $name) (Join-Path $stageLight $name) -Force
           }
-          Copy-Item 'README.md' (Join-Path $stageDir 'README.md') -Force
-          Copy-Item 'LICENSE' (Join-Path $stageDir 'LICENSE') -Force
+          Copy-Item 'README.md' (Join-Path $stageLight 'README.md') -Force
+          Copy-Item 'LICENSE' (Join-Path $stageLight 'LICENSE') -Force
 
-          $exePath = (Resolve-Path (Join-Path $stageDir 'ZapretManager.exe')).Path
-          $vi = (Get-Item $exePath).VersionInfo
-          if (-not $vi.FileVersion.StartsWith($env:CLEAN_VER)) {
-            throw "Неожиданная FileVersion=$($vi.FileVersion), ожидалась $($env:CLEAN_VER).*"
+          Copy-Item (Join-Path $pubPortable 'ZapretManager.exe') (Join-Path $stagePortable 'ZapretManager.exe') -Force
+          Copy-Item 'README.md' (Join-Path $stagePortable 'README.md') -Force
+          Copy-Item 'LICENSE' (Join-Path $stagePortable 'LICENSE') -Force
+
+          $lightExePath = (Resolve-Path (Join-Path $stageLight 'ZapretManager.exe')).Path
+          $portableExePath = (Resolve-Path (Join-Path $stagePortable 'ZapretManager.exe')).Path
+          $viLight = (Get-Item $lightExePath).VersionInfo
+          $viPortable = (Get-Item $portableExePath).VersionInfo
+          if (-not $viLight.FileVersion.StartsWith($env:CLEAN_VER)) {
+            throw "Неожиданная FileVersion Light=$($viLight.FileVersion), ожидалась $($env:CLEAN_VER).*"
+          }
+          if (-not $viPortable.FileVersion.StartsWith($env:CLEAN_VER)) {
+            throw "Неожиданная FileVersion Portable=$($viPortable.FileVersion), ожидалась $($env:CLEAN_VER).*"
+          }
+          if (Test-Path (Join-Path $stagePortable 'ZapretManager.dll')) {
+            throw "Portable-сборка не должна содержать отдельную ZapretManager.dll."
+          }
+          $portableExeBytes = (Get-Item $portableExePath).Length
+          if ($portableExeBytes -lt 10MB) {
+            throw "Portable ZapretManager.exe слишком мал ($portableExeBytes B) — вероятно сборка не self-contained."
           }
 
-          $zipName = "ZapretManager-$($env:RELEASE_TAG)-win-x64.zip"
-          $zipPath = Join-Path (Resolve-Path $distDir).Path $zipName
+          $lightZipName = "ZapretManager-$($env:RELEASE_TAG)-win-x64-light.zip"
+          $portableZipName = "ZapretManager-$($env:RELEASE_TAG)-win-x64-portable.zip"
+          $lightZipPath = Join-Path $distDir $lightZipName
+          $portableZipPath = Join-Path $distDir $portableZipName
+          if (Test-Path $lightZipPath) { Remove-Item -Force $lightZipPath }
+          if (Test-Path $portableZipPath) { Remove-Item -Force $portableZipPath }
+
           Add-Type -AssemblyName System.IO.Compression.FileSystem
-          [System.IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path $stageDir).Path, $zipPath, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+          [System.IO.Compression.ZipFile]::CreateFromDirectory($stageLight, $lightZipPath, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+          [System.IO.Compression.ZipFile]::CreateFromDirectory($stagePortable, $portableZipPath, [System.IO.Compression.CompressionLevel]::Optimal, $false)
 
-          $z = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
-          try {
-            if ($z.Entries.Count -ne 6) {
-              throw "Ожидалось 6 файлов в корне архива, получено $($z.Entries.Count)."
-            }
-            foreach ($entry in $z.Entries) {
-              if ($entry.FullName.Contains('/') -or $entry.FullName.Contains('\') -or $entry.Length -le 0) {
-                throw "Некорректная запись в архиве: $($entry.FullName) ($($entry.Length) B)"
+          foreach ($chk in @(
+            @{ Path = $lightZipPath; ExpectedCount = 6 },
+            @{ Path = $portableZipPath; ExpectedCount = 3 }
+          )) {
+            $z = [System.IO.Compression.ZipFile]::OpenRead($chk.Path)
+            try {
+              if ($z.Entries.Count -ne $chk.ExpectedCount) {
+                throw "В архиве $($chk.Path) ожидалось $($chk.ExpectedCount) файлов, получено $($z.Entries.Count)."
+              }
+              foreach ($entry in $z.Entries) {
+                if ($entry.FullName.Contains('/') -or $entry.FullName.Contains('\') -or $entry.Length -le 0) {
+                  throw "Некорректная запись в архиве: $($entry.FullName) ($($entry.Length) B)"
+                }
               }
             }
-          }
-          finally {
-            $z.Dispose()
+            finally {
+              $z.Dispose()
+            }
           }
 
-          $zipSha = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
-          $exeSha = (Get-FileHash $exePath -Algorithm SHA256).Hash.ToLowerInvariant()
-          $sumsPath = Join-Path (Resolve-Path $distDir).Path 'SHA256SUMS.txt'
-          $sumsText = "$zipSha  $zipName`n$exeSha  ZapretManager.exe`n"
-          [System.IO.File]::WriteAllText($sumsPath, $sumsText, [System.Text.UTF8Encoding]::new($false))
+          $lightZipSha = (Get-FileHash $lightZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $portableZipSha = (Get-FileHash $portableZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $lightExeSha = (Get-FileHash $lightExePath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $portableExeSha = (Get-FileHash $portableExePath -Algorithm SHA256).Hash.ToLowerInvariant()
 
-          "ZIP_PATH=$zipPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "EXE_PATH=$exePath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "ZIP_SHA256=$zipSha" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "EXE_SHA256=$exeSha" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "ZIP_NAME=$zipName" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          Write-Host "Packaged $zipName ($zipSha)"
+          $sumsPath = Join-Path $distDir 'SHA256SUMS.txt'
+          $sumsLines = @(
+            "$portableZipSha  $portableZipName"
+            "$lightZipSha  $lightZipName"
+            "$portableExeSha  ZapretManager.exe (portable)"
+            "$lightExeSha  ZapretManager.exe (light)"
+          )
+          [System.IO.File]::WriteAllText($sumsPath, ($sumsLines -join "`n") + "`n", [System.Text.UTF8Encoding]::new($false))
+
+          "LIGHT_ZIP_PATH=$lightZipPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "LIGHT_ZIP_NAME=$lightZipName" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "LIGHT_ZIP_SHA256=$lightZipSha" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "LIGHT_EXE_PATH=$lightExePath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "LIGHT_EXE_SHA256=$lightExeSha" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "PORTABLE_ZIP_PATH=$portableZipPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "PORTABLE_ZIP_NAME=$portableZipName" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "PORTABLE_ZIP_SHA256=$portableZipSha" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "PORTABLE_EXE_PATH=$portableExePath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "PORTABLE_EXE_SHA256=$portableExeSha" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Packaged $portableZipName and $lightZipName"
 
       - name: Upload to VirusTotal (optional if VT_API_KEY secret is set)
         shell: pwsh
@@ -138,14 +188,22 @@ jobs:
         run: |
           if ([string]::IsNullOrWhiteSpace($env:VT_API_KEY)) {
             Write-Host "VT_API_KEY secret is not configured; skipping automatic VirusTotal upload."
-            Write-Host "You can check SHA-256 or upload the archive manually before publishing the draft release."
+            Write-Host "You can check SHA-256 or upload the archives manually before publishing the draft release."
             return
           }
-          foreach ($f in @($env:ZIP_PATH, $env:EXE_PATH)) {
+          foreach ($f in @($env:PORTABLE_ZIP_PATH, $env:LIGHT_ZIP_PATH, $env:PORTABLE_EXE_PATH, $env:LIGHT_EXE_PATH)) {
             try {
-              Write-Host "Uploading $(Split-Path $f -Leaf) to VirusTotal..."
-              $resp = Invoke-RestMethod -Uri 'https://www.virustotal.com/api/v3/files' -Method Post -Headers @{ 'x-apikey' = $env:VT_API_KEY } -Form @{ file = Get-Item $f } -TimeoutSec 60
-              Write-Host "VirusTotal analysis queued: $($resp.data.id)"
+              $item = Get-Item $f
+              Write-Host "Uploading $($item.Name) ($([Math]::Round($item.Length / 1MB, 2)) MB) to VirusTotal..."
+              $uploadUri = 'https://www.virustotal.com/api/v3/files'
+              if ($item.Length -gt 32MB) {
+                $urlResp = Invoke-RestMethod -Uri 'https://www.virustotal.com/api/v3/files/upload_url' -Method Get -Headers @{ 'x-apikey' = $env:VT_API_KEY } -TimeoutSec 30
+                if (-not [string]::IsNullOrWhiteSpace($urlResp.data)) {
+                  $uploadUri = $urlResp.data
+                }
+              }
+              $resp = Invoke-RestMethod -Uri $uploadUri -Method Post -Headers @{ 'x-apikey' = $env:VT_API_KEY } -Form @{ file = $item } -TimeoutSec 180
+              Write-Host "VirusTotal analysis queued for $($item.Name): $($resp.data.id)"
             }
             catch {
               Write-Warning "VirusTotal upload skipped for $(Split-Path $f -Leaf): $_"
@@ -156,11 +214,12 @@ jobs:
         shell: pwsh
         run: |
           $commitSha = '${{ github.sha }}'
-          $zipName = $env:ZIP_NAME
-          $zipSha = $env:ZIP_SHA256
-          $exeSha = $env:EXE_SHA256
-          $vtZipUrl = "https://www.virustotal.com/gui/file/$zipSha"
-          $vtExeUrl = "https://www.virustotal.com/gui/file/$exeSha"
+          $pZipName = $env:PORTABLE_ZIP_NAME
+          $pZipSha = $env:PORTABLE_ZIP_SHA256
+          $pExeSha = $env:PORTABLE_EXE_SHA256
+          $lZipName = $env:LIGHT_ZIP_NAME
+          $lZipSha = $env:LIGHT_ZIP_SHA256
+          $lExeSha = $env:LIGHT_EXE_SHA256
           $lines = @(
             '## Что нового'
             ''
@@ -168,21 +227,29 @@ jobs:
             ''
             '---'
             ''
+            '## Какой архив скачать'
+            ''
+            ('- **`{0}`** — автономная Portable-версия (всё внутри, **не требует установки .NET 8**, рекомендуется).' -f $pZipName)
+            ('- **`{0}`** — облегчённая Light-версия (~0.6 МБ, если уже установлен [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/en-us/download/dotnet/8.0)).' -f $lZipName)
+            ''
+            '---'
+            ''
             '## Проверка целостности и открытая сборка'
             ''
-            ('Архив собран публично серверами GitHub Actions напрямую из открытого кода (коммит `{0}`) после прохождения всех автотестов.' -f $commitSha)
+            ('Оба архива собраны публично серверами GitHub Actions напрямую из открытого кода (коммит `{0}`) после прохождения всех автотестов.' -f $commitSha)
             ''
             '| Файл | SHA-256 | VirusTotal |'
             '|---|---|---|'
-            ('| `{0}` | `{1}` | [Открыть отчёт]({2}) |' -f $zipName, $zipSha, $vtZipUrl)
-            ('| `ZapretManager.exe` | `{0}` | [Открыть отчёт]({1}) |' -f $exeSha, $vtExeUrl)
+            ('| `{0}` | `{1}` | [Открыть отчёт](https://www.virustotal.com/gui/file/{1}) |' -f $pZipName, $pZipSha)
+            ('| `ZapretManager.exe` (Portable) | `{0}` | [Открыть отчёт](https://www.virustotal.com/gui/file/{0}) |' -f $pExeSha)
+            ('| `{0}` | `{1}` | [Открыть отчёт](https://www.virustotal.com/gui/file/{1}) |' -f $lZipName, $lZipSha)
+            ('| `ZapretManager.exe` (Light) | `{0}` | [Открыть отчёт](https://www.virustotal.com/gui/file/{0}) |' -f $lExeSha)
             ''
             '---'
             ''
             '## Важно перед запуском'
             ''
-            '- Для запуска требуется [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/en-us/download/dotnet/8.0).'
-            '- Приложение запрашивает права администратора для управления драйвером `WinDivert` и службой Windows. Из-за отсутствия платной цифровой подписи Windows SmartScreen может показать предупреждение при первом запуске — подлинность архива можно сверить по `SHA-256` выше.'
+            '- Приложение запрашивает права администратора для управления драйвером `WinDivert` и службой Windows. Из-за отсутствия платной цифровой подписи Windows SmartScreen может показать предупреждение при первом запуске — подлинность архивов можно сверить по `SHA-256` выше.'
           )
           $body = ($lines -join "`n") + "`n"
           [System.IO.File]::WriteAllText((Join-Path (Resolve-Path 'dist').Path 'release-body.md'), $body, [System.Text.UTF8Encoding]::new($false))
@@ -195,13 +262,13 @@ jobs:
           $tag = $env:RELEASE_TAG
           gh release view $tag 2>$null 1>$null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag $env:ZIP_PATH dist/SHA256SUMS.txt --clobber
+            gh release upload $tag $env:LIGHT_ZIP_PATH $env:PORTABLE_ZIP_PATH dist/SHA256SUMS.txt --clobber
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             gh release edit $tag --notes-file dist/release-body.md
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           else {
-            $argsList = @('release', 'create', $tag, $env:ZIP_PATH, 'dist/SHA256SUMS.txt', '--draft', '--title', "Zapret Manager $tag", '--notes-file', 'dist/release-body.md')
+            $argsList = @('release', 'create', $tag, $env:LIGHT_ZIP_PATH, $env:PORTABLE_ZIP_PATH, 'dist/SHA256SUMS.txt', '--draft', '--title', "Zapret Manager $tag", '--notes-file', 'dist/release-body.md')
             if ('${{ github.event_name }}' -eq 'workflow_dispatch') {
               $argsList += @('--target', '${{ github.sha }}')
             }

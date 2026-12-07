@@ -13,7 +13,7 @@ using System.Threading.Tasks;
 
 namespace ZapretManager
 {
-    internal static class GitHubApiHelper
+    public static class GitHubApiHelper
     {
         static string CacheDir
         {
@@ -101,7 +101,7 @@ namespace ZapretManager
             return 0;
         }
 
-        public static void VerifyDownloadedZip(string zipPath, string expectedSha256, long expectedSize, bool requireManagerBinaries)
+        public static void VerifyDownloadedZip(string zipPath, string expectedSha256, long expectedSize, bool requireManagerBinaries, bool requireManagedDll = true)
         {
             FileInfo fi = new FileInfo(zipPath);
             if (!fi.Exists || fi.Length == 0)
@@ -151,10 +151,11 @@ namespace ZapretManager
                         else if (string.Equals(fileName, "ZapretManager.dll", StringComparison.OrdinalIgnoreCase) && entry.Length > 0)
                             hasDll = true;
                     }
-                    if (!hasExe || !hasDll)
+                    if (!hasExe || (requireManagedDll && !hasDll))
                     {
-                        throw new InvalidDataException(
-                            "Архив обновления повреждён или неполный (отсутствует ZapretManager.exe или ZapretManager.dll).");
+                        throw new InvalidDataException(requireManagedDll
+                            ? "Архив обновления повреждён или неполный (отсутствует ZapretManager.exe или ZapretManager.dll)."
+                            : "Архив обновления повреждён или неполный (отсутствует ZapretManager.exe).");
                     }
                 }
             }
@@ -177,7 +178,32 @@ namespace ZapretManager
             }
         }
 
+        public static bool IsPortableBuild
+        {
+            get { return IsPortableInstallationDir(Zapret.AppBaseDir); }
+        }
+
+        public static bool IsPortableInstallationDir(string appDir)
+        {
+            if (string.IsNullOrWhiteSpace(appDir)) return false;
+            string exe = Path.Combine(appDir, "ZapretManager.exe");
+            string dll = Path.Combine(appDir, "ZapretManager.dll");
+            return File.Exists(exe) && !File.Exists(dll);
+        }
+
+        public static bool IsPortableAssetName(string fileName)
+        {
+            if (string.IsNullOrWhiteSpace(fileName)) return false;
+            return fileName.IndexOf("portable", StringComparison.OrdinalIgnoreCase) >= 0
+                || fileName.IndexOf("standalone", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
         public static GitHubReleaseInfo ParseReleaseJson(string json)
+        {
+            return ParseReleaseJson(json, IsPortableBuild);
+        }
+
+        public static GitHubReleaseInfo ParseReleaseJson(string json, bool preferPortable)
         {
             if (string.IsNullOrWhiteSpace(json)) return null;
 
@@ -191,26 +217,59 @@ namespace ZapretManager
                 if (root.TryGetProperty("published_at", out JsonElement pEl))
                     DateTime.TryParse(pEl.GetString(), out pub);
 
-                string zipUrl = null;
-                string zipName = null;
-                string sha256 = null;
-                long expectedSize = 0;
+                string portableUrl = null, portableName = null, portableSha = null;
+                long portableSize = 0;
+                string lightUrl = null, lightName = null, lightSha = null;
+                long lightSize = 0;
+                string firstUrl = null, firstName = null, firstSha = null;
+                long firstSize = 0;
+
                 if (root.TryGetProperty("assets", out JsonElement assets) && assets.ValueKind == JsonValueKind.Array)
                 {
                     foreach (JsonElement a in assets.EnumerateArray())
                     {
                         string name = a.TryGetProperty("name", out JsonElement nEl) ? (nEl.GetString() ?? "") : "";
                         string dl = a.TryGetProperty("browser_download_url", out JsonElement dEl) ? (dEl.GetString() ?? "") : "";
-                        if (name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(dl))
+                        if (!name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(dl))
+                            continue;
+
+                        string sha = GitHubApiHelper.ExtractSha256(a);
+                        long sz = GitHubApiHelper.ExtractSize(a);
+
+                        if (firstUrl == null)
                         {
-                            zipUrl = dl;
-                            zipName = name;
-                            sha256 = GitHubApiHelper.ExtractSha256(a);
-                            expectedSize = GitHubApiHelper.ExtractSize(a);
-                            break;
+                            firstUrl = dl;
+                            firstName = name;
+                            firstSha = sha;
+                            firstSize = sz;
+                        }
+
+                        if (IsPortableAssetName(name))
+                        {
+                            if (portableUrl == null)
+                            {
+                                portableUrl = dl;
+                                portableName = name;
+                                portableSha = sha;
+                                portableSize = sz;
+                            }
+                        }
+                        else if (lightUrl == null)
+                        {
+                            lightUrl = dl;
+                            lightName = name;
+                            lightSha = sha;
+                            lightSize = sz;
                         }
                     }
                 }
+
+                string zipUrl = preferPortable ? (portableUrl ?? firstUrl) : (lightUrl ?? firstUrl);
+                string zipName = preferPortable ? (portableName ?? firstName) : (lightName ?? firstName);
+                string sha256 = preferPortable ? (portableSha ?? firstSha) : (lightSha ?? firstSha);
+                long expectedSize = preferPortable
+                    ? (portableUrl != null ? portableSize : firstSize)
+                    : (lightUrl != null ? lightSize : firstSize);
 
                 return new GitHubReleaseInfo
                 {
@@ -287,7 +346,7 @@ namespace ZapretManager
             using (HttpClientHandler handler = new HttpClientHandler { UseProxy = false, AllowAutoRedirect = true })
             using (HttpClient client = new HttpClient(handler))
             {
-                client.Timeout = TimeSpan.FromMinutes(2);
+                client.Timeout = TimeSpan.FromMinutes(5);
                 client.DefaultRequestHeaders.UserAgent.ParseAdd("ZapretManager/" + CurrentVersion);
 
                 using (HttpResponseMessage resp = await client.GetAsync(rel.ZipDownloadUrl, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false))
@@ -311,10 +370,11 @@ namespace ZapretManager
                 }
             }
 
+            bool expectPortableZip = IsPortableAssetName(rel.ZipFileName);
             try
             {
                 if (status != null) status("Проверка целостности и SHA-256…");
-                GitHubApiHelper.VerifyDownloadedZip(tempZip, rel.ExpectedSha256, rel.ExpectedSize, requireManagerBinaries: true);
+                GitHubApiHelper.VerifyDownloadedZip(tempZip, rel.ExpectedSha256, rel.ExpectedSize, requireManagerBinaries: true, requireManagedDll: !expectPortableZip);
 
                 if (status != null) status("Распаковка обновления…");
                 Directory.CreateDirectory(extractDir);
@@ -331,8 +391,14 @@ namespace ZapretManager
             }
 
             string exeDir = FindExeDir(extractDir);
-            if (exeDir == null || !File.Exists(Path.Combine(exeDir, "ZapretManager.dll")))
-                throw new InvalidOperationException("В скачанном архиве не найдены ZapretManager.exe и ZapretManager.dll.");
+            bool extractedHasDll = exeDir != null && File.Exists(Path.Combine(exeDir, "ZapretManager.dll"));
+            if (exeDir == null || (!expectPortableZip && !extractedHasDll))
+            {
+                throw new InvalidOperationException(expectPortableZip
+                    ? "В скачанном архиве не найден ZapretManager.exe."
+                    : "В скачанном архиве не найдены ZapretManager.exe и ZapretManager.dll.");
+            }
+            bool scriptPortableMode = expectPortableZip || !extractedHasDll;
 
             string appDir = Zapret.AppBaseDir.TrimEnd('\\');
             string backupDir = Path.Combine(UpdateBackupRoot, id);
@@ -351,7 +417,8 @@ namespace ZapretManager
                 logsDir,
                 updateLogPath,
                 markerPath,
-                rel.TagName ?? "");
+                rel.TagName ?? "",
+                isPortable: scriptPortableMode);
             File.WriteAllText(scriptPath, scriptText, new UTF8Encoding(false));
             Log.Write("Обновление Zapret Manager " + rel.TagName + " подготовлено (лог: update.log), перезапуск…", LogKind.Ok);
 
@@ -384,7 +451,8 @@ namespace ZapretManager
             string logsDir,
             string updateLogPath,
             string markerPath,
-            string targetTag)
+            string targetTag,
+            bool isPortable = false)
         {
             string app = (appDir ?? "").TrimEnd('\\');
             string src = (exeDir ?? "").TrimEnd('\\');
@@ -394,6 +462,9 @@ namespace ZapretManager
             string logFile = updateLogPath ?? "";
             string marker = markerPath ?? "";
             string tag = string.IsNullOrWhiteSpace(targetTag) ? "unknown" : targetTag.Trim();
+            string coreFiles = isPortable
+                ? "ZapretManager.exe"
+                : "ZapretManager.exe ZapretManager.dll ZapretManager.deps.json ZapretManager.runtimeconfig.json";
 
             StringBuilder sb = new StringBuilder();
             sb.AppendLine("@echo off");
@@ -422,7 +493,7 @@ namespace ZapretManager
             sb.AppendLine("timeout /t 1 /nobreak >nul");
             sb.AppendLine(">>\"%LOG_FILE%\" echo [%DATE% %TIME%] [BACKUP] Copying files to %BAK_DIR%");
             sb.AppendLine("mkdir \"%BAK_DIR%\" >nul 2>nul");
-            sb.AppendLine("for %%F in (ZapretManager.exe ZapretManager.dll ZapretManager.deps.json ZapretManager.runtimeconfig.json) do (");
+            sb.AppendLine("for %%F in (" + coreFiles + ") do (");
             sb.AppendLine("  if exist \"%APP_DIR%\\%%F\" (");
             sb.AppendLine("    copy /Y \"%APP_DIR%\\%%F\" \"%BAK_DIR%\\%%F\" >nul");
             sb.AppendLine("    if errorlevel 1 goto backup_failed");
@@ -430,17 +501,18 @@ namespace ZapretManager
             sb.AppendLine("  )");
             sb.AppendLine(")");
             sb.AppendLine("if not exist \"%BAK_DIR%\\ZapretManager.exe\" goto backup_failed");
-            sb.AppendLine("if not exist \"%BAK_DIR%\\ZapretManager.dll\" goto backup_failed");
+            if (!isPortable)
+                sb.AppendLine("if not exist \"%BAK_DIR%\\ZapretManager.dll\" goto backup_failed");
             sb.AppendLine(">>\"%LOG_FILE%\" echo [%DATE% %TIME%] [BACKUP_OK] All core files backed up");
             sb.AppendLine(">>\"%LOG_FILE%\" echo [%DATE% %TIME%] [COPY] Deploying new files from %SRC_DIR%");
             sb.AppendLine("xcopy /E /Y /Q \"%SRC_DIR%\\*\" \"%APP_DIR%\\\" >nul");
             sb.AppendLine("if errorlevel 1 goto rollback");
             sb.AppendLine(">>\"%LOG_FILE%\" echo [%DATE% %TIME%] [VERIFY] Checking all required runtime files");
-            sb.AppendLine("for %%F in (ZapretManager.exe ZapretManager.dll ZapretManager.deps.json ZapretManager.runtimeconfig.json) do (");
+            sb.AppendLine("for %%F in (" + coreFiles + ") do (");
             sb.AppendLine("  if not exist \"%APP_DIR%\\%%F\" goto rollback");
             sb.AppendLine("  for %%S in (\"%APP_DIR%\\%%F\") do if %%~zS LEQ 0 goto rollback");
             sb.AppendLine(")");
-            sb.AppendLine(">>\"%LOG_FILE%\" echo [%DATE% %TIME%] [VERIFY_OK] All 4 files verified");
+            sb.AppendLine(">>\"%LOG_FILE%\" echo [%DATE% %TIME%] [VERIFY_OK] " + (isPortable ? "Portable EXE verified" : "All 4 files verified"));
             sb.AppendLine(">\"%MARKER_FILE%\" echo %BAK_DIR%");
             sb.AppendLine(">>\"%LOG_FILE%\" echo [%DATE% %TIME%] [LAUNCH] Starting updated ZapretManager.exe");
             sb.AppendLine("start \"\" \"%APP_DIR%\\ZapretManager.exe\"");

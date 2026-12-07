@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Net;
 
 namespace ZapretManager.Tests
@@ -27,6 +28,8 @@ namespace ZapretManager.Tests
             Run("ParamTuningDialog rejects zero-hit and STUN-only fake candidates", TestParamTuningScoringAndStunIsolation);
             Run("Zapret.ApplyFakePairInDir copies atomically and rolls back on failure", TestAtomicFakeCopyAndPairRollback);
             Run("SelfUpdater.BuildUpdateScript avoids delayed expansion and verifies before cleanup", TestSelfUpdaterScriptHardening);
+            Run("SelfUpdater selects Portable vs Light zip matching installation mode", TestSelfUpdaterPortableVsLightSelection);
+            Run("SelfUpdater verifies single-file Portable zip and generates Portable update script", TestSelfUpdaterPortableScriptAndZipVerify);
 
             Console.WriteLine();
             Console.WriteLine(string.Format("TOTAL: {0} passed, {1} failed", passed, failed));
@@ -566,6 +569,112 @@ namespace ZapretManager.Tests
             int idxStart = script.IndexOf("start \"\"", StringComparison.Ordinal);
             int idxRmBak = script.IndexOf("rmdir /S /Q \"%BAK_DIR%\"", StringComparison.Ordinal);
             AssertTrue(idxStart > 0 && idxRmBak > idxStart, "Starts new EXE before deleting backup");
+        }
+
+        static void TestSelfUpdaterPortableVsLightSelection()
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "zm_port_chk_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                string exePath = Path.Combine(tempDir, "ZapretManager.exe");
+                string dllPath = Path.Combine(tempDir, "ZapretManager.dll");
+                File.WriteAllText(exePath, "exe");
+                AssertEqual(true, SelfUpdater.IsPortableInstallationDir(tempDir), "EXE without DLL is Portable");
+
+                File.WriteAllText(dllPath, "dll");
+                AssertEqual(false, SelfUpdater.IsPortableInstallationDir(tempDir), "EXE with DLL is Light");
+            }
+            finally
+            {
+                try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true); } catch { }
+            }
+
+            string jsonPortableFirst =
+                "{\"tag_name\":\"v2.3.1\",\"assets\":[" +
+                "{\"name\":\"ZapretManager-v2.3.1-win-x64-portable.zip\",\"browser_download_url\":\"https://example.com/portable.zip\",\"size\":65000000}," +
+                "{\"name\":\"ZapretManager-v2.3.1-win-x64-light.zip\",\"browser_download_url\":\"https://example.com/light.zip\",\"size\":600000}" +
+                "]}";
+            GitHubReleaseInfo rLightFromFirst = SelfUpdater.ParseReleaseJson(jsonPortableFirst, preferPortable: false);
+            GitHubReleaseInfo rPortFromFirst = SelfUpdater.ParseReleaseJson(jsonPortableFirst, preferPortable: true);
+            AssertEqual("ZapretManager-v2.3.1-win-x64-light.zip", rLightFromFirst.ZipFileName, "Light chooses light zip even if portable appears first");
+            AssertEqual("ZapretManager-v2.3.1-win-x64-portable.zip", rPortFromFirst.ZipFileName, "Portable chooses portable zip");
+
+            string jsonLightFirst =
+                "{\"tag_name\":\"v2.3.1\",\"assets\":[" +
+                "{\"name\":\"ZapretManager-v2.3.1-win-x64-light.zip\",\"browser_download_url\":\"https://example.com/light.zip\",\"size\":600000}," +
+                "{\"name\":\"ZapretManager-v2.3.1-win-x64-portable.zip\",\"browser_download_url\":\"https://example.com/portable.zip\",\"size\":65000000}" +
+                "]}";
+            GitHubReleaseInfo rLightFromSecond = SelfUpdater.ParseReleaseJson(jsonLightFirst, preferPortable: false);
+            GitHubReleaseInfo rPortFromSecond = SelfUpdater.ParseReleaseJson(jsonLightFirst, preferPortable: true);
+            AssertEqual("ZapretManager-v2.3.1-win-x64-light.zip", rLightFromSecond.ZipFileName, "Light chooses light zip");
+            AssertEqual("ZapretManager-v2.3.1-win-x64-portable.zip", rPortFromSecond.ZipFileName, "Portable chooses portable zip even if light appears first");
+
+            string jsonLegacy =
+                "{\"tag_name\":\"v2.3.0\",\"assets\":[" +
+                "{\"name\":\"ZapretManager-v2.3.0-win-x64.zip\",\"browser_download_url\":\"https://example.com/legacy.zip\",\"size\":590000}" +
+                "]}";
+            AssertEqual("ZapretManager-v2.3.0-win-x64.zip", SelfUpdater.ParseReleaseJson(jsonLegacy, preferPortable: false).ZipFileName, "Legacy fallback for Light");
+            AssertEqual("ZapretManager-v2.3.0-win-x64.zip", SelfUpdater.ParseReleaseJson(jsonLegacy, preferPortable: true).ZipFileName, "Legacy fallback for Portable");
+        }
+
+        static void TestSelfUpdaterPortableScriptAndZipVerify()
+        {
+            string script = SelfUpdater.BuildUpdateScript(
+                12345,
+                @"C:\Apps!\ZapretManager",
+                @"C:\Temp\ext",
+                @"C:\Temp\ext_root",
+                @"C:\Data\update_backup\id2",
+                @"C:\Data\logs",
+                @"C:\Data\logs\update.log",
+                @"C:\Data\pending_update_backup.txt",
+                "v2.3.1",
+                isPortable: true);
+
+            AssertTrue(!script.Contains("enabledelayedexpansion"), "Portable script must not use enabledelayedexpansion");
+            AssertTrue(script.Contains("ZapretManager.exe"), "Portable script verifies ZapretManager.exe");
+            AssertTrue(!script.Contains("ZapretManager.dll"), "Portable script does not require ZapretManager.dll");
+            AssertTrue(!script.Contains("ZapretManager.deps.json"), "Portable script does not require deps.json");
+            AssertTrue(!script.Contains("ZapretManager.runtimeconfig.json"), "Portable script does not require runtimeconfig.json");
+            AssertTrue(script.Contains(":rollback"), "Portable script includes rollback");
+            AssertTrue(script.Contains(":launch_failed"), "Portable script includes launch_failed");
+            AssertTrue(script.Contains(":backup_failed"), "Portable script includes backup_failed");
+            AssertTrue(script.Contains("[VERIFY_OK]"), "Portable script includes VERIFY_OK");
+            AssertTrue(script.Contains("[LAUNCH_OK]"), "Portable script includes LAUNCH_OK");
+
+            int idxStart = script.IndexOf("start \"\"", StringComparison.Ordinal);
+            int idxRmBak = script.IndexOf("rmdir /S /Q \"%BAK_DIR%\"", StringComparison.Ordinal);
+            AssertTrue(idxStart > 0 && idxRmBak > idxStart, "Portable script starts new EXE before deleting backup");
+
+            string tempZip = Path.Combine(Path.GetTempPath(), "zm_port_zip_" + Guid.NewGuid().ToString("N") + ".zip");
+            try
+            {
+                using (ZipArchive arc = ZipFile.Open(tempZip, ZipArchiveMode.Create))
+                {
+                    ZipArchiveEntry e = arc.CreateEntry("ZapretManager.exe");
+                    using (Stream s = e.Open())
+                    using (StreamWriter w = new StreamWriter(s))
+                        w.Write("portable_exe_payload");
+                }
+
+                GitHubApiHelper.VerifyDownloadedZip(tempZip, null, 0, requireManagerBinaries: true, requireManagedDll: false);
+
+                bool rejectedWithoutDll = false;
+                try
+                {
+                    GitHubApiHelper.VerifyDownloadedZip(tempZip, null, 0, requireManagerBinaries: true, requireManagedDll: true);
+                }
+                catch (InvalidDataException)
+                {
+                    rejectedWithoutDll = true;
+                }
+                AssertTrue(rejectedWithoutDll, "Light verification rejects zip missing ZapretManager.dll");
+            }
+            finally
+            {
+                try { if (File.Exists(tempZip)) File.Delete(tempZip); } catch { }
+            }
         }
     }
 }
