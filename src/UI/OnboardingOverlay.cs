@@ -1114,6 +1114,27 @@ namespace ZapretManager
             liveTerminal.AppendLine(line, kind);
         }
 
+        void BeginTerminalBlock(string headerLine, LogKind kind = LogKind.Head)
+        {
+            if (IsDisposed || liveTerminal == null || liveTerminal.IsDisposed)
+                return;
+            if (InvokeRequired)
+            {
+                if (!IsHandleCreated) return;
+                try
+                {
+                    BeginInvoke((Action)delegate
+                    {
+                        if (!IsDisposed && liveTerminal != null && !liveTerminal.IsDisposed)
+                            liveTerminal.StartNewBlock(headerLine, kind);
+                    });
+                }
+                catch { }
+                return;
+            }
+            liveTerminal.StartNewBlock(headerLine, kind);
+        }
+
         async void RunLiveTestSequenceAsync()
         {
             testRunning = true;
@@ -1139,12 +1160,6 @@ namespace ZapretManager
             DiscordVoiceEndpointInfo voiceEp = SmartWatchdog.FindRecentDiscordVoiceEndpoint();
             Action<string, LogKind> onLog = AppendTerminalLine;
 
-            AppendTerminalLine(string.Format("[init] Найдено стратегий: {0}  |  Целей проверки: {1}", strategies.Count, keyTargets.Count), LogKind.Head);
-            if (voiceEp != null && voiceEp.HasVoiceUdp)
-                AppendTerminalLine(string.Format("[init] Голосовой UDP endpoint: {0}:{1}", voiceEp.VoiceIp, voiceEp.VoicePort), LogKind.Info);
-            else
-                AppendTerminalLine("[init] Голосовой UDP endpoint не активен — при подборе будет использоваться STUN fallback", LogKind.Info);
-
             int fullFound = 0;
             int partialFound = 0;
 
@@ -1163,7 +1178,7 @@ namespace ZapretManager
                         liveHeader.SetScanProgress(idx + 1, strategies.Count, strat, "проверка серверов…", eff);
                     });
 
-                    AppendTerminalLine(string.Format("[scan {0}/{1}] {2}", idx + 1, strategies.Count, strat), LogKind.Head);
+                    BeginTerminalBlock(string.Format("[scan {0}/{1}] {2}", idx + 1, strategies.Count, strat), LogKind.Head);
                     StrategyScanOutcome scan = await OnboardingEngine.ScanSingleStrategyAsync(strat, keyTargets, slot, token, onLog).ConfigureAwait(false);
                     scans.Add(scan);
 
@@ -1177,6 +1192,8 @@ namespace ZapretManager
                         string sub = scan.IsFullEffective ? "подходит (DC + YT)" : (scan.IsPartialEffective ? "частично" : "пропущена");
                         liveHeader.SetScanProgress(idx + 1, strategies.Count, strat, sub, eff, advanceBar: true);
                     });
+
+                    await Task.Delay(320, token).ConfigureAwait(false);
                 }
 
                 List<StrategyScanOutcome> effective = new List<StrategyScanOutcome>();
@@ -1197,7 +1214,7 @@ namespace ZapretManager
 
                 if (effective.Count == 0)
                 {
-                    AppendTerminalLine("[done] Эффективных стратегий для текущей сети не найдено.", LogKind.Warn);
+                    BeginTerminalBlock("[done] Эффективных стратегий для текущей сети не найдено.", LogKind.Warn);
                     BeginInvoke((Action)delegate
                     {
                         if (IsDisposed) return;
@@ -1220,7 +1237,12 @@ namespace ZapretManager
                     return pa.CompareTo(pb);
                 });
 
-                AppendTerminalLine(string.Format("[stage 2/2] Отобрано стратегий для тонкого подбора: {0}", effective.Count), LogKind.Head);
+                BeginTerminalBlock(string.Format("[stage 2/2] Отобрано стратегий для подбора параметров: {0}", effective.Count), LogKind.Head);
+                if (voiceEp != null && voiceEp.HasVoiceUdp)
+                    AppendTerminalLine(string.Format("  voice udp endpoint: {0}:{1}", voiceEp.VoiceIp, voiceEp.VoicePort), LogKind.Info);
+                else
+                    AppendTerminalLine("  voice udp endpoint inactive -> STUN fallback", LogKind.Info);
+                await Task.Delay(420, token).ConfigureAwait(false);
 
                 for (int eIdx = 0; eIdx < effective.Count; eIdx++)
                 {
@@ -1234,6 +1256,7 @@ namespace ZapretManager
                         liveHeader.SetTuningProgress(curIdx + 1, effective.Count, scan.Strategy, "подбор параметров…", effective.Count, builtPresets.Count);
                     });
 
+                    BeginTerminalBlock(string.Format("[tune {0}/{1}] {2}", curIdx + 1, effective.Count, scan.Strategy), LogKind.Head);
                     BypassPreset preset = await OnboardingEngine.TuneStrategyToPresetAsync(
                         scan,
                         allTargets,
@@ -1274,9 +1297,11 @@ namespace ZapretManager
                         }
                         liveHeader.SetTuningProgress(curIdx + 1, effective.Count, scan.Strategy, "пресет сохранён", effective.Count, builtPresets.Count, advanceBar: true);
                     });
+
+                    await Task.Delay(340, token).ConfigureAwait(false);
                 }
 
-                AppendTerminalLine(string.Format("[done] Готово пресетов: {0}. Переход к выбору…", builtPresets.Count), LogKind.Ok);
+                BeginTerminalBlock(string.Format("[done] Готово пресетов: {0}. Переход к выбору…", builtPresets.Count), LogKind.Ok);
                 await Task.Delay(380, token).ConfigureAwait(false);
                 BeginInvoke((Action)delegate
                 {
@@ -1964,6 +1989,8 @@ namespace ZapretManager
         sealed class SeamlessTerminalPanel : Panel
         {
             const int MaxLines = 260;
+            const double ExitDurationMs = 135.0;
+            const double LineFadeDurationMs = 145.0;
 
             sealed class TermLine
             {
@@ -1974,8 +2001,11 @@ namespace ZapretManager
 
             readonly float dpi;
             readonly List<TermLine> lines = new List<TermLine>();
+            readonly List<TermLine> exitingLines = new List<TermLine>();
             readonly System.Windows.Forms.Timer fadeTimer;
             readonly Stopwatch clock = new Stopwatch();
+            long exitStartMs = -1;
+            long blockAppearAtMs;
             int scrollBackLines;
 
             int S(int px) { return (int)Math.Round(px * dpi); }
@@ -1994,12 +2024,28 @@ namespace ZapretManager
                 {
                     long now = clock.ElapsedMilliseconds;
                     bool animating = false;
-                    for (int i = Math.Max(0, lines.Count - 48); i < lines.Count; i++)
+                    if (exitingLines.Count > 0 && exitStartMs >= 0)
                     {
-                        if (now - lines[i].AddedMs < 155)
+                        if (now - exitStartMs >= ExitDurationMs)
+                        {
+                            exitingLines.Clear();
+                            exitStartMs = -1;
+                            animating = true;
+                        }
+                        else
                         {
                             animating = true;
-                            break;
+                        }
+                    }
+                    if (!animating)
+                    {
+                        for (int i = Math.Max(0, lines.Count - 48); i < lines.Count; i++)
+                        {
+                            if (now - lines[i].AddedMs < (long)LineFadeDurationMs + 15)
+                            {
+                                animating = true;
+                                break;
+                            }
                         }
                     }
                     Invalidate();
@@ -2008,14 +2054,58 @@ namespace ZapretManager
                 };
             }
 
+            public void StartNewBlock(string headerText, LogKind headerKind)
+            {
+                long now = clock.ElapsedMilliseconds;
+                if (lines.Count > 0)
+                {
+                    int lineH = Math.Max(S(16), S(17));
+                    int h = Math.Max(S(40), ClientSize.Height);
+                    int visibleCap = Math.Max(1, (h - S(12)) / lineH);
+                    int startIdx = lines.Count <= visibleCap
+                        ? 0
+                        : Math.Max(0, lines.Count - visibleCap - scrollBackLines);
+                    int count = Math.Min(visibleCap, lines.Count - startIdx);
+                    exitingLines.Clear();
+                    for (int i = 0; i < count; i++)
+                        exitingLines.Add(lines[startIdx + i]);
+                    exitStartMs = now;
+                    blockAppearAtMs = now + (long)ExitDurationMs;
+                }
+                else
+                {
+                    exitingLines.Clear();
+                    exitStartMs = -1;
+                    blockAppearAtMs = now;
+                }
+
+                lines.Clear();
+                scrollBackLines = 0;
+                if (!string.IsNullOrEmpty(headerText))
+                {
+                    lines.Add(new TermLine
+                    {
+                        Text = headerText,
+                        Kind = headerKind,
+                        AddedMs = blockAppearAtMs
+                    });
+                }
+                if (!fadeTimer.Enabled) fadeTimer.Start();
+                Invalidate();
+            }
+
             public void AppendLine(string text, LogKind kind)
             {
                 if (string.IsNullOrEmpty(text)) return;
+                long now = clock.ElapsedMilliseconds;
+                long baseTs = Math.Max(now, blockAppearAtMs);
+                long stagger = lines.Count > 0 ? lines[lines.Count - 1].AddedMs + 14 : baseTs;
+                long ts = Math.Max(baseTs, Math.Min(baseTs + 120, stagger));
                 lines.Add(new TermLine
                 {
                     Text = text,
                     Kind = kind,
-                    AddedMs = clock.ElapsedMilliseconds
+                    AddedMs = ts
                 });
                 if (lines.Count > MaxLines)
                 {
@@ -2077,11 +2167,41 @@ namespace ZapretManager
 
                 int w = ClientSize.Width;
                 int h = ClientSize.Height;
-                if (w <= 4 || h <= 10 || lines.Count == 0) return;
+                if (w <= 4 || h <= 10 || (lines.Count == 0 && exitingLines.Count == 0)) return;
 
                 int padTop = S(6);
                 int padBot = S(6);
                 int lineH = Math.Max(S(16), S(17));
+                long now = clock.ElapsedMilliseconds;
+
+                if (exitingLines.Count > 0 && exitStartMs >= 0)
+                {
+                    double u = Math.Min(1.0, Math.Max(0.0, (now - exitStartMs) / ExitDurationMs));
+                    if (u < 1.0)
+                    {
+                        double remain = (1.0 - u) * (1.0 - u);
+                        int driftY = -(int)Math.Round(S(6) * u);
+                        using (Font fMono = new Font("Consolas", 8.8f))
+                        {
+                            int yExit = padTop + driftY;
+                            for (int i = 0; i < exitingLines.Count; i++)
+                            {
+                                TermLine ln = exitingLines[i];
+                                Color col = BlendColor(p.BgMain, ColorForKind(p, ln.Kind), remain);
+                                TextRenderer.DrawText(g, ln.Text, fMono,
+                                    new Rectangle(0, yExit, w - S(4), lineH),
+                                    col, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+                                yExit += lineH;
+                            }
+                        }
+                        return;
+                    }
+                    exitingLines.Clear();
+                    exitStartMs = -1;
+                }
+
+                if (lines.Count == 0) return;
+
                 int visibleCap = Math.Max(1, (h - padTop - padBot) / lineH);
                 int maxScroll = Math.Max(0, lines.Count - visibleCap);
                 if (scrollBackLines > maxScroll) scrollBackLines = maxScroll;
@@ -2090,7 +2210,6 @@ namespace ZapretManager
                     ? 0
                     : Math.Max(0, lines.Count - visibleCap - scrollBackLines);
                 int count = Math.Min(visibleCap, lines.Count - startIdx);
-                long now = clock.ElapsedMilliseconds;
 
                 using (Font fMono = new Font("Consolas", 8.8f))
                 {
@@ -2098,10 +2217,16 @@ namespace ZapretManager
                     for (int i = 0; i < count; i++)
                     {
                         TermLine ln = lines[startIdx + i];
-                        long age = Math.Max(0, now - ln.AddedMs);
-                        double t = Math.Min(1.0, age / 145.0);
+                        if (now < ln.AddedMs)
+                        {
+                            y += lineH;
+                            continue;
+                        }
+                        long age = now - ln.AddedMs;
+                        double t = Math.Min(1.0, age / LineFadeDurationMs);
+                        double ease = 1.0 - (1.0 - t) * (1.0 - t);
                         Color baseCol = ColorForKind(p, ln.Kind);
-                        Color col = BlendColor(p.BgMain, baseCol, 0.25 + 0.75 * t);
+                        Color col = BlendColor(p.BgMain, baseCol, ease);
 
                         TextRenderer.DrawText(g, ln.Text, fMono,
                             new Rectangle(0, y, w - S(4), lineH),

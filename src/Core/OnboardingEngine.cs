@@ -359,7 +359,7 @@ namespace ZapretManager
                 }
             }
 
-            EmitLog(onLog, string.Format("[tune] {0} -> starting parameter search", strategy), LogKind.Head);
+            EmitLog(onLog, "  starting parameter search (ipset / yt-ws / udp fake)...", LogKind.Info);
 
             string origIpset = Zapret.IpsetStatus();
             string origYtWs = Zapret.IsV2 ? Zapret.LoadYoutubeWsMode() : null;
