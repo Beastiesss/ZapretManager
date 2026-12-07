@@ -13,6 +13,188 @@ namespace ZapretManager
 {
     public sealed partial class MainForm : Form
     {
+        sealed class ToggleSwitch : Control
+        {
+            const double AnimDurationMs = 150.0;
+
+            bool isChecked;
+            bool hovered;
+            string labelText = "";
+            float visualPos;
+            float animStartPos;
+            long animStartMs;
+            readonly System.Windows.Forms.Timer animTimer;
+            readonly Stopwatch clock = new Stopwatch();
+
+            public event EventHandler CheckedChanged;
+
+            public bool Checked
+            {
+                get { return isChecked; }
+                set
+                {
+                    if (isChecked == value) return;
+                    isChecked = value;
+                    float target = value ? 1f : 0f;
+                    if (IsHandleCreated)
+                    {
+                        animStartPos = visualPos;
+                        animStartMs = clock.ElapsedMilliseconds;
+                        if (!animTimer.Enabled) animTimer.Start();
+                    }
+                    else
+                    {
+                        visualPos = target;
+                        animTimer.Stop();
+                        Invalidate();
+                    }
+                    EventHandler handler = CheckedChanged;
+                    if (handler != null) handler(this, EventArgs.Empty);
+                }
+            }
+
+            public new string Text
+            {
+                get { return labelText; }
+                set { labelText = value ?? ""; Invalidate(); }
+            }
+
+            public ToggleSwitch()
+            {
+                DoubleBuffered = true;
+                Cursor = Cursors.Hand;
+                TabStop = true;
+                BackColor = Theme.Current.BgCard;
+                Font = new Font("Segoe UI", 9.0f);
+                SetStyle(ControlStyles.AllPaintingInWmPaint
+                    | ControlStyles.UserPaint
+                    | ControlStyles.OptimizedDoubleBuffer
+                    | ControlStyles.ResizeRedraw, true);
+
+                clock.Start();
+                animTimer = new System.Windows.Forms.Timer { Interval = 16 };
+                animTimer.Tick += delegate
+                {
+                    double elapsed = Math.Max(0, clock.ElapsedMilliseconds - animStartMs);
+                    double t = Math.Min(1.0, elapsed / AnimDurationMs);
+                    double inv = 1.0 - t;
+                    double ease = 1.0 - inv * inv * inv;
+                    float target = isChecked ? 1f : 0f;
+                    visualPos = animStartPos + (target - animStartPos) * (float)ease;
+                    Invalidate();
+                    if (t >= 1.0)
+                    {
+                        visualPos = target;
+                        animTimer.Stop();
+                    }
+                };
+
+                MouseEnter += delegate { hovered = true; Invalidate(); };
+                MouseLeave += delegate { hovered = false; Invalidate(); };
+                MouseDown += delegate(object s, MouseEventArgs e)
+                {
+                    if (e.Button == MouseButtons.Left)
+                    {
+                        Focus();
+                        Checked = !Checked;
+                    }
+                };
+                KeyDown += delegate(object s, KeyEventArgs e)
+                {
+                    if (e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter)
+                    {
+                        e.Handled = true;
+                        Checked = !Checked;
+                    }
+                };
+            }
+
+            public void RefreshTheme()
+            {
+                BackColor = Theme.Current.BgCard;
+                Invalidate();
+            }
+
+            static Color BlendColor(Color from, Color to, double t)
+            {
+                double c = Math.Max(0.0, Math.Min(1.0, t));
+                int r = (int)Math.Round(from.R + (to.R - from.R) * c);
+                int g = (int)Math.Round(from.G + (to.G - from.G) * c);
+                int b = (int)Math.Round(from.B + (to.B - from.B) * c);
+                return Color.FromArgb(r, g, b);
+            }
+
+            static GraphicsPath CapsulePath(float x, float y, float w, float h)
+            {
+                GraphicsPath gp = new GraphicsPath();
+                float r = h;
+                gp.AddArc(x, y, r, r, 90, 180);
+                gp.AddArc(x + w - r, y, r, r, 270, 180);
+                gp.CloseFigure();
+                return gp;
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                ThemePalette p = Theme.Current;
+                Graphics g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.Clear(p.BgCard);
+
+                int w = ClientSize.Width;
+                int h = ClientSize.Height;
+                if (w <= 8 || h <= 8) return;
+
+                int trackW = Theme.Scale(this, 36);
+                int trackH = Theme.Scale(this, 20);
+                int trackX = Theme.Scale(this, 2);
+                int trackY = (h - trackH) / 2;
+
+                Color offTrack = hovered ? p.BgHover : p.BgInput;
+                Color onTrack = hovered ? p.AccentHover : p.Accent;
+                Color trackCol = BlendColor(offTrack, onTrack, visualPos);
+                Color offBorder = hovered ? p.Accent : p.Border;
+                Color onBorder = hovered ? p.AccentHover : p.Accent;
+                Color borderCol = BlendColor(offBorder, onBorder, visualPos);
+
+                using (GraphicsPath tp = CapsulePath(trackX, trackY, trackW, trackH))
+                {
+                    using (SolidBrush tb = new SolidBrush(trackCol))
+                        g.FillPath(tb, tp);
+                    using (Pen pen = new Pen(borderCol, 1f))
+                        g.DrawPath(pen, tp);
+                }
+
+                int pad = Math.Max(2, Theme.Scale(this, 3));
+                int knobD = Math.Max(8, trackH - pad * 2);
+                float minX = trackX + pad;
+                float maxX = trackX + trackW - knobD - pad;
+                float kx = minX + (maxX - minX) * visualPos;
+                float ky = trackY + (trackH - knobD) / 2f;
+                Color knobOff = hovered ? p.TextPrimary : p.TextSecondary;
+                Color knobCol = BlendColor(knobOff, Color.White, visualPos);
+                using (SolidBrush kb = new SolidBrush(knobCol))
+                    g.FillEllipse(kb, kx, ky, knobD, knobD);
+
+                int textX = trackX + trackW + Theme.Scale(this, 12);
+                int textW = Math.Max(20, w - textX - 2);
+                TextRenderer.DrawText(g, labelText, Font,
+                    new Rectangle(textX, 0, textW, h),
+                    p.TextPrimary,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing && animTimer != null)
+                {
+                    animTimer.Stop();
+                    animTimer.Dispose();
+                }
+                base.Dispose(disposing);
+            }
+        }
+
         Panel BuildSettingsPage()
         {
             Panel page = new ParticleHostPanel { AutoScroll = true, Particles = particles };
@@ -45,14 +227,15 @@ namespace ZapretManager
             Panel spacer1 = new Panel { Dock = DockStyle.Top, Height = 12 };
             Panel cardBehavior = RegisterCard(Theme.CreateCard(14));
             cardBehavior.Dock = DockStyle.Top;
-            cardBehavior.Height = 238;
+            cardBehavior.Height = 252;
             cardBehavior.Controls.Add(RegisterPrimary(new Label { Text = "Автозапуск, автообновление и мониторинг", Font = new Font("Segoe UI Semibold", 10.2f), Location = new Point(14, 12), AutoSize = true }));
 
-            chkAutostart = RegisterCheck(new CheckBox
+            chkAutostart = RegisterToggle(new ToggleSwitch
             {
                 Text = "Запускать Zapret Manager в трее при входе в Windows",
                 Location = new Point(14, 44),
-                AutoSize = true
+                Size = new Size(740, 28),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             });
             chkAutostart.CheckedChanged += delegate
             {
@@ -61,11 +244,12 @@ namespace ZapretManager
                 Task.Run(() => Zapret.SetAutostart(on, Application.ExecutablePath));
             };
 
-            chkSelfAutoUpdate = RegisterCheck(new CheckBox
+            chkSelfAutoUpdate = RegisterToggle(new ToggleSwitch
             {
                 Text = "Автоматически обновлять Zapret Manager с GitHub при запуске",
-                Location = new Point(14, 74),
-                AutoSize = true
+                Location = new Point(14, 77),
+                Size = new Size(740, 28),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             });
             chkSelfAutoUpdate.CheckedChanged += delegate
             {
@@ -73,11 +257,12 @@ namespace ZapretManager
                 Settings.SetBool("SelfAutoUpdate", chkSelfAutoUpdate.Checked);
             };
 
-            chkAutoUpdate = RegisterCheck(new CheckBox
+            chkAutoUpdate = RegisterToggle(new ToggleSwitch
             {
                 Text = "Проверять обновления zapret-discord-youtube при запуске",
-                Location = new Point(14, 104),
-                AutoSize = true
+                Location = new Point(14, 110),
+                Size = new Size(740, 28),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             });
             chkAutoUpdate.CheckedChanged += delegate
             {
@@ -85,11 +270,12 @@ namespace ZapretManager
                 Zapret.SetAutoUpdate(chkAutoUpdate.Checked);
             };
 
-            chkProbeAuto = RegisterCheck(new CheckBox
+            chkProbeAuto = RegisterToggle(new ToggleSwitch
             {
                 Text = "Автоматически проверять пинг каждые 5 минут в трее",
-                Location = new Point(14, 134),
-                AutoSize = true
+                Location = new Point(14, 143),
+                Size = new Size(740, 28),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             });
             chkProbeAuto.CheckedChanged += delegate
             {
@@ -97,11 +283,12 @@ namespace ZapretManager
                 Settings.SetBool("ProbeEvery5Min", chkProbeAuto.Checked);
             };
 
-            chkWatchdog = RegisterCheck(new CheckBox
+            chkWatchdog = RegisterToggle(new ToggleSwitch
             {
                 Text = "Детектор падений: предлагать рабочую стратегию при сбое обхода",
-                Location = new Point(14, 164),
-                AutoSize = true
+                Location = new Point(14, 176),
+                Size = new Size(740, 28),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             });
             chkWatchdog.CheckedChanged += delegate
             {
@@ -109,11 +296,12 @@ namespace ZapretManager
                 Settings.SetBool("SmartWatchdog", chkWatchdog.Checked);
             };
 
-            chkLivePing = RegisterCheck(new CheckBox
+            chkLivePing = RegisterToggle(new ToggleSwitch
             {
                 Text = "Фоновый пинг Discord / YouTube (5 сек на «Тестировании», 25 сек на остальных)",
-                Location = new Point(14, 194),
-                AutoSize = true
+                Location = new Point(14, 209),
+                Size = new Size(740, 28),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             });
             chkLivePing.CheckedChanged += delegate
             {
@@ -130,51 +318,136 @@ namespace ZapretManager
             cardBehavior.Controls.Add(chkLivePing);
 
             Panel spacer2 = new Panel { Dock = DockStyle.Top, Height = 12 };
-            Panel cardDirs = RegisterCard(Theme.CreateCard(14));
-            cardDirs.Dock = DockStyle.Top;
-            cardDirs.Height = 152;
-            cardDirs.Controls.Add(RegisterPrimary(new Label { Text = "Служебные папки и обновления Zapret Manager (v" + SelfUpdater.CurrentVersion + ")", Font = new Font("Segoe UI Semibold", 10.2f), Location = new Point(14, 12), AutoSize = true }));
+            Panel cardActiveDir = RegisterCard(Theme.CreateCard(14));
+            cardActiveDir.Dock = DockStyle.Top;
+            cardActiveDir.Height = 124;
+            cardActiveDir.Controls.Add(RegisterPrimary(new Label
+            {
+                Text = "Активная папка",
+                Font = new Font("Segoe UI Semibold", 10.2f),
+                Location = new Point(14, 12),
+                AutoSize = true
+            }));
+            cardActiveDir.Controls.Add(RegisterSecondary(new Label
+            {
+                Text = "Путь хранения сборок Zapret, настроек, статистики и пресетов (из мастера настройки)",
+                Font = new Font("Segoe UI", 8.5f),
+                Location = new Point(14, 34),
+                AutoSize = true
+            }));
 
-            FlowLayoutPanel dirFlow = new FlowLayoutPanel { Location = new Point(14, 46), Size = new Size(760, 92), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right, WrapContents = true };
-            btnSelfUpdate = RegisterButton(Theme.CreateButton("Обновить Zapret Manager", primary: true));
-            btnSelfUpdate.Width = 204;
-            btnSelfUpdate.Margin = new Padding(0, 0, 8, 8);
-            btnSelfUpdate.Click += delegate { RunSelfUpdate(btnSelfUpdate, skipConfirm: false, preloadedRelease: pendingSelfUpdate); };
+            txtSettingsActiveDir = new TextBox
+            {
+                ReadOnly = true,
+                BorderStyle = BorderStyle.FixedSingle,
+                Font = new Font("Consolas", 9.0f),
+                Location = new Point(14, 60),
+                Size = new Size(520, 26),
+                Text = Zapret.ManagerDataDir.TrimEnd('\\')
+            };
+            inputControls.Add(txtSettingsActiveDir);
 
-            btnOpenAppDir = RegisterButton(Theme.CreateButton("Папка программы"));
-            btnOpenAppDir.Width = 142;
-            btnOpenAppDir.Margin = new Padding(0, 0, 8, 8);
-            btnOpenAppDir.Click += delegate { OpenDir(Zapret.AppBaseDir); };
+            btnActiveDirChange = RegisterButton(Theme.CreateButton("Изменить"));
+            btnActiveDirChange.Size = new Size(106, 28);
+            btnActiveDirChange.Click += delegate { ChangeActiveDataDirFromSettings(); };
 
-            btnOpenDataDir = RegisterButton(Theme.CreateButton("Папка версий и данных"));
-            btnOpenDataDir.Width = 172;
-            btnOpenDataDir.Margin = new Padding(0, 0, 8, 8);
-            btnOpenDataDir.Click += delegate { Directory.CreateDirectory(Zapret.ManagerDataDir); OpenDir(Zapret.ManagerDataDir); };
+            btnActiveDirOpen = RegisterButton(Theme.CreateButton("Перейти"));
+            btnActiveDirOpen.Size = new Size(100, 28);
+            btnActiveDirOpen.Click += delegate
+            {
+                Directory.CreateDirectory(Zapret.ManagerDataDir);
+                OpenDir(Zapret.ManagerDataDir);
+            };
 
-            btnOpenLogsDir = RegisterButton(Theme.CreateButton("Папка логов"));
-            btnOpenLogsDir.Width = 116;
-            btnOpenLogsDir.Margin = new Padding(0, 0, 8, 8);
-            btnOpenLogsDir.Click += delegate { Directory.CreateDirectory(Zapret.LogsDir); OpenDir(Zapret.LogsDir); };
+            lblSettingsActiveDirWarn = new Label
+            {
+                Text = "",
+                Font = new Font("Segoe UI", 8.2f),
+                ForeColor = Theme.Current.Warning,
+                Location = new Point(14, 94),
+                Size = new Size(740, 20),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                AutoEllipsis = true,
+                Visible = false
+            };
 
-            btnRunOnboardingWizard = RegisterButton(Theme.CreateButton("Мастер настройки"));
-            btnRunOnboardingWizard.Width = 152;
-            btnRunOnboardingWizard.Margin = new Padding(0, 0, 8, 8);
+            cardActiveDir.Controls.Add(txtSettingsActiveDir);
+            cardActiveDir.Controls.Add(btnActiveDirChange);
+            cardActiveDir.Controls.Add(btnActiveDirOpen);
+            cardActiveDir.Controls.Add(lblSettingsActiveDirWarn);
+            cardActiveDir.Resize += delegate
+            {
+                int cw = cardActiveDir.ClientSize.Width;
+                int padR = S(14);
+                int padL = S(14);
+                int gap = S(8);
+                int rowY = S(60);
+                int btnOpenW = S(100);
+                int btnChgW = S(106);
+                int btnH = S(28);
+                if (btnActiveDirOpen != null && !btnActiveDirOpen.IsDisposed)
+                {
+                    btnActiveDirOpen.Size = new Size(btnOpenW, btnH);
+                    btnActiveDirOpen.Location = new Point(Math.Max(padL + S(260), cw - padR - btnOpenW), rowY);
+                }
+                if (btnActiveDirChange != null && !btnActiveDirChange.IsDisposed && btnActiveDirOpen != null)
+                {
+                    btnActiveDirChange.Size = new Size(btnChgW, btnH);
+                    btnActiveDirChange.Location = new Point(Math.Max(padL + S(140), btnActiveDirOpen.Left - gap - btnChgW), rowY);
+                }
+                if (txtSettingsActiveDir != null && !txtSettingsActiveDir.IsDisposed && btnActiveDirChange != null)
+                {
+                    int boxY = rowY + Math.Max(0, (btnH - txtSettingsActiveDir.Height) / 2);
+                    txtSettingsActiveDir.Location = new Point(padL, boxY);
+                    txtSettingsActiveDir.Width = Math.Max(S(140), btnActiveDirChange.Left - padL - gap);
+                }
+                if (lblSettingsActiveDirWarn != null && !lblSettingsActiveDirWarn.IsDisposed)
+                    lblSettingsActiveDirWarn.Width = Math.Max(S(180), cw - padL - padR);
+            };
+
+            Panel spacer3 = new Panel { Dock = DockStyle.Top, Height = 12 };
+            Panel cardWizard = RegisterCard(Theme.CreateCard(14));
+            cardWizard.Dock = DockStyle.Top;
+            cardWizard.Height = 188;
+            cardWizard.Controls.Add(RegisterPrimary(new Label
+            {
+                Text = "Мастер настройки",
+                Font = new Font("Segoe UI Semibold", 10.2f),
+                Location = new Point(14, 12),
+                AutoSize = true
+            }));
+
+            btnRunOnboardingWizard = RegisterButton(Theme.CreateButton("Запустить мастер", primary: true));
+            btnRunOnboardingWizard.Size = new Size(164, 30);
+            btnRunOnboardingWizard.Location = new Point(580, 10);
             btnRunOnboardingWizard.Click += delegate { ShowOnboardingOverlay(autoRun: false); };
 
-            btnAbout = RegisterButton(Theme.CreateButton("О программе"));
-            btnAbout.Width = 118;
-            btnAbout.Margin = new Padding(0, 0, 8, 8);
-            btnAbout.Click += delegate { ShowAbout(); };
+            lblWizardLastRun = RegisterSecondary(new Label { Location = new Point(14, 48), Size = new Size(740, 22), Font = new Font("Segoe UI", 8.9f), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right, AutoEllipsis = true });
+            lblWizardVersion = RegisterSecondary(new Label { Location = new Point(14, 74), Size = new Size(740, 22), Font = new Font("Segoe UI", 8.9f), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right, AutoEllipsis = true });
+            lblWizardStrategy = RegisterSecondary(new Label { Location = new Point(14, 100), Size = new Size(740, 22), Font = new Font("Segoe UI", 8.9f), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right, AutoEllipsis = true });
+            lblWizardParams = RegisterSecondary(new Label { Location = new Point(14, 126), Size = new Size(740, 22), Font = new Font("Segoe UI", 8.9f), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right, AutoEllipsis = true });
+            lblWizardPath = RegisterSecondary(new Label { Location = new Point(14, 152), Size = new Size(740, 22), Font = new Font("Segoe UI", 8.9f), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right, AutoEllipsis = true });
 
-            dirFlow.Controls.Add(btnSelfUpdate);
-            dirFlow.Controls.Add(btnOpenAppDir);
-            dirFlow.Controls.Add(btnOpenDataDir);
-            dirFlow.Controls.Add(btnOpenLogsDir);
-            dirFlow.Controls.Add(btnRunOnboardingWizard);
-            dirFlow.Controls.Add(btnAbout);
-            cardDirs.Controls.Add(dirFlow);
+            cardWizard.Controls.Add(btnRunOnboardingWizard);
+            cardWizard.Controls.Add(lblWizardLastRun);
+            cardWizard.Controls.Add(lblWizardVersion);
+            cardWizard.Controls.Add(lblWizardStrategy);
+            cardWizard.Controls.Add(lblWizardParams);
+            cardWizard.Controls.Add(lblWizardPath);
+            cardWizard.Resize += delegate
+            {
+                if (btnRunOnboardingWizard != null && !btnRunOnboardingWizard.IsDisposed)
+                {
+                    btnRunOnboardingWizard.Size = new Size(S(164), S(30));
+                    btnRunOnboardingWizard.Location = new Point(Math.Max(S(200), cardWizard.ClientSize.Width - S(14) - btnRunOnboardingWizard.Width), S(10));
+                }
+            };
 
-            page.Controls.Add(cardDirs);
+            RefreshSettingsActiveDirAndWizard();
+
+            page.Controls.Add(cardWizard);
+            page.Controls.Add(spacer3);
+            page.Controls.Add(cardActiveDir);
             page.Controls.Add(spacer2);
             page.Controls.Add(cardBehavior);
             page.Controls.Add(spacer1);
@@ -182,9 +455,91 @@ namespace ZapretManager
             return page;
         }
 
+        void ChangeActiveDataDirFromSettings()
+        {
+            using (FolderBrowserDialog d = new FolderBrowserDialog
+            {
+                Description = "Выберите активную папку для сборок Zapret, конфигов и пресетов",
+                UseDescriptionForTitle = true,
+                SelectedPath = Zapret.ManagerDataDir.TrimEnd('\\')
+            })
+            {
+                if (d.ShowDialog(this) != DialogResult.OK || string.IsNullOrWhiteSpace(d.SelectedPath))
+                    return;
+
+                string chosen = d.SelectedPath.Trim().TrimEnd('\\');
+                if (string.Equals(chosen, Zapret.ManagerDataDir.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+                    return;
+
+                if (Zapret.PathContainsCyrillic(chosen))
+                {
+                    bool okCyr = Confirm("Выбранный путь содержит кириллицу — драйвер WinDivert может работать нестабильно.\n\nВсё равно использовать этот путь?\n" + chosen);
+                    if (!okCyr) return;
+                }
+
+                string err;
+                if (!Zapret.SetManagerDataDir(chosen, migrateExisting: true, out err))
+                {
+                    Warn(err);
+                    return;
+                }
+
+                LoadAllUiState();
+                RefreshStatus();
+                RefreshSettingsActiveDirAndWizard();
+                Notify("Активная папка обновлена: " + Zapret.ManagerDataDir.TrimEnd('\\'), ToastKind.Success);
+            }
+        }
+
+        void RefreshSettingsActiveDirAndWizard()
+        {
+            string activeDir = Zapret.ManagerDataDir.TrimEnd('\\');
+            if (txtSettingsActiveDir != null && !txtSettingsActiveDir.IsDisposed)
+                txtSettingsActiveDir.Text = activeDir;
+
+            if (lblSettingsActiveDirWarn != null && !lblSettingsActiveDirWarn.IsDisposed)
+            {
+                bool hasCyr = Zapret.PathContainsCyrillic(activeDir);
+                lblSettingsActiveDirWarn.Visible = hasCyr;
+                lblSettingsActiveDirWarn.ForeColor = Theme.Current.Warning;
+                lblSettingsActiveDirWarn.Text = hasCyr
+                    ? "Внимание: в пути есть кириллица — для стабильной работы WinDivert рекомендуется латинский путь (например C:\\ProgramData\\ZapretManager)."
+                    : "";
+            }
+
+            if (lblWizardLastRun == null || lblWizardLastRun.IsDisposed) return;
+
+            string lastRunAt = Settings.Get("OnboardingLastRunAt", "");
+            if (string.IsNullOrWhiteSpace(lastRunAt))
+            {
+                string curStrat = Settings.Get("LastStrategy", "");
+                lblWizardLastRun.Text = "Последняя настройка: ещё не выполнялась";
+                lblWizardVersion.Text = "Активная версия Zapret: " + (Zapret.HasActiveVersion ? Zapret.LocalVersion : "не установлена");
+                lblWizardStrategy.Text = "Текущая стратегия: " + (!string.IsNullOrEmpty(curStrat) ? curStrat : "—");
+                lblWizardParams.Text = "Сохранённых пресетов: " + PresetManager.GetAll().Count;
+                lblWizardPath.Text = "Активная папка данных: " + activeDir;
+                return;
+            }
+
+            string mode = Settings.Get("OnboardingMode", "настройка завершена");
+            string ver = Settings.Get("OnboardingZapretVersion", Zapret.HasActiveVersion ? Zapret.LocalVersion : "не установлена");
+            string conflicts = Settings.Get("OnboardingConflicts", "не проверялись");
+            string strat = Settings.Get("OnboardingStrategy", "—");
+            string presetsCnt = Settings.Get("OnboardingPresetsCount", PresetManager.GetAll().Count.ToString());
+            string prms = Settings.Get("OnboardingParams", "—");
+            string dataDir = Settings.Get("OnboardingDataDir", activeDir);
+
+            lblWizardLastRun.Text = string.Format("Последняя настройка: {0}  •  Режим: {1}", lastRunAt, mode);
+            lblWizardVersion.Text = string.Format("Версия Zapret: {0}  •  Конфликты: {1}", ver, conflicts);
+            lblWizardStrategy.Text = string.Format("Стратегия: {0}  •  Создано пресетов: {1}", strat, presetsCnt);
+            lblWizardParams.Text = "Параметры: " + prms;
+            lblWizardPath.Text = "Папка при настройке: " + dataDir;
+        }
+
         sealed class TerminalIconButton : Control
         {
             readonly GlyphKind glyph;
+            readonly string labelText;
             readonly bool dangerHover;
             bool hovered;
             bool pressed;
@@ -192,14 +547,16 @@ namespace ZapretManager
             int cachedGlyphSize;
             int cachedGlyphArgb;
 
-            public TerminalIconButton(GlyphKind glyphKind, bool dangerHover = false)
+            public TerminalIconButton(GlyphKind glyphKind, string text, bool dangerHover = false)
             {
                 glyph = glyphKind;
+                labelText = text ?? "";
                 this.dangerHover = dangerHover;
                 DoubleBuffered = true;
                 Cursor = Cursors.Hand;
                 TabStop = false;
                 BackColor = Theme.Current.BgMain;
+                Font = new Font("Segoe UI Semibold", 8.6f);
                 SetStyle(ControlStyles.AllPaintingInWmPaint
                     | ControlStyles.UserPaint
                     | ControlStyles.OptimizedDoubleBuffer
@@ -264,20 +621,30 @@ namespace ZapretManager
                         g.DrawPath(pen, rp);
                 }
 
-                int iconSz = Math.Max(14, (int)Math.Round(Math.Min(w, h) * 0.52));
-                Color iconCol = hovered ? (dangerHover ? p.Danger : p.Accent) : p.TextSecondary;
-                int argb = iconCol.ToArgb();
+                int iconSz = Math.Max(14, (int)Math.Round(h * 0.50));
+                Color accentCol = hovered ? (dangerHover ? p.Danger : p.Accent) : p.TextSecondary;
+                int argb = accentCol.ToArgb();
                 if (cachedGlyph == null || cachedGlyphSize != iconSz || cachedGlyphArgb != argb)
                 {
                     if (cachedGlyph != null) cachedGlyph.Dispose();
-                    cachedGlyph = AppIcons.RenderGlyph(glyph, iconSz, iconCol);
+                    cachedGlyph = AppIcons.RenderGlyph(glyph, iconSz, accentCol);
                     cachedGlyphSize = iconSz;
                     cachedGlyphArgb = argb;
                 }
 
-                int ix = (w - iconSz) / 2;
+                int padL = Theme.Scale(this, 10);
+                int ix = padL;
                 int iy = (h - iconSz) / 2;
                 g.DrawImage(cachedGlyph, ix, iy, iconSz, iconSz);
+
+                int gap = Theme.Scale(this, 7);
+                int tx = ix + iconSz + gap;
+                int tw = Math.Max(12, w - tx - Theme.Scale(this, 8));
+                Color txtCol = hovered ? (dangerHover ? p.Danger : p.Accent) : p.TextPrimary;
+                TextRenderer.DrawText(g, labelText, Font,
+                    new Rectangle(tx, 0, tw, h),
+                    txtCol,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
             }
 
             protected override void Dispose(bool disposing)
@@ -295,50 +662,28 @@ namespace ZapretManager
         {
             Panel page = new ParticleHostPanel { Particles = particles };
             Panel bar = new Panel { Dock = DockStyle.Top, Height = 40, Padding = new Padding(0, 0, 0, 6), BackColor = Color.Transparent };
-
-            terminalTip = new ToolTip
+            FlowLayoutPanel flow = new FlowLayoutPanel
             {
-                OwnerDraw = true,
-                InitialDelay = 160,
-                ReshowDelay = 60,
-                AutoPopDelay = 3500
-            };
-            terminalTip.Popup += delegate(object s, PopupEventArgs e)
-            {
-                string tip = terminalTip != null ? (terminalTip.GetToolTip(e.AssociatedControl) ?? "") : "";
-                using (Font tf = new Font("Segoe UI", 8.4f))
-                {
-                    Size sz = TextRenderer.MeasureText(tip, tf, new Size(S(260), S(40)), TextFormatFlags.NoPadding);
-                    e.ToolTipSize = new Size(sz.Width + S(16), sz.Height + S(10));
-                }
-            };
-            terminalTip.Draw += delegate(object s, DrawToolTipEventArgs e)
-            {
-                ThemePalette tp = Theme.Current;
-                using (SolidBrush bg = new SolidBrush(tp.BgCard))
-                    e.Graphics.FillRectangle(bg, e.Bounds);
-                using (Pen bd = new Pen(tp.Accent, 1f))
-                    e.Graphics.DrawRectangle(bd, 0, 0, e.Bounds.Width - 1, e.Bounds.Height - 1);
-                using (Font tf = new Font("Segoe UI", 8.4f))
-                    TextRenderer.DrawText(e.Graphics, e.ToolTipText, tf, e.Bounds, tp.TextPrimary,
-                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                Dock = DockStyle.Fill,
+                WrapContents = false,
+                BackColor = Color.Transparent,
+                Margin = new Padding(0),
+                Padding = new Padding(0)
             };
 
-            btnLogSave = new TerminalIconButton(GlyphKind.Save) { Location = new Point(0, 0), Size = new Size(34, 32) };
+            btnLogSave = new TerminalIconButton(GlyphKind.Save, "Сохранить") { Size = new Size(118, 32), Margin = new Padding(0, 0, 8, 0) };
             btnLogSave.Click += delegate { SaveLog(); };
-            terminalTip.SetToolTip(btnLogSave, "Сохранить");
 
-            btnLogClear = new TerminalIconButton(GlyphKind.Trash, dangerHover: true) { Location = new Point(42, 0), Size = new Size(34, 32) };
+            btnLogClear = new TerminalIconButton(GlyphKind.Trash, "Очистить", dangerHover: true) { Size = new Size(112, 32), Margin = new Padding(0, 0, 8, 0) };
             btnLogClear.Click += delegate { txtLog.Clear(); };
-            terminalTip.SetToolTip(btnLogClear, "Очистить");
 
-            btnLogOpenDir = new TerminalIconButton(GlyphKind.Folder) { Location = new Point(84, 0), Size = new Size(34, 32) };
+            btnLogOpenDir = new TerminalIconButton(GlyphKind.Folder, "Открыть папку") { Size = new Size(148, 32), Margin = new Padding(0, 0, 8, 0) };
             btnLogOpenDir.Click += delegate { Directory.CreateDirectory(Zapret.LogsDir); OpenDir(Zapret.LogsDir); };
-            terminalTip.SetToolTip(btnLogOpenDir, "Открыть папку");
 
-            bar.Controls.Add(btnLogSave);
-            bar.Controls.Add(btnLogClear);
-            bar.Controls.Add(btnLogOpenDir);
+            flow.Controls.Add(btnLogSave);
+            flow.Controls.Add(btnLogClear);
+            flow.Controls.Add(btnLogOpenDir);
+            bar.Controls.Add(flow);
 
             txtLog = new RichTextBox
             {

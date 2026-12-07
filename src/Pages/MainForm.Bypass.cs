@@ -132,7 +132,7 @@ namespace ZapretManager
 
             Label lblStratHead = RegisterPrimary(new Label
             {
-                Text = "Стратегии обхода (general*.bat)",
+                Text = "Стратегии обхода",
                 Font = new Font("Segoe UI Semibold", 10f),
                 Dock = DockStyle.Top,
                 Height = 24
@@ -199,13 +199,13 @@ namespace ZapretManager
             Panel fakeCard = RegisterCard(Theme.CreateCard(10));
             fakeCard.Dock = DockStyle.Fill;
             fakeCard.Margin = new Padding(0, 0, 0, 6);
-            Label lblFakeTitle = RegisterPrimary(new Label { Text = "Активные fake-пакеты (ACTIVE_*.bin)", Font = new Font("Segoe UI Semibold", 9.6f), Location = new Point(12, 6), AutoSize = true });
+            Label lblFakeTitle = RegisterPrimary(new Label { Text = "Fake-пакеты", Font = new Font("Segoe UI Semibold", 9.6f), Location = new Point(12, 6), AutoSize = true });
             fakeCard.Controls.Add(lblFakeTitle);
             HelpBadgeControl badgeFake = new HelpBadgeControl(
-                "Активные fake-пакеты",
+                "Fake-пакеты",
                 "Фейковые QUIC/UDP-пакеты, которые отправляются перед реальным трафиком, чтобы сбить DPI провайдера с толку при установке голосового соединения в Discord и онлайн-играх.\n\nЕсли голос в Discord или игры не подключаются — попробуйте выбрать другой пакет и нажать «Применить».")
             {
-                Location = new Point(280, 5)
+                Location = new Point(lblFakeTitle.Left + lblFakeTitle.PreferredSize.Width + 6, 5)
             };
             fakeCard.Controls.Add(badgeFake);
             fakeCard.Controls.Add(RegisterSecondary(new Label { Text = "Discord UDP:", Location = new Point(12, 30), AutoSize = true }));

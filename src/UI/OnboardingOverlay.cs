@@ -1539,13 +1539,32 @@ namespace ZapretManager
         void SkipToFinish()
         {
             if (step2Busy || testRunning || finishApplying) return;
-            ShowStep5Finish();
+            ShowStep5Finish(skipped: true);
         }
 
-        void ShowStep5Finish()
+        void ShowStep5Finish(bool skipped = false)
         {
             Settings.SetBool("OnboardingV2Completed", true);
             Theme.MarkFirstRunCompleted();
+
+            BypassPreset summaryPreset = AppliedPreset ?? (builtPresets.Count > 0 ? builtPresets[0] : null);
+            string conflictsSummary = ScannedConflicts != null
+                ? (ScannedConflicts.Count == 0 ? "конфликтов не найдено" : ("найдено: " + ScannedConflicts.Count))
+                : "не проверялись";
+            string modeSummary = skipped
+                ? "пропущен"
+                : (AppliedPreset != null
+                    ? "полная настройка и запуск пресета"
+                    : (builtPresets.Count > 0 ? "подбор пресетов без запуска" : "базовая настройка"));
+
+            Settings.Set("OnboardingLastRunAt", DateTime.Now.ToString("dd.MM.yyyy HH:mm"));
+            Settings.Set("OnboardingDataDir", Zapret.ManagerDataDir.TrimEnd('\\'));
+            Settings.Set("OnboardingZapretVersion", Zapret.HasActiveVersion ? Zapret.LocalVersion : "не установлена");
+            Settings.Set("OnboardingConflicts", conflictsSummary);
+            Settings.Set("OnboardingMode", modeSummary);
+            Settings.Set("OnboardingStrategy", summaryPreset != null && !string.IsNullOrEmpty(summaryPreset.Strategy) ? summaryPreset.Strategy : "—");
+            Settings.Set("OnboardingParams", summaryPreset != null ? summaryPreset.ParamsSummary() : "—");
+            Settings.Set("OnboardingPresetsCount", builtPresets.Count.ToString());
 
             string sub = AppliedPreset != null
                 ? ("Запущен пресет: " + AppliedPreset.Strategy)

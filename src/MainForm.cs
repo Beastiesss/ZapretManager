@@ -71,9 +71,6 @@ namespace ZapretManager
         readonly ParticleField particles = new ParticleField();
         ParticleOverlayForm particleOverlay;
         ToastManager toasts;
-        StatusStrip statusBar;
-        ToolStripStatusLabel statusLeft;
-        ToolStripStatusLabel statusRight;
 
         readonly List<NavEntry> navEntries = new List<NavEntry>();
         int currentPageIndex = 0;
@@ -186,8 +183,12 @@ namespace ZapretManager
         Panel pageSettings;
         Button btnOpenThemePicker;
         Label lblCurrentThemeName;
-        CheckBox chkAutostart, chkSelfAutoUpdate, chkAutoUpdate, chkProbeAuto, chkWatchdog, chkLivePing;
-        Button btnSelfUpdate, btnOpenAppDir, btnOpenDataDir, btnOpenLogsDir, btnRunOnboardingWizard, btnAbout;
+        ToggleSwitch chkAutostart, chkSelfAutoUpdate, chkAutoUpdate, chkProbeAuto, chkWatchdog, chkLivePing;
+        TextBox txtSettingsActiveDir;
+        Label lblSettingsActiveDirWarn;
+        Button btnActiveDirChange, btnActiveDirOpen;
+        Label lblWizardLastRun, lblWizardVersion, lblWizardStrategy, lblWizardParams, lblWizardPath;
+        Button btnRunOnboardingWizard;
         GitHubReleaseInfo pendingSelfUpdate;
         string currentVersionReleaseNotes;
         System.Windows.Forms.Timer updateBadgeTimer;
@@ -202,7 +203,6 @@ namespace ZapretManager
         Panel pageLog;
         RichTextBox txtLog;
         TerminalIconButton btnLogSave, btnLogClear, btnLogOpenDir;
-        ToolTip terminalTip;
 
         Panel pageAbout;
         readonly List<LinkLabel> allLinks = new List<LinkLabel>();
@@ -213,6 +213,7 @@ namespace ZapretManager
         readonly List<Panel> cardPanels = new List<Panel>();
         readonly List<Control> inputControls = new List<Control>();
         readonly List<CheckBox> allCheckBoxes = new List<CheckBox>();
+        readonly List<ToggleSwitch> allToggles = new List<ToggleSwitch>();
 
         sealed class SidebarNavButton : Control
         {
@@ -371,7 +372,7 @@ namespace ZapretManager
             BuildLayout();
             Move += delegate { CloseUpdateDropdown(immediate: true); ClosePresetDropdown(immediate: true); ClosePresetTooltip(); };
             Resize += delegate { CloseUpdateDropdown(immediate: true); ClosePresetDropdown(immediate: true); ClosePresetTooltip(); };
-            toasts = new ToastManager(this, bottomOffset: 34);
+            toasts = new ToastManager(this, bottomOffset: 14);
             BuildPages();
             RegisterNavPages();
 
@@ -590,6 +591,7 @@ namespace ZapretManager
                         LoadAllUiState();
                     else
                         RefreshPresetsStrip();
+                    RefreshSettingsActiveDirAndWizard();
                     RefreshStatus();
                     if (ov.AppliedPreset != null)
                         Notify("Запущен пресет «" + ov.AppliedPreset.Strategy + "».", ToastKind.Success);
@@ -610,17 +612,6 @@ namespace ZapretManager
 
         void BuildLayout()
         {
-            statusBar = new StatusStrip { SizingGrip = false };
-            statusBar.Paint += delegate(object s, PaintEventArgs e)
-            {
-                using (Pen pen = new Pen(Theme.Current.Border, 1f))
-                    e.Graphics.DrawLine(pen, 0, 0, statusBar.Width, 0);
-            };
-            statusLeft = new ToolStripStatusLabel("Готово") { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
-            statusRight = new ToolStripStatusLabel("Zapret: " + Zapret.LocalVersion);
-            statusBar.Items.Add(statusLeft);
-            statusBar.Items.Add(statusRight);
-
             sidebarTip = new ToolTip { InitialDelay = 250, ReshowDelay = 120, AutoPopDelay = 4000 };
             sidebarPanel = new ParticleHostPanel { Dock = DockStyle.Left, Width = SidebarWidth, Padding = new Padding(0) };
             sidebarPanel.Paint += delegate(object s, PaintEventArgs e)
@@ -764,7 +755,6 @@ namespace ZapretManager
 
             rightWrap.Controls.Add(contentHost);
             rightWrap.Controls.Add(headerPanel);
-            rightWrap.Controls.Add(statusBar);
 
             Controls.Add(rightWrap);
             Controls.Add(sidebarPanel);
@@ -1024,12 +1014,6 @@ namespace ZapretManager
             headerPanel.BackColor = p.BgMain;
             contentHost.BackColor = p.BgMain;
 
-            statusBar.BackColor = p.BgMain;
-            statusBar.ForeColor = p.TextSecondary;
-            statusBar.Invalidate();
-            statusLeft.ForeColor = p.TextSecondary;
-            statusRight.ForeColor = p.TextMuted;
-
             foreach (NavEntry e in navEntries)
                 e.Page.BackColor = p.BgMain;
 
@@ -1042,6 +1026,9 @@ namespace ZapretManager
             foreach (Label l in primaryLabels) l.ForeColor = p.TextPrimary;
             foreach (Label l in secondaryLabels) l.ForeColor = p.TextSecondary;
             foreach (CheckBox cb in allCheckBoxes) cb.ForeColor = p.TextPrimary;
+            foreach (ToggleSwitch tg in allToggles) tg.RefreshTheme();
+            if (lblSettingsActiveDirWarn != null && !lblSettingsActiveDirWarn.IsDisposed)
+                lblSettingsActiveDirWarn.ForeColor = p.Warning;
 
             foreach (Control inp in inputControls)
             {
@@ -1136,8 +1123,6 @@ namespace ZapretManager
             suppressSettingEvents = true;
             try
             {
-                statusRight.Text = "Zapret: " + Zapret.LocalVersion;
-
                 RefreshStrategies();
                 RefreshVersionsList();
                 PopulateCompareStrategiesList();
@@ -1220,8 +1205,7 @@ namespace ZapretManager
                 ApplyNeuralSettingsFromStore();
                 BuildProbeList();
                 RefreshPresetsStrip();
-                if (sidebarTip != null && btnOpenDataDir != null && !btnOpenDataDir.IsDisposed)
-                    sidebarTip.SetToolTip(btnOpenDataDir, Zapret.ManagerDataDir.TrimEnd('\\'));
+                RefreshSettingsActiveDirAndWizard();
             }
             finally
             {
@@ -1295,7 +1279,6 @@ namespace ZapretManager
             if (btnSvcStop != null) btnSvcStop.Enabled = !busy && (running || string.Equals(st.ServiceState, "Running", StringComparison.OrdinalIgnoreCase));
             if (btnSvcRemove != null) btnSvcRemove.Enabled = !busy && st.ServiceInstalled;
 
-            statusRight.Text = "Zapret: " + Zapret.LocalVersion;
             UpdateSidebarPowerTooltip();
 
             if (tray != null)
@@ -1593,7 +1576,6 @@ namespace ZapretManager
             ClosePresetDropdown(immediate: true);
             CloseUpdateDropdown(immediate: true);
             if (sidebarTip != null) { sidebarTip.Dispose(); sidebarTip = null; }
-            if (terminalTip != null) { terminalTip.Dispose(); terminalTip = null; }
             if (navAnimTimer != null) navAnimTimer.Dispose();
             if (updateBadgeTimer != null) { updateBadgeTimer.Stop(); updateBadgeTimer.Dispose(); }
             if (toasts != null) toasts.Dispose();
@@ -1614,8 +1596,6 @@ namespace ZapretManager
 
         void SetStatusText(string text)
         {
-            if (InvokeRequired) { BeginUi(() => SetStatusText(text)); return; }
-            if (statusLeft != null) statusLeft.Text = text;
         }
 
         bool AskOnUi(string text)
@@ -1743,9 +1723,9 @@ namespace ZapretManager
                 delegate
                 {
                     if (snap != null)
-                        RunSelfUpdate(btnSelfUpdate, skipConfirm: true, preloadedRelease: snap);
+                        RunSelfUpdate(skipConfirm: true, preloadedRelease: snap);
                     else
-                        RunSelfUpdate(btnSelfUpdate, skipConfirm: false);
+                        RunSelfUpdate(skipConfirm: false);
                 },
                 delegate(string url) { OpenUrl(url); },
                 delegate
@@ -1838,7 +1818,7 @@ namespace ZapretManager
                 Task.Run(async delegate
                 {
                     await Task.Delay(1200).ConfigureAwait(false);
-                    BeginUi(() => RunSelfUpdate(btnSelfUpdate, skipConfirm: true, preloadedRelease: rel, silentErrors: true));
+                    BeginUi(() => RunSelfUpdate(skipConfirm: true, preloadedRelease: rel, silentErrors: true));
                 });
             }
             else
@@ -1847,15 +1827,13 @@ namespace ZapretManager
                 BeginUi(delegate
                 {
                     pendingSelfUpdate = rel;
-                    if (btnSelfUpdate != null && !btnSelfUpdate.IsDisposed)
-                        btnSelfUpdate.Text = "Обновить до " + rel.TagName;
                     StartUpdateBadgeAnimation();
 
                     string msg = "Доступна новая версия Zapret Manager: " + rel.TagName + " (текущая v" + SelfUpdater.CurrentVersion + ").";
                     if (Visible && WindowState != FormWindowState.Minimized && toasts != null)
                     {
                         toasts.Show(msg, ToastKind.Info, durationMs: 9000, actionText: "Обновить сейчас",
-                            onAction: delegate { RunSelfUpdate(btnSelfUpdate, skipConfirm: true, preloadedRelease: rel); });
+                            onAction: delegate { RunSelfUpdate(skipConfirm: true, preloadedRelease: rel); });
                     }
                     else if (tray != null)
                     {
@@ -1885,11 +1863,10 @@ namespace ZapretManager
             });
         }
 
-        void RunSelfUpdate(Button btn, bool skipConfirm = false, GitHubReleaseInfo preloadedRelease = null, bool silentErrors = false)
+        void RunSelfUpdate(bool skipConfirm = false, GitHubReleaseInfo preloadedRelease = null, bool silentErrors = false)
         {
             if (selfUpdateRunning) return;
             selfUpdateRunning = true;
-            if (btn != null && !btn.IsDisposed) btn.Enabled = false;
             SetStatusText("Проверка обновлений Zapret Manager…");
             Task.Run(async delegate
             {
@@ -1904,8 +1881,6 @@ namespace ZapretManager
                         BeginUi(delegate
                         {
                             StopUpdateBadgeAnimation();
-                            if (btnSelfUpdate != null && !btnSelfUpdate.IsDisposed)
-                                btnSelfUpdate.Text = "Обновить Zapret Manager";
                             SetStatusText("Zapret Manager актуален (v" + SelfUpdater.CurrentVersion + ")");
                             Notify("Установлена актуальная версия Zapret Manager (v" + SelfUpdater.CurrentVersion + ").", ToastKind.Info);
                         });
@@ -1955,14 +1930,8 @@ namespace ZapretManager
                 finally
                 {
                     selfUpdateRunning = false;
-                    BeginUi(delegate { if (btn != null && !btn.IsDisposed) btn.Enabled = true; });
                 }
             });
-        }
-
-        void ShowAbout()
-        {
-            SwitchPage(7);
         }
 
         Label RegisterPrimary(Label l) { primaryLabels.Add(l); return l; }
@@ -1985,6 +1954,7 @@ namespace ZapretManager
             return false;
         }
         CheckBox RegisterCheck(CheckBox c) { allCheckBoxes.Add(c); return c; }
+        ToggleSwitch RegisterToggle(ToggleSwitch t) { allToggles.Add(t); return t; }
         LinkLabel RegisterLink(LinkLabel l) { allLinks.Add(l); return l; }
     }
 }
