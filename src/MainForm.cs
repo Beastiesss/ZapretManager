@@ -447,6 +447,12 @@ namespace ZapretManager
             if (particleOverlay != null) particleOverlay.SyncVisibility();
             Log.Write("Zapret Manager запущен (активная версия: " + Zapret.LocalVersion + ").", LogKind.Info);
 
+            Task.Run(async delegate
+            {
+                await Task.Delay(7000).ConfigureAwait(false);
+                SelfUpdater.CleanupPendingUpdateBackups();
+            });
+
             if (Settings.GetBool("BypassDesired", false) && Zapret.HasActiveVersion)
             {
                 string savedStrat = Settings.Get("LastStrategy", "");
