@@ -108,12 +108,13 @@ namespace ZapretManager
         Button btnDnsApply, btnDnsReset, btnTuneParamsStub;
         Label lblDnsStatus;
         Panel presetsStrip;
-        FlowLayoutPanel presetsFlow;
-        Label lblPresetsTitle;
-        Label lblPresetsEmpty;
+        Panel pnlPresetTrigger;
+        bool presetTriggerHovered;
         Button btnPresetsWizard;
+        PresetDropdownPopup presetDropdown;
+        long presetDropdownClosedAt;
+        readonly List<BypassPreset> cachedPresets = new List<BypassPreset>();
         HelpTooltipPopup presetTooltipPopup;
-        string presetTooltipLastId;
         string savedFakeDiscord = "";
         string savedFakeGame = "";
         string savedGameMode = "disabled";
@@ -367,8 +368,8 @@ namespace ZapretManager
             try { Icon = AppIcons.GetAppIcon(); } catch { }
 
             BuildLayout();
-            Move += delegate { CloseUpdateDropdown(immediate: true); };
-            Resize += delegate { CloseUpdateDropdown(immediate: true); };
+            Move += delegate { CloseUpdateDropdown(immediate: true); ClosePresetDropdown(immediate: true); ClosePresetTooltip(); };
+            Resize += delegate { CloseUpdateDropdown(immediate: true); ClosePresetDropdown(immediate: true); ClosePresetTooltip(); };
             toasts = new ToastManager(this, bottomOffset: 34);
             BuildPages();
             RegisterNavPages();
@@ -576,6 +577,7 @@ namespace ZapretManager
             CloseUpdateDropdown(immediate: true);
             CloseBypassStrategyPopup();
             ClosePresetTooltip();
+            ClosePresetDropdown(immediate: true);
             try
             {
                 using (OnboardingOverlay ov = new OnboardingOverlay(this))
@@ -901,6 +903,7 @@ namespace ZapretManager
             CloseCompareDetailPopup();
             CloseBypassStrategyPopup();
             ClosePresetTooltip();
+            ClosePresetDropdown(immediate: true);
             CloseUpdateDropdown(immediate: true);
             currentPageIndex = index;
             for (int i = 0; i < navEntries.Count; i++)
@@ -1583,6 +1586,7 @@ namespace ZapretManager
             CloseCompareDetailPopup();
             CloseBypassStrategyPopup();
             ClosePresetTooltip();
+            ClosePresetDropdown(immediate: true);
             CloseUpdateDropdown(immediate: true);
             if (sidebarTip != null) { sidebarTip.Dispose(); sidebarTip = null; }
             if (navAnimTimer != null) navAnimTimer.Dispose();

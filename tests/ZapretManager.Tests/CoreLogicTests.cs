@@ -737,7 +737,8 @@ namespace ZapretManager.Tests
                     AvgPingMs = 42,
                     VoicePingMs = 38,
                     PriorityTier = 6,
-                    Verified = true
+                    Verified = true,
+                    ServerPings = new List<string> { "DiscordMain: 34 мс", "YouTubeWeb: 48 мс" }
                 };
 
                 PresetManager.SaveToFile(tempJson, new[] { slow, best });
@@ -747,6 +748,9 @@ namespace ZapretManager.Tests
                 AssertEqual("DS • Голос • YT", loaded[0].ShortBadges(), "ShortBadges formats voice+DS+YT");
                 AssertTrue(loaded[0].FullTooltipBody().Contains("quic_initial_www_google_com"), "tooltip includes tuned fake packet");
                 AssertTrue(loaded[0].WorksSummary().Contains("38 мс"), "WorksSummary includes voice ping");
+                AssertTrue(loaded[0].ServerPings != null && loaded[0].ServerPings.Count == 2, "ServerPings persisted through JSON");
+                AssertTrue(loaded[0].FullTooltipBody().Contains("Серверы:"), "tooltip includes servers section");
+                AssertTrue(loaded[0].FullTooltipBody().Contains("DiscordMain: 34 мс"), "tooltip includes per-server ping");
             }
             finally
             {

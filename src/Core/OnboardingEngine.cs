@@ -65,6 +65,35 @@ namespace ZapretManager
             return r.PingOk ? r.PingMs : -1;
         }
 
+        static void EmitLog(Action<string, LogKind> onLog, string message, LogKind kind = LogKind.Info)
+        {
+            if (onLog != null && !string.IsNullOrEmpty(message))
+                onLog(message, kind);
+        }
+
+        static List<string> BuildServerPings(IList<ProbeResult> results)
+        {
+            List<string> list = new List<string>();
+            if (results == null) return list;
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (ProbeResult r in results)
+            {
+                if (r == null || r.Target == null || string.IsNullOrEmpty(r.Target.Name)) continue;
+                if (!seen.Add(r.Target.Name)) continue;
+                if (IsReachable(r))
+                {
+                    long ms = GetPingMs(r);
+                    list.Add(ms >= 0 ? string.Format("{0}: {1} мс", r.Target.Name, ms) : r.Target.Name + ": OK");
+                }
+                else
+                {
+                    list.Add(r.Target.Name + ": нет");
+                }
+                if (list.Count >= 8) break;
+            }
+            return list;
+        }
+
         static void EnsurePortSlot(OnboardingPortSlot slot, int minFree, int excludeStart)
         {
             if (slot.Start > 0 && excludeStart <= 0 && NetworkProbe.HasEnoughFreePorts(slot.Start, slot.End, minFree))
@@ -80,7 +109,8 @@ namespace ZapretManager
             string strategy,
             IList<ProbeTarget> keyTargets,
             OnboardingPortSlot slot,
-            CancellationToken token)
+            CancellationToken token,
+            Action<string, LogKind> onLog = null)
         {
             int minFree = Math.Max(16, keyTargets.Count * 2);
             const int MaxAttempts = 3;
@@ -89,17 +119,24 @@ namespace ZapretManager
             {
                 token.ThrowIfCancellationRequested();
                 EnsurePortSlot(slot, minFree, attempt == 0 ? 0 : slot.Start);
+                EmitLog(onLog, string.Format("  bind ports {0}-{1} -> start \"{2}\"", slot.Start, slot.End, strategy), LogKind.Info);
 
                 Process proc = null;
                 try
                 {
                     proc = Zapret.StartIsolatedTestProcess(strategy, slot.Start, slot.End);
                     if (proc == null)
+                    {
+                        EmitLog(onLog, "  winws launch failed (process null)", LogKind.Err);
                         return new StrategyScanOutcome { Strategy = strategy, TotalCount = keyTargets.Count, FailedState = "не запустился" };
+                    }
 
                     await Task.Delay(580, token).ConfigureAwait(false);
                     if (proc.HasExited)
+                    {
+                        EmitLog(onLog, "  winws exited prematurely during warmup", LogKind.Err);
                         return new StrategyScanOutcome { Strategy = strategy, TotalCount = keyTargets.Count, FailedState = "ошибка запуска" };
+                    }
 
                     List<ProbeResult> res = await NetworkProbe.QuickIsolatedAsync(keyTargets, slot.Start, slot.End, token).ConfigureAwait(false);
 
@@ -114,6 +151,7 @@ namespace ZapretManager
                     {
                         if (r == null || r.Target == null) continue;
                         bool good = IsReachable(r);
+                        string kindTag = r.Target.PingOnly ? "PING" : "HTTP";
                         string grp = r.Target.Group ?? "";
                         if (grp.StartsWith("Discord", StringComparison.OrdinalIgnoreCase))
                         {
@@ -135,12 +173,36 @@ namespace ZapretManager
                             ok++;
                             long m = GetPingMs(r);
                             if (m >= 0) { sumMs += m; msCount++; }
+                            string msLabel = m >= 0 ? string.Format("{0} ms", m) : "OK";
+                            EmitLog(onLog, string.Format("  [{0}] {1,-22} OK   {2}", kindTag, r.Target.Name, msLabel), LogKind.Ok);
+                        }
+                        else
+                        {
+                            string err = string.IsNullOrEmpty(r.Detail) ? "timeout/blocked" : r.Detail;
+                            EmitLog(onLog, string.Format("  [{0}] {1,-22} FAIL {2}", kindTag, r.Target.Name, err), LogKind.Warn);
                         }
                     }
 
                     long avgMs = msCount > 0 ? sumMs / msCount : -1;
                     bool discordWorking = dcOk > 0;
                     bool youtubeWorking = ytVidPresent ? ytVidOk : (ytOk > 0);
+                    string avgLabel = avgMs >= 0 ? avgMs + " ms" : "--";
+
+                    if (discordWorking && youtubeWorking)
+                    {
+                        EmitLog(onLog, string.Format("  => effective (DC OK, YT OK, {0}) -> queued for tuning", avgLabel), LogKind.Ok);
+                    }
+                    else if (discordWorking || youtubeWorking)
+                    {
+                        EmitLog(onLog, string.Format("  => partial ({0}, {1}, {2}) -> skipped",
+                            discordWorking ? "DC OK" : "DC FAIL",
+                            youtubeWorking ? "YT OK" : "YT FAIL",
+                            avgLabel), LogKind.Warn);
+                    }
+                    else
+                    {
+                        EmitLog(onLog, "  => ineffective (0 targets) -> skipped", LogKind.Err);
+                    }
 
                     StrategyStats.Record(
                         strategy,
@@ -166,7 +228,11 @@ namespace ZapretManager
                 catch (IsolatedPortExhaustedException)
                 {
                     if (attempt == MaxAttempts - 1)
+                    {
+                        EmitLog(onLog, "  port range exhausted after retries", LogKind.Err);
                         return new StrategyScanOutcome { Strategy = strategy, TotalCount = keyTargets.Count, FailedState = "порты заняты" };
+                    }
+                    EmitLog(onLog, string.Format("  port range {0}-{1} busy -> reallocating...", slot.Start, slot.End), LogKind.Warn);
                     EnsurePortSlot(slot, minFree, slot.Start);
                 }
                 finally
@@ -268,7 +334,8 @@ namespace ZapretManager
             DiscordVoiceEndpointInfo voiceEp,
             OnboardingPortSlot slot,
             Action<string> onDetail,
-            CancellationToken token)
+            CancellationToken token,
+            Action<string, LogKind> onLog = null)
         {
             string strategy = scan.Strategy;
             List<ProbeTarget> youtubeTargets = new List<ProbeTarget>();
@@ -291,6 +358,8 @@ namespace ZapretManager
                         combinedTargets.Add(t);
                 }
             }
+
+            EmitLog(onLog, string.Format("[tune] {0} -> starting parameter search", strategy), LogKind.Head);
 
             string origIpset = Zapret.IpsetStatus();
             string origYtWs = Zapret.IsV2 ? Zapret.LoadYoutubeWsMode() : null;
@@ -320,6 +389,9 @@ namespace ZapretManager
                     var r = await RunTuningProbeAsync(strategy, combinedTargets, true, voiceEp, slot, token).ConfigureAwait(false);
                     int score = ParamTuningDialog.ScoreIpsetCandidate(r);
                     long ms = r.AvgMs >= 0 ? r.AvgMs : long.MaxValue;
+                    EmitLog(onLog, string.Format("  ipset={0,-7} -> ok={1}/{2}, ping={3}, score={4}",
+                        mode, r.OkCount, r.TotalCount, r.AvgMs >= 0 ? r.AvgMs + " ms" : "--", score),
+                        r.OkCount > 0 ? LogKind.Ok : LogKind.Warn);
                     if (ParamTuningDialog.IsBetterCandidate(score, ms, bestIpsetScore, bestIpsetMs))
                     {
                         bestIpsetScore = score;
@@ -328,9 +400,14 @@ namespace ZapretManager
                     }
                 }
                 if (!string.IsNullOrEmpty(bestIpset))
+                {
                     Zapret.SetIpset(bestIpset);
+                    EmitLog(onLog, "  ipset selected: " + bestIpset, LogKind.Info);
+                }
                 else if (!string.IsNullOrEmpty(origIpset))
+                {
                     Zapret.SetIpset(origIpset);
+                }
 
                 string bestYt = null;
                 if (Zapret.IsV2 && youtubeTargets.Count > 0)
@@ -346,6 +423,9 @@ namespace ZapretManager
                         var r = await RunTuningProbeAsync(strategy, youtubeTargets, false, voiceEp, slot, token).ConfigureAwait(false);
                         int score = ParamTuningDialog.ScoreYoutubeWsCandidate(r);
                         long ms = r.AvgMs >= 0 ? r.AvgMs : long.MaxValue;
+                        EmitLog(onLog, string.Format("  yt-ws={0,-16} -> yt={1}/{2}, ping={3}, score={4}",
+                            mode, r.OkCount, r.TotalCount, r.AvgMs >= 0 ? r.AvgMs + " ms" : "--", score),
+                            r.OkCount > 0 ? LogKind.Ok : LogKind.Warn);
                         if (ParamTuningDialog.IsBetterCandidate(score, ms, bestYtScore, bestYtMs))
                         {
                             bestYtScore = score;
@@ -354,9 +434,14 @@ namespace ZapretManager
                         }
                     }
                     if (!string.IsNullOrEmpty(bestYt))
+                    {
                         Zapret.SaveYoutubeWsMode(bestYt);
+                        EmitLog(onLog, "  yt-ws selected: " + bestYt, LogKind.Info);
+                    }
                     else if (!string.IsNullOrEmpty(origYtWs))
+                    {
                         Zapret.SaveYoutubeWsMode(origYtWs);
+                    }
                 }
 
                 string bestFake = null;
@@ -375,6 +460,10 @@ namespace ZapretManager
                         var r = await RunTuningProbeAsync(strategy, discordTargets, true, voiceEp, slot, token).ConfigureAwait(false);
                         int score = ParamTuningDialog.ScoreDiscordFakeCandidate(r);
                         long ms = r.VoiceReplies > 0 && r.VoiceMs >= 0 ? r.VoiceMs : (r.AvgMs >= 0 ? r.AvgMs : long.MaxValue);
+                        string stunTag = r.UsedFallbackStun ? " [stun]" : "";
+                        EmitLog(onLog, string.Format("  udp 3 pkt ({0}) -> {1}/{2}, ping={3}{4}",
+                            fake, r.VoiceReplies, r.VoiceSent, r.VoiceMs >= 0 ? r.VoiceMs + " ms" : "--", stunTag),
+                            r.VoiceReplies > 0 ? LogKind.Ok : LogKind.Warn);
                         if (ParamTuningDialog.IsBetterCandidate(score, ms, bestFakeScore, bestFakeMs))
                         {
                             bestFakeScore = score;
@@ -383,16 +472,27 @@ namespace ZapretManager
                         }
                     }
                     if (!string.IsNullOrEmpty(bestFake))
+                    {
                         Zapret.ApplyFake("ACTIVE_DISCORD_UDP.bin", bestFake);
+                        EmitLog(onLog, "  discord fake selected: " + bestFake, LogKind.Info);
+                    }
                 }
 
                 token.ThrowIfCancellationRequested();
                 if (onDetail != null) onDetail("Контрольная проверка…");
+                EmitLog(onLog, "  verify combo -> launching final probe...", LogKind.Info);
                 var vr = await RunTuningProbeAsync(strategy, combinedTargets, hasVoiceEp, voiceEp, slot, token).ConfigureAwait(false);
                 bool voiceTested = hasVoiceEp && !vr.UsedFallbackStun && vr.VoiceSent > 0;
                 bool voiceOk = voiceTested && vr.VoiceReplies > 0;
                 bool voicePerfect = voiceTested && vr.VoiceReplies >= vr.VoiceSent;
                 bool verified = vr.Error == null && vr.OkCount > 0 && (!hasVoiceEp || voiceOk);
+
+                string voiceSummary = voiceTested
+                    ? string.Format("voice={0}/{1} ({2})", vr.VoiceReplies, vr.VoiceSent, vr.VoiceMs >= 0 ? vr.VoiceMs + " ms" : "--")
+                    : "voice=untested";
+                EmitLog(onLog, string.Format("  verify combo -> http={0}/{1}, {2}, status={3}",
+                    vr.OkCount, vr.TotalCount, voiceSummary, verified ? "VERIFIED" : "PARTIAL"),
+                    verified ? LogKind.Ok : LogKind.Warn);
 
                 if (voiceTested)
                     StrategyStats.RecordVoice(strategy, vr.VoiceReplies, vr.VoiceSent, vr.VoiceMs, vr.UsedFallbackStun, false, false);
@@ -423,7 +523,8 @@ namespace ZapretManager
                     VoicePingMs = voiceOk ? vr.VoiceMs : -1,
                     PriorityTier = tier,
                     Verified = verified,
-                    CreatedAt = DateTime.Now
+                    CreatedAt = DateTime.Now,
+                    ServerPings = BuildServerPings(scan.Results)
                 };
             }
             finally

@@ -24,6 +24,7 @@ namespace ZapretManager
         public int PriorityTier { get; set; }
         public bool Verified { get; set; }
         public DateTime CreatedAt { get; set; }
+        public List<string> ServerPings { get; set; }
 
         public string WorksSummary()
         {
@@ -80,6 +81,16 @@ namespace ZapretManager
                 sb.AppendLine("Discord UDP Fake: " + DiscordFake);
             if (!string.IsNullOrEmpty(GameFake))
                 sb.AppendLine("Game UDP Fake: " + GameFake);
+            if (ServerPings != null && ServerPings.Count > 0)
+            {
+                sb.AppendLine();
+                sb.AppendLine("Серверы:");
+                for (int i = 0; i < ServerPings.Count; i++)
+                {
+                    if (!string.IsNullOrEmpty(ServerPings[i]))
+                        sb.AppendLine("  • " + ServerPings[i]);
+                }
+            }
             sb.Append(Verified
                 ? "Статус: итоговая комбинация подтверждена контрольной проверкой."
                 : "Статус: сохранён на основе подбора параметров.");

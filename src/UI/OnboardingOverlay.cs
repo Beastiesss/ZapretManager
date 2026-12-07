@@ -61,9 +61,8 @@ namespace ZapretManager
         bool step3Scanning;
         readonly List<ConflictItem> step3Conflicts = new List<ConflictItem>();
 
-        AnimatedStrategyListPanel liveList;
-        Label lblLiveStatus;
-        ProgressBar pbLive;
+        LiveTestHeaderPanel liveHeader;
+        SeamlessTerminalPanel liveTerminal;
         Button btnLiveStop;
         Button btnLiveToPresets;
         Button btnLiveSkip;
@@ -246,6 +245,13 @@ namespace ZapretManager
             {
                 return null;
             }
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            if (liveTerminal != null && !liveTerminal.IsDisposed && liveTerminal.Visible)
+                liveTerminal.ScrollByDelta(e.Delta);
         }
 
         void ClearContentHost()
@@ -1024,30 +1030,23 @@ namespace ZapretManager
                 ThemePalette p = Theme.Current;
                 int w = contentHost.ClientSize.Width;
                 int h = contentHost.ClientSize.Height;
-
-                lblLiveStatus = new Label
-                {
-                    Text = "Подготовка к проверке стратегий…",
-                    Font = new Font("Segoe UI Semibold", 9.6f),
-                    ForeColor = p.TextPrimary,
-                    Location = new Point(0, S(2)),
-                    Size = new Size(w, S(24))
-                };
-
-                pbLive = new ProgressBar
-                {
-                    Location = new Point(0, S(30)),
-                    Size = new Size(w, S(16)),
-                    Style = ProgressBarStyle.Continuous
-                };
-
-                liveList = new AnimatedStrategyListPanel(dpiScale)
-                {
-                    Location = new Point(0, S(54)),
-                    Size = new Size(w, Math.Max(S(140), h - S(122)))
-                };
-
                 int footY = h - S(58);
+                int headerH = S(92);
+                int termY = headerH + S(4);
+                int termH = Math.Max(S(140), footY - termY - S(10));
+
+                liveHeader = new LiveTestHeaderPanel(dpiScale)
+                {
+                    Location = new Point(0, 0),
+                    Size = new Size(w, headerH)
+                };
+
+                liveTerminal = new SeamlessTerminalPanel(dpiScale)
+                {
+                    Location = new Point(0, termY),
+                    Size = new Size(w, termH)
+                };
+
                 btnLiveSkip = Theme.CreateButton("Пропустить");
                 btnLiveSkip.Size = new Size(S(120), S(34));
                 btnLiveSkip.Location = new Point(0, footY);
@@ -1056,7 +1055,7 @@ namespace ZapretManager
 
                 Label lblLiveHint = new Label
                 {
-                    Text = "Неэффективные конфигурации плавно скрываются из списка",
+                    Text = "Пинги серверов, пакеты и подбор параметров в реальном времени",
                     Font = new Font("Segoe UI", 8.0f),
                     ForeColor = p.TextMuted,
                     Location = new Point(0, footY + S(38)),
@@ -1083,9 +1082,8 @@ namespace ZapretManager
                     if (workCts != null) workCts.Cancel();
                 };
 
-                contentHost.Controls.Add(lblLiveStatus);
-                contentHost.Controls.Add(pbLive);
-                contentHost.Controls.Add(liveList);
+                contentHost.Controls.Add(liveHeader);
+                contentHost.Controls.Add(liveTerminal);
                 contentHost.Controls.Add(btnLiveSkip);
                 contentHost.Controls.Add(lblLiveHint);
                 contentHost.Controls.Add(btnLiveToPresets);
@@ -1093,6 +1091,27 @@ namespace ZapretManager
             });
 
             RunLiveTestSequenceAsync();
+        }
+
+        void AppendTerminalLine(string line, LogKind kind = LogKind.Info)
+        {
+            if (IsDisposed || liveTerminal == null || liveTerminal.IsDisposed || string.IsNullOrEmpty(line))
+                return;
+            if (InvokeRequired)
+            {
+                if (!IsHandleCreated) return;
+                try
+                {
+                    BeginInvoke((Action)delegate
+                    {
+                        if (!IsDisposed && liveTerminal != null && !liveTerminal.IsDisposed)
+                            liveTerminal.AppendLine(line, kind);
+                    });
+                }
+                catch { }
+                return;
+            }
+            liveTerminal.AppendLine(line, kind);
         }
 
         async void RunLiveTestSequenceAsync()
@@ -1106,18 +1125,28 @@ namespace ZapretManager
             if (strategies.Count == 0)
             {
                 testRunning = false;
-                lblLiveStatus.Text = "Стратегии не найдены в папке Zapret.";
-                lblLiveStatus.ForeColor = Theme.Current.Warning;
+                liveHeader.SetFinishedState("Стратегии не найдены", "Проверьте выбранную папку установки Zapret", true, false);
+                AppendTerminalLine("[error] Стратегии general*.bat не найдены в активной папке Zapret.", LogKind.Err);
                 btnLiveStop.Visible = false;
                 btnLiveSkip.Visible = true;
                 return;
             }
 
-            liveList.SetStrategies(strategies);
             OnboardingPortSlot slot = new OnboardingPortSlot();
             List<ProbeTarget> keyTargets = OnboardingEngine.BuildKeyTargets();
             List<ProbeTarget> allTargets = NetworkProbe.AllTargets();
             List<StrategyScanOutcome> scans = new List<StrategyScanOutcome>();
+            DiscordVoiceEndpointInfo voiceEp = SmartWatchdog.FindRecentDiscordVoiceEndpoint();
+            Action<string, LogKind> onLog = AppendTerminalLine;
+
+            AppendTerminalLine(string.Format("[init] Найдено стратегий: {0}  |  Целей проверки: {1}", strategies.Count, keyTargets.Count), LogKind.Head);
+            if (voiceEp != null && voiceEp.HasVoiceUdp)
+                AppendTerminalLine(string.Format("[init] Голосовой UDP endpoint: {0}:{1}", voiceEp.VoiceIp, voiceEp.VoicePort), LogKind.Info);
+            else
+                AppendTerminalLine("[init] Голосовой UDP endpoint не активен — при подборе будет использоваться STUN fallback", LogKind.Info);
+
+            int fullFound = 0;
+            int partialFound = 0;
 
             try
             {
@@ -1130,22 +1159,23 @@ namespace ZapretManager
                     BeginInvoke((Action)delegate
                     {
                         if (IsDisposed) return;
-                        lblLiveStatus.Text = string.Format("Этап 1/2 — Проверка стратегий ({0}/{1}): {2}", idx + 1, strategies.Count, strat);
-                        pbLive.Value = Math.Min(50, ((idx) * 50) / strategies.Count);
-                        liveList.MarkTesting(strat);
+                        int eff = fullFound > 0 ? fullFound : partialFound;
+                        liveHeader.SetScanProgress(idx + 1, strategies.Count, strat, "проверка серверов…", eff);
                     });
 
-                    StrategyScanOutcome scan = await OnboardingEngine.ScanSingleStrategyAsync(strat, keyTargets, slot, token).ConfigureAwait(false);
+                    AppendTerminalLine(string.Format("[scan {0}/{1}] {2}", idx + 1, strategies.Count, strat), LogKind.Head);
+                    StrategyScanOutcome scan = await OnboardingEngine.ScanSingleStrategyAsync(strat, keyTargets, slot, token, onLog).ConfigureAwait(false);
                     scans.Add(scan);
+
+                    if (scan.IsFullEffective) fullFound++;
+                    else if (scan.IsPartialEffective) partialFound++;
 
                     BeginInvoke((Action)delegate
                     {
                         if (IsDisposed) return;
-                        if (scan.IsPartialEffective)
-                            liveList.MarkEffective(strat, scan.DiscordOk, scan.YouTubeOk, scan.AvgMs);
-                        else
-                            liveList.MarkFadingOut(strat);
-                        pbLive.Value = Math.Min(50, ((idx + 1) * 50) / strategies.Count);
+                        int eff = fullFound > 0 ? fullFound : partialFound;
+                        string sub = scan.IsFullEffective ? "подходит (DC + YT)" : (scan.IsPartialEffective ? "частично" : "пропущена");
+                        liveHeader.SetScanProgress(idx + 1, strategies.Count, strat, sub, eff, advanceBar: true);
                     });
                 }
 
@@ -1158,33 +1188,21 @@ namespace ZapretManager
 
                 foreach (StrategyScanOutcome sc in scans)
                 {
-                    if (anyFull && !sc.IsFullEffective)
-                    {
-                        if (sc.IsPartialEffective)
-                        {
-                            string sName = sc.Strategy;
-                            BeginInvoke((Action)delegate
-                            {
-                                if (!IsDisposed) liveList.MarkFadingOut(sName);
-                            });
-                        }
-                        continue;
-                    }
+                    if (anyFull && !sc.IsFullEffective) continue;
                     if (sc.IsPartialEffective)
                         effective.Add(sc);
                 }
 
-                await Task.Delay(460, token).ConfigureAwait(false);
+                await Task.Delay(380, token).ConfigureAwait(false);
 
                 if (effective.Count == 0)
                 {
+                    AppendTerminalLine("[done] Эффективных стратегий для текущей сети не найдено.", LogKind.Warn);
                     BeginInvoke((Action)delegate
                     {
                         if (IsDisposed) return;
                         testRunning = false;
-                        pbLive.Value = 100;
-                        lblLiveStatus.Text = "Эффективных стратегий для текущей сети не найдено — проверьте VPN или пропустите шаг.";
-                        lblLiveStatus.ForeColor = Theme.Current.Warning;
+                        liveHeader.SetFinishedState("Эффективных стратегий не найдено", "Проверьте VPN/антивирус или пропустите этот шаг", false, true);
                         btnLiveStop.Visible = false;
                         btnLiveSkip.Visible = true;
                     });
@@ -1202,7 +1220,8 @@ namespace ZapretManager
                     return pa.CompareTo(pb);
                 });
 
-                DiscordVoiceEndpointInfo voiceEp = SmartWatchdog.FindRecentDiscordVoiceEndpoint();
+                AppendTerminalLine(string.Format("[stage 2/2] Отобрано стратегий для тонкого подбора: {0}", effective.Count), LogKind.Head);
+
                 for (int eIdx = 0; eIdx < effective.Count; eIdx++)
                 {
                     token.ThrowIfCancellationRequested();
@@ -1212,9 +1231,7 @@ namespace ZapretManager
                     BeginInvoke((Action)delegate
                     {
                         if (IsDisposed) return;
-                        lblLiveStatus.Text = string.Format("Этап 2/2 — Подбор параметров ({0}/{1}): {2}", curIdx + 1, effective.Count, scan.Strategy);
-                        pbLive.Value = Math.Min(98, 50 + ((curIdx) * 50) / effective.Count);
-                        liveList.MarkTuning(scan.Strategy, "подбор параметров…");
+                        liveHeader.SetTuningProgress(curIdx + 1, effective.Count, scan.Strategy, "подбор параметров…", effective.Count, builtPresets.Count);
                     });
 
                     BypassPreset preset = await OnboardingEngine.TuneStrategyToPresetAsync(
@@ -1229,18 +1246,22 @@ namespace ZapretManager
                             {
                                 BeginInvoke((Action)delegate
                                 {
-                                    if (!IsDisposed) liveList.MarkTuning(scan.Strategy, detail);
+                                    if (!IsDisposed)
+                                        liveHeader.SetTuningProgress(curIdx + 1, effective.Count, scan.Strategy, detail, effective.Count, builtPresets.Count);
                                 });
                             }
                             catch { }
                         },
-                        token).ConfigureAwait(false);
+                        token,
+                        onLog).ConfigureAwait(false);
 
                     if (preset != null)
                     {
                         PresetManager.AddOrUpdate(preset);
                         PresetsChanged = true;
                         builtPresets.Add(preset);
+                        AppendTerminalLine(string.Format("  => preset saved: {0} [{1}] {2}",
+                            preset.Name, preset.ShortBadges(), preset.ParamsSummary()), LogKind.Ok);
                     }
 
                     BeginInvoke((Action)delegate
@@ -1248,14 +1269,14 @@ namespace ZapretManager
                         if (IsDisposed) return;
                         if (preset != null)
                         {
-                            liveList.MarkPresetReady(scan.Strategy, preset);
                             btnLiveToPresets.Text = "Перейти к пресетам (" + builtPresets.Count + ")";
                             btnLiveToPresets.Visible = true;
                         }
-                        pbLive.Value = Math.Min(100, 50 + ((curIdx + 1) * 50) / effective.Count);
+                        liveHeader.SetTuningProgress(curIdx + 1, effective.Count, scan.Strategy, "пресет сохранён", effective.Count, builtPresets.Count, advanceBar: true);
                     });
                 }
 
+                AppendTerminalLine(string.Format("[done] Готово пресетов: {0}. Переход к выбору…", builtPresets.Count), LogKind.Ok);
                 await Task.Delay(380, token).ConfigureAwait(false);
                 BeginInvoke((Action)delegate
                 {
@@ -1268,6 +1289,7 @@ namespace ZapretManager
             }
             catch (OperationCanceledException)
             {
+                AppendTerminalLine("[stop] Тестирование остановлено пользователем.", LogKind.Warn);
                 BeginInvoke((Action)delegate
                 {
                     if (IsDisposed) return;
@@ -1276,7 +1298,7 @@ namespace ZapretManager
                         ShowStep4Presets();
                     else
                     {
-                        lblLiveStatus.Text = "Тестирование остановлено.";
+                        liveHeader.SetFinishedState("Тестирование остановлено", "Можно пропустить шаг или повторить тест", false, true);
                         btnLiveStop.Visible = false;
                         btnLiveSkip.Visible = true;
                     }
@@ -1284,12 +1306,12 @@ namespace ZapretManager
             }
             catch (Exception ex)
             {
+                AppendTerminalLine("[error] " + ex.Message, LogKind.Err);
                 BeginInvoke((Action)delegate
                 {
                     if (IsDisposed) return;
                     testRunning = false;
-                    lblLiveStatus.Text = "Ошибка тестирования: " + ex.Message;
-                    lblLiveStatus.ForeColor = Theme.Current.Danger;
+                    liveHeader.SetFinishedState("Ошибка тестирования", ex.Message, true, false);
                     btnLiveStop.Visible = false;
                     btnLiveSkip.Visible = true;
                 });
@@ -1725,188 +1747,96 @@ namespace ZapretManager
             }
         }
 
-        sealed class AnimatedStrategyListPanel : Panel
+        sealed class LiveTestHeaderPanel : Panel
         {
-            enum RowState { Pending, Testing, Effective, FadingOut, Tuning, PresetReady }
-
-            sealed class RowEntry
-            {
-                public string Strategy;
-                public RowState State;
-                public bool DiscordOk;
-                public bool YouTubeOk;
-                public long AvgMs = -1;
-                public string Detail = "ожидание…";
-                public float Alpha = 1f;
-                public float HeightFactor = 1f;
-                public long FadeStartMs;
-                public bool Removed;
-            }
-
             readonly float dpi;
-            readonly List<RowEntry> rows = new List<RowEntry>();
             readonly System.Windows.Forms.Timer animTimer;
             readonly Stopwatch clock = new Stopwatch();
-            readonly int baseRowHeight;
-            readonly int rowGap;
+
+            int currentStep;
+            int totalSteps;
+            string stageText = "Подготовка…";
+            string activeStrategy = "инициализация модулей…";
+            string microAction = "";
+            int effectiveCount;
+            int presetCount;
+            int currentStage = 1;
+            float visualRatio;
+            float targetRatio;
+            bool finishedMode;
+            bool isError;
+            bool isWarning;
 
             int S(int px) { return (int)Math.Round(px * dpi); }
 
-            public AnimatedStrategyListPanel(float dpiScale)
+            public LiveTestHeaderPanel(float dpiScale)
             {
                 dpi = dpiScale;
-                baseRowHeight = S(36);
-                rowGap = S(5);
-                AutoScroll = true;
                 DoubleBuffered = true;
-                BackColor = Theme.Current.BgCard;
+                BackColor = Theme.Current.BgMain;
                 SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
 
-                animTimer = new System.Windows.Forms.Timer { Interval = 16 };
-                animTimer.Tick += OnAnimTick;
                 clock.Start();
-            }
-
-            public void SetStrategies(IList<string> list)
-            {
-                rows.Clear();
-                if (list != null)
+                animTimer = new System.Windows.Forms.Timer { Interval = 16 };
+                animTimer.Tick += delegate
                 {
-                    foreach (string s in list)
-                        rows.Add(new RowEntry { Strategy = s, State = RowState.Pending, Detail = "ожидание…" });
-                }
-                UpdateScrollExtent();
-                Invalidate();
+                    if (!finishedMode)
+                    {
+                        visualRatio += (targetRatio - visualRatio) * 0.16f;
+                        if (Math.Abs(targetRatio - visualRatio) < 0.001f)
+                            visualRatio = targetRatio;
+                    }
+                    Invalidate();
+                };
+                animTimer.Start();
             }
 
-            RowEntry Find(string strategy)
+            public void SetScanProgress(int step, int total, string strategy, string action, int effective, bool advanceBar = false)
             {
-                foreach (RowEntry r in rows)
-                {
-                    if (string.Equals(r.Strategy, strategy, StringComparison.OrdinalIgnoreCase))
-                        return r;
-                }
-                return null;
-            }
-
-            public void MarkTesting(string strategy)
-            {
-                RowEntry r = Find(strategy);
-                if (r == null) return;
-                r.State = RowState.Testing;
-                r.Detail = "проверка…";
-                EnsureRowVisible(r);
-                Invalidate();
-            }
-
-            public void MarkEffective(string strategy, bool dcOk, bool ytOk, long avgMs)
-            {
-                RowEntry r = Find(strategy);
-                if (r == null) return;
-                r.State = RowState.Effective;
-                r.DiscordOk = dcOk;
-                r.YouTubeOk = ytOk;
-                r.AvgMs = avgMs;
-                string dc = dcOk ? "DC OK" : "DC —";
-                string yt = ytOk ? "YT OK" : "YT —";
-                r.Detail = avgMs >= 0 ? (dc + " • " + yt + " • " + avgMs + " мс") : (dc + " • " + yt);
-                Invalidate();
-            }
-
-            public void MarkFadingOut(string strategy)
-            {
-                RowEntry r = Find(strategy);
-                if (r == null || r.State == RowState.FadingOut || r.Removed) return;
-                r.State = RowState.FadingOut;
-                r.Detail = "не подошла";
-                r.FadeStartMs = clock.ElapsedMilliseconds;
+                finishedMode = false;
+                isError = false;
+                isWarning = false;
+                currentStage = 1;
+                currentStep = step;
+                totalSteps = total;
+                stageText = "Этап 1/2  —  Проверка стратегий";
+                activeStrategy = string.IsNullOrEmpty(strategy) ? "—" : strategy;
+                microAction = action ?? "";
+                effectiveCount = effective;
+                int done = advanceBar ? step : Math.Max(0, step - 1);
+                targetRatio = total > 0 ? Math.Min(0.50f, (done * 0.50f) / total) : 0f;
                 if (!animTimer.Enabled) animTimer.Start();
                 Invalidate();
             }
 
-            public void MarkTuning(string strategy, string detail)
+            public void SetTuningProgress(int step, int total, string strategy, string action, int effective, int presets, bool advanceBar = false)
             {
-                RowEntry r = Find(strategy);
-                if (r == null) return;
-                r.State = RowState.Tuning;
-                r.Detail = detail ?? "подбор…";
-                EnsureRowVisible(r);
+                finishedMode = false;
+                isError = false;
+                isWarning = false;
+                currentStage = 2;
+                currentStep = step;
+                totalSteps = total;
+                stageText = "Этап 2/2  —  Подбор параметров";
+                activeStrategy = string.IsNullOrEmpty(strategy) ? "—" : strategy;
+                microAction = action ?? "";
+                effectiveCount = effective;
+                presetCount = presets;
+                int done = advanceBar ? step : Math.Max(0, step - 1);
+                targetRatio = total > 0 ? Math.Min(1.0f, 0.50f + (done * 0.50f) / total) : 0.50f;
+                if (!animTimer.Enabled) animTimer.Start();
                 Invalidate();
             }
 
-            public void MarkPresetReady(string strategy, BypassPreset preset)
+            public void SetFinishedState(string headline, string subline, bool error, bool warning)
             {
-                RowEntry r = Find(strategy);
-                if (r == null) return;
-                r.State = RowState.PresetReady;
-                r.Detail = preset.ShortBadges() + "  •  " + preset.ParamsSummary();
+                finishedMode = true;
+                isError = error;
+                isWarning = warning;
+                activeStrategy = headline ?? "";
+                microAction = subline ?? "";
+                animTimer.Stop();
                 Invalidate();
-            }
-
-            void EnsureRowVisible(RowEntry target)
-            {
-                int y = S(4);
-                foreach (RowEntry r in rows)
-                {
-                    if (r.Removed) continue;
-                    int h = (int)Math.Round(baseRowHeight * r.HeightFactor);
-                    if (r == target)
-                    {
-                        int curScrollY = -AutoScrollPosition.Y;
-                        if (y < curScrollY)
-                            AutoScrollPosition = new Point(0, y);
-                        else if (y + h + S(6) > curScrollY + ClientSize.Height)
-                            AutoScrollPosition = new Point(0, Math.Max(0, y + h + S(6) - ClientSize.Height));
-                        return;
-                    }
-                    y += h + (int)Math.Round(rowGap * r.HeightFactor);
-                }
-            }
-
-            void UpdateScrollExtent()
-            {
-                int total = S(8);
-                foreach (RowEntry r in rows)
-                {
-                    if (r.Removed) continue;
-                    total += (int)Math.Round((baseRowHeight + rowGap) * r.HeightFactor);
-                }
-                AutoScrollMinSize = new Size(0, total);
-            }
-
-            void OnAnimTick(object sender, EventArgs e)
-            {
-                long now = clock.ElapsedMilliseconds;
-                bool anyActive = false;
-
-                foreach (RowEntry r in rows)
-                {
-                    if (r.State != RowState.FadingOut || r.Removed) continue;
-                    long el = Math.Max(0, now - r.FadeStartMs);
-                    double alphaT = Math.Min(1.0, el / 220.0);
-                    r.Alpha = (float)(1.0 - alphaT);
-
-                    double collapseT = Math.Max(0.0, Math.Min(1.0, (el - 110.0) / 280.0));
-                    double inv = 1.0 - collapseT;
-                    double easeOut = 1.0 - inv * inv * inv;
-                    r.HeightFactor = (float)Math.Max(0.0, 1.0 - easeOut);
-
-                    if (el >= 400)
-                    {
-                        r.Alpha = 0f;
-                        r.HeightFactor = 0f;
-                        r.Removed = true;
-                    }
-                    else
-                    {
-                        anyActive = true;
-                    }
-                }
-
-                UpdateScrollExtent();
-                Invalidate();
-                if (!anyActive)
-                    animTimer.Stop();
             }
 
             protected override void OnPaint(PaintEventArgs e)
@@ -1914,64 +1844,110 @@ namespace ZapretManager
                 ThemePalette p = Theme.Current;
                 Graphics g = e.Graphics;
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.Clear(p.BgInput);
+                g.Clear(p.BgMain);
 
-                int scrollY = AutoScrollPosition.Y;
-                int x = S(8);
-                int w = Math.Max(S(140), ClientSize.Width - S(16));
-                int y = S(6) + scrollY;
+                int w = ClientSize.Width;
+                if (w <= 4) return;
 
-                using (Font fName = new Font("Segoe UI Semibold", 9.0f))
-                using (Font fDet = new Font("Segoe UI", 8.4f))
+                string counterText = totalSteps > 0 ? string.Format("{0} / {1}", currentStep, totalSteps) : "0 / —";
+                using (Font fCounter = new Font("Segoe UI", 19.5f, FontStyle.Bold))
+                using (Font fStage = new Font("Segoe UI", 9.0f))
+                using (Font fStat = new Font("Segoe UI Semibold", 8.6f))
+                using (Font fStrat = new Font("Segoe UI Semibold", 10.6f))
+                using (Font fAct = new Font("Segoe UI", 9.0f))
                 {
-                    foreach (RowEntry r in rows)
+                    Color counterCol = finishedMode
+                        ? (isError ? p.Danger : (isWarning ? p.Warning : p.TextPrimary))
+                        : p.TextPrimary;
+                    Size cntSize = TextRenderer.MeasureText(g, counterText, fCounter, new Size(w, S(42)), TextFormatFlags.NoPadding);
+                    TextRenderer.DrawText(g, counterText, fCounter,
+                        new Rectangle(0, S(2), cntSize.Width + S(4), S(38)),
+                        counterCol, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+
+                    string rightStats = currentStage == 2 || presetCount > 0
+                        ? string.Format("Рабочих: {0}  •  Пресеты: {1}", effectiveCount, presetCount)
+                        : string.Format("Рабочих: {0}", effectiveCount);
+                    Size stSize = TextRenderer.MeasureText(g, rightStats, fStat, new Size(w, S(30)), TextFormatFlags.NoPadding);
+                    int stX = Math.Max(cntSize.Width + S(16), w - stSize.Width);
+                    Color stCol = presetCount > 0 ? p.Success : (effectiveCount > 0 ? p.Accent : p.TextMuted);
+                    TextRenderer.DrawText(g, rightStats, fStat,
+                        new Rectangle(stX, S(8), w - stX, S(28)),
+                        stCol, TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+
+                    int stageX = cntSize.Width + S(14);
+                    int stageW = Math.Max(S(60), stX - stageX - S(10));
+                    if (stageW > S(70))
                     {
-                        if (r.Removed || r.HeightFactor <= 0.02f) continue;
-                        int h = (int)Math.Round(baseRowHeight * r.HeightFactor);
-                        if (h <= 2) continue;
+                        TextRenderer.DrawText(g, stageText, fStage,
+                            new Rectangle(stageX, S(10), stageW, S(26)),
+                            p.TextSecondary, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+                    }
 
-                        if (y + h >= 0 && y <= ClientSize.Height)
+                    int rowY = S(44);
+                    int rowH = S(28);
+                    int dotSz = S(8);
+                    int dotY = rowY + (rowH - dotSz) / 2;
+                    double pulse = 0.55 + 0.45 * Math.Sin(clock.ElapsedMilliseconds / 240.0);
+                    int dotAlpha = finishedMode ? 255 : Math.Max(110, Math.Min(255, (int)Math.Round(pulse * 255.0)));
+                    Color baseDot = finishedMode
+                        ? (isError ? p.Danger : (isWarning ? p.Warning : p.Success))
+                        : (currentStage == 2 ? p.Success : p.Accent);
+                    using (SolidBrush db = new SolidBrush(Color.FromArgb(dotAlpha, baseDot)))
+                        g.FillEllipse(db, S(2), dotY, dotSz, dotSz);
+
+                    int stratX = S(18);
+                    Size stratSize = TextRenderer.MeasureText(g, activeStrategy, fStrat, new Size(w - stratX, rowH), TextFormatFlags.NoPadding);
+                    int stratW = Math.Min(stratSize.Width + S(6), (int)(w * 0.58f));
+                    Color stratCol = finishedMode
+                        ? (isError ? p.Danger : (isWarning ? p.Warning : p.TextPrimary))
+                        : p.TextPrimary;
+                    TextRenderer.DrawText(g, activeStrategy, fStrat,
+                        new Rectangle(stratX, rowY, stratW, rowH),
+                        stratCol, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+
+                    if (!string.IsNullOrEmpty(microAction))
+                    {
+                        int actX = stratX + stratW + S(12);
+                        int actW = w - actX;
+                        if (actW > S(40))
                         {
-                            int a = Math.Max(0, Math.Min(255, (int)Math.Round(r.Alpha * 255f)));
-                            Color fill = Color.FromArgb(a, r.State == RowState.Testing || r.State == RowState.Tuning ? p.BgSelected : p.BgCard);
-                            Color border = Color.FromArgb(a,
-                                r.State == RowState.PresetReady ? p.Success :
-                                (r.State == RowState.Testing || r.State == RowState.Tuning ? p.Accent :
-                                (r.State == RowState.FadingOut ? p.Danger : p.Border)));
-
-                            Rectangle rr = new Rectangle(x, y, w, h);
-                            using (SolidBrush br = new SolidBrush(fill))
-                                g.FillRectangle(br, rr);
-                            using (Pen pen = new Pen(border, 1f))
-                                g.DrawRectangle(pen, rr);
-
-                            if (a > 12)
-                            {
-                                Color nameCol = Color.FromArgb(a, r.State == RowState.Pending ? p.TextMuted : p.TextPrimary);
-                                Color detCol = Color.FromArgb(a,
-                                    r.State == RowState.PresetReady || (r.State == RowState.Effective && r.DiscordOk && r.YouTubeOk) ? p.Success :
-                                    (r.State == RowState.Testing || r.State == RowState.Tuning ? p.Accent :
-                                    (r.State == RowState.Effective ? p.Warning :
-                                    (r.State == RowState.FadingOut ? p.Danger : p.TextMuted))));
-
-                                int nameW = Math.Max(S(100), w / 2 - S(16));
-                                TextRenderer.DrawText(g, r.Strategy, fName,
-                                    new Rectangle(x + S(10), y, nameW, h), nameCol,
-                                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
-
-                                int detX = x + S(12) + nameW;
-                                TextRenderer.DrawText(g, r.Detail, fDet,
-                                    new Rectangle(detX, y, Math.Max(S(60), w - (detX - x) - S(10)), h), detCol,
-                                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
-                            }
+                            Color actCol = finishedMode ? p.TextSecondary : (currentStage == 2 ? p.Accent : p.TextSecondary);
+                            TextRenderer.DrawText(g, microAction, fAct,
+                                new Rectangle(actX, rowY, actW, rowH),
+                                actCol, TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
                         }
-
-                        y += h + (int)Math.Round(rowGap * r.HeightFactor);
                     }
                 }
 
-                using (Pen op = new Pen(p.Border, 1f))
-                    g.DrawRectangle(op, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
+                int barY = S(82);
+                int barH = Math.Max(2, S(2));
+                using (SolidBrush trackBr = new SolidBrush(Color.FromArgb(65, p.Border)))
+                    g.FillRectangle(trackBr, 0, barY, w, barH);
+
+                int fillW = (int)Math.Round(w * Math.Max(0f, Math.Min(1f, visualRatio)));
+                if (fillW > 0)
+                {
+                    Color cStart = p.Accent;
+                    Color cEnd = currentStage == 2 ? p.Success : p.AccentHover;
+                    using (LinearGradientBrush fillBr = new LinearGradientBrush(
+                        new Rectangle(0, barY, Math.Max(2, fillW), barH), cStart, cEnd, LinearGradientMode.Horizontal))
+                    {
+                        g.FillRectangle(fillBr, 0, barY, fillW, barH);
+                    }
+
+                    if (!finishedMode && fillW > S(24))
+                    {
+                        int shimW = Math.Min(S(56), fillW);
+                        double loop = (clock.ElapsedMilliseconds % 1400) / 1400.0;
+                        int shimX = (int)Math.Round((fillW + shimW) * loop) - shimW;
+                        Rectangle shimRect = new Rectangle(Math.Max(0, shimX), barY, Math.Min(shimW, fillW - Math.Max(0, shimX)), barH);
+                        if (shimRect.Width > 2)
+                        {
+                            using (SolidBrush glowBr = new SolidBrush(Color.FromArgb(145, Color.White)))
+                                g.FillRectangle(glowBr, shimRect);
+                        }
+                    }
+                }
             }
 
             protected override void Dispose(bool disposing)
@@ -1980,6 +1956,189 @@ namespace ZapretManager
                 {
                     animTimer.Stop();
                     animTimer.Dispose();
+                }
+                base.Dispose(disposing);
+            }
+        }
+
+        sealed class SeamlessTerminalPanel : Panel
+        {
+            const int MaxLines = 260;
+
+            sealed class TermLine
+            {
+                public string Text;
+                public LogKind Kind;
+                public long AddedMs;
+            }
+
+            readonly float dpi;
+            readonly List<TermLine> lines = new List<TermLine>();
+            readonly System.Windows.Forms.Timer fadeTimer;
+            readonly Stopwatch clock = new Stopwatch();
+            int scrollBackLines;
+
+            int S(int px) { return (int)Math.Round(px * dpi); }
+
+            public SeamlessTerminalPanel(float dpiScale)
+            {
+                dpi = dpiScale;
+                TabStop = false;
+                DoubleBuffered = true;
+                BackColor = Theme.Current.BgMain;
+                SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+
+                clock.Start();
+                fadeTimer = new System.Windows.Forms.Timer { Interval = 16 };
+                fadeTimer.Tick += delegate
+                {
+                    long now = clock.ElapsedMilliseconds;
+                    bool animating = false;
+                    for (int i = Math.Max(0, lines.Count - 48); i < lines.Count; i++)
+                    {
+                        if (now - lines[i].AddedMs < 155)
+                        {
+                            animating = true;
+                            break;
+                        }
+                    }
+                    Invalidate();
+                    if (!animating)
+                        fadeTimer.Stop();
+                };
+            }
+
+            public void AppendLine(string text, LogKind kind)
+            {
+                if (string.IsNullOrEmpty(text)) return;
+                lines.Add(new TermLine
+                {
+                    Text = text,
+                    Kind = kind,
+                    AddedMs = clock.ElapsedMilliseconds
+                });
+                if (lines.Count > MaxLines)
+                {
+                    int trim = lines.Count - MaxLines;
+                    lines.RemoveRange(0, trim);
+                }
+                if (scrollBackLines > 0)
+                    scrollBackLines = Math.Min(Math.Max(0, lines.Count - 1), scrollBackLines + 1);
+                if (!fadeTimer.Enabled) fadeTimer.Start();
+                Invalidate();
+            }
+
+            protected override void OnMouseWheel(MouseEventArgs e)
+            {
+                base.OnMouseWheel(e);
+                ScrollByDelta(e.Delta);
+            }
+
+            public void ScrollByDelta(int wheelDelta)
+            {
+                int lineH = Math.Max(S(16), S(17));
+                int visibleCap = Math.Max(1, (ClientSize.Height - S(10)) / lineH);
+                int maxScroll = Math.Max(0, lines.Count - visibleCap);
+                int step = Math.Max(1, Math.Abs(wheelDelta) / 40);
+                if (wheelDelta > 0)
+                    scrollBackLines = Math.Min(maxScroll, scrollBackLines + step);
+                else if (wheelDelta < 0)
+                    scrollBackLines = Math.Max(0, scrollBackLines - step);
+                Invalidate();
+            }
+
+            static Color BlendColor(Color from, Color to, double t)
+            {
+                double c = Math.Max(0.0, Math.Min(1.0, t));
+                int r = (int)Math.Round(from.R + (to.R - from.R) * c);
+                int g = (int)Math.Round(from.G + (to.G - from.G) * c);
+                int b = (int)Math.Round(from.B + (to.B - from.B) * c);
+                return Color.FromArgb(r, g, b);
+            }
+
+            Color ColorForKind(ThemePalette p, LogKind kind)
+            {
+                switch (kind)
+                {
+                    case LogKind.Ok: return p.Success;
+                    case LogKind.Warn: return p.Warning;
+                    case LogKind.Err: return p.Danger;
+                    case LogKind.Head: return p.Accent;
+                    default: return p.TextSecondary;
+                }
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                ThemePalette p = Theme.Current;
+                Graphics g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.Clear(p.BgMain);
+
+                int w = ClientSize.Width;
+                int h = ClientSize.Height;
+                if (w <= 4 || h <= 10 || lines.Count == 0) return;
+
+                int padTop = S(6);
+                int padBot = S(6);
+                int lineH = Math.Max(S(16), S(17));
+                int visibleCap = Math.Max(1, (h - padTop - padBot) / lineH);
+                int maxScroll = Math.Max(0, lines.Count - visibleCap);
+                if (scrollBackLines > maxScroll) scrollBackLines = maxScroll;
+
+                int startIdx = lines.Count <= visibleCap
+                    ? 0
+                    : Math.Max(0, lines.Count - visibleCap - scrollBackLines);
+                int count = Math.Min(visibleCap, lines.Count - startIdx);
+                long now = clock.ElapsedMilliseconds;
+
+                using (Font fMono = new Font("Consolas", 8.8f))
+                {
+                    int y = padTop;
+                    for (int i = 0; i < count; i++)
+                    {
+                        TermLine ln = lines[startIdx + i];
+                        long age = Math.Max(0, now - ln.AddedMs);
+                        double t = Math.Min(1.0, age / 145.0);
+                        Color baseCol = ColorForKind(p, ln.Kind);
+                        Color col = BlendColor(p.BgMain, baseCol, 0.25 + 0.75 * t);
+
+                        TextRenderer.DrawText(g, ln.Text, fMono,
+                            new Rectangle(0, y, w - S(4), lineH),
+                            col, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+                        y += lineH;
+                    }
+                }
+
+                if (startIdx > 0 && h > S(28))
+                {
+                    int fadeH = S(22);
+                    using (LinearGradientBrush maskBr = new LinearGradientBrush(
+                        new Rectangle(0, 0, w, fadeH),
+                        Color.FromArgb(245, p.BgMain),
+                        Color.FromArgb(0, p.BgMain),
+                        LinearGradientMode.Vertical))
+                    {
+                        g.FillRectangle(maskBr, 0, 0, w, fadeH);
+                    }
+                }
+
+                if (scrollBackLines > 0 && maxScroll > 0)
+                {
+                    int trackH = Math.Max(S(24), h - padTop - padBot);
+                    int thumbH = Math.Max(S(18), (trackH * visibleCap) / Math.Max(visibleCap, lines.Count));
+                    int thumbY = padTop + ((trackH - thumbH) * (maxScroll - scrollBackLines)) / maxScroll;
+                    using (SolidBrush sb = new SolidBrush(Color.FromArgb(90, p.TextMuted)))
+                        g.FillRectangle(sb, w - S(3), thumbY, S(2), thumbH);
+                }
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing && fadeTimer != null)
+                {
+                    fadeTimer.Stop();
+                    fadeTimer.Dispose();
                 }
                 base.Dispose(disposing);
             }

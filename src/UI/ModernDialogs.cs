@@ -2105,6 +2105,558 @@ namespace ZapretManager
         }
     }
 
+    public sealed class PresetDropdownPopup : Form
+    {
+        const int PopupWidth = 536;
+        const int StartHeight = 14;
+        const double OpenDurationMs = 190.0;
+        const double CloseDurationMs = 140.0;
+
+        sealed class PresetListCanvas : Panel
+        {
+            public PresetListCanvas()
+            {
+                DoubleBuffered = true;
+                TabStop = false;
+                SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            }
+        }
+
+        readonly int scaledPopupWidth;
+        readonly int scaledStartHeight;
+        readonly int rowHeight;
+        readonly int headerHeight;
+        readonly int footerHeight;
+        readonly List<BypassPreset> items = new List<BypassPreset>();
+        readonly string activeStrategyName;
+        readonly Action<BypassPreset> onApplyCb;
+        readonly Action<BypassPreset> onDeleteCb;
+        readonly Action onWizardCb;
+        readonly Action onClosedCb;
+        readonly Panel contentRoot;
+        readonly PresetListCanvas listCanvas;
+        readonly Panel footerPanel;
+        readonly Label lblHeaderTitle;
+        readonly System.Windows.Forms.Timer animTimer;
+        readonly Stopwatch animClock = new Stopwatch();
+
+        int targetHeight;
+        int scrollOffset;
+        int hoverIdx = -1;
+        bool hoverDelete;
+        int tipIdx = -1;
+        HelpTooltipPopup hoverTip;
+        bool animOut;
+        bool closing;
+        bool closedNotified;
+
+        public int ScaledPopupWidth { get { return scaledPopupWidth; } }
+
+        int S(int px) { return Theme.Scale(this, px); }
+
+        public PresetDropdownPopup(
+            IList<BypassPreset> presets,
+            string activeStrategy,
+            Action<BypassPreset> onApply,
+            Action<BypassPreset> onDelete,
+            Action onOpenWizard,
+            Action onClosedCallback)
+        {
+            ThemePalette p = Theme.Current;
+            if (presets != null) items.AddRange(presets);
+            activeStrategyName = activeStrategy ?? "";
+            onApplyCb = onApply;
+            onDeleteCb = onDelete;
+            onWizardCb = onOpenWizard;
+            onClosedCb = onClosedCallback;
+
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.Manual;
+            DoubleBuffered = true;
+            TopMost = false;
+            KeyPreview = true;
+            BackColor = p.Border;
+            Font = new Font("Segoe UI", 9.0f);
+
+            scaledPopupWidth = S(PopupWidth);
+            scaledStartHeight = S(StartHeight);
+            headerHeight = S(38);
+            rowHeight = S(48);
+            footerHeight = S(46);
+
+            contentRoot = new Panel
+            {
+                Location = new Point(S(1), S(1)),
+                Width = scaledPopupWidth - S(2),
+                BackColor = p.BgCard
+            };
+
+            Panel stripe = new Panel
+            {
+                Location = new Point(0, 0),
+                Size = new Size(scaledPopupWidth - S(2), Math.Max(2, S(3))),
+                BackColor = p.Accent
+            };
+            contentRoot.Controls.Add(stripe);
+
+            lblHeaderTitle = new Label
+            {
+                Text = "Сохранённые пресеты (" + items.Count + ")",
+                Font = new Font("Segoe UI Semibold", 9.4f),
+                ForeColor = p.TextPrimary,
+                BackColor = Color.Transparent,
+                Location = new Point(S(14), S(10)),
+                Size = new Size(S(240), S(20))
+            };
+            Label lblHeaderHint = new Label
+            {
+                Text = "Наведите на строку для пингов и параметров",
+                Font = new Font("Segoe UI", 8.0f),
+                ForeColor = p.TextMuted,
+                BackColor = Color.Transparent,
+                Location = new Point(S(250), S(11)),
+                Size = new Size(scaledPopupWidth - S(266), S(18)),
+                TextAlign = ContentAlignment.MiddleRight
+            };
+            contentRoot.Controls.Add(lblHeaderTitle);
+            contentRoot.Controls.Add(lblHeaderHint);
+
+            listCanvas = new PresetListCanvas
+            {
+                Location = new Point(0, headerHeight),
+                Width = scaledPopupWidth - S(2),
+                BackColor = p.BgCard,
+                Cursor = Cursors.Hand
+            };
+            listCanvas.Paint += OnListPaint;
+            listCanvas.MouseMove += OnListMouseMove;
+            listCanvas.MouseLeave += delegate
+            {
+                hoverIdx = -1;
+                hoverDelete = false;
+                HideRowTooltip();
+                listCanvas.Invalidate();
+            };
+            listCanvas.MouseDown += OnListMouseDown;
+            contentRoot.Controls.Add(listCanvas);
+
+            footerPanel = new Panel
+            {
+                Width = scaledPopupWidth - S(2),
+                Height = footerHeight,
+                BackColor = p.BgSidebar
+            };
+            footerPanel.Paint += delegate(object s, PaintEventArgs e)
+            {
+                using (Pen pen = new Pen(p.Border))
+                    e.Graphics.DrawLine(pen, 0, 0, footerPanel.Width, 0);
+            };
+            Label lblFoot = new Label
+            {
+                Text = "Клик по строке сразу применяет стратегию и настройки",
+                Font = new Font("Segoe UI", 8.0f),
+                ForeColor = p.TextMuted,
+                BackColor = Color.Transparent,
+                Location = new Point(S(14), S(14)),
+                Size = new Size(scaledPopupWidth - S(190), S(18))
+            };
+            Button btnWiz = Theme.CreateButton("Мастер настройки");
+            btnWiz.Size = new Size(S(148), S(28));
+            btnWiz.Location = new Point(scaledPopupWidth - S(164), S(9));
+            btnWiz.Click += delegate
+            {
+                BeginClose();
+                if (onWizardCb != null) onWizardCb();
+            };
+            footerPanel.Controls.Add(lblFoot);
+            footerPanel.Controls.Add(btnWiz);
+            contentRoot.Controls.Add(footerPanel);
+
+            Controls.Add(contentRoot);
+            RecalculateLayout(resizeNow: true);
+
+            animTimer = new System.Windows.Forms.Timer { Interval = 16 };
+            animTimer.Tick += OnAnimTick;
+            Deactivate += delegate { BeginClose(); };
+            KeyDown += delegate(object s, KeyEventArgs e)
+            {
+                if (e.KeyCode == Keys.Escape)
+                    BeginClose();
+            };
+        }
+
+        void RecalculateLayout(bool resizeNow)
+        {
+            lblHeaderTitle.Text = "Сохранённые пресеты (" + items.Count + ")";
+            int listH = items.Count == 0
+                ? S(56)
+                : Math.Min(6, items.Count) * rowHeight + S(6);
+            int maxScroll = Math.Max(0, items.Count * rowHeight + S(6) - listH);
+            if (scrollOffset > maxScroll) scrollOffset = maxScroll;
+            listCanvas.Height = listH;
+            footerPanel.Location = new Point(0, headerHeight + listH);
+            targetHeight = headerHeight + listH + footerHeight + S(2);
+            contentRoot.Height = targetHeight - S(2);
+            if (resizeNow)
+                Size = new Size(scaledPopupWidth, scaledStartHeight);
+            else if (!closing)
+                Height = targetHeight;
+        }
+
+        Rectangle GetRowRect(int idx, int yStart)
+        {
+            return new Rectangle(S(8), yStart + idx * rowHeight - scrollOffset, listCanvas.Width - S(16), rowHeight - S(4));
+        }
+
+        Rectangle GetDeleteRect(Rectangle rowRect)
+        {
+            int btnSz = S(24);
+            return new Rectangle(rowRect.Right - S(6) - btnSz, rowRect.Y + (rowRect.Height - btnSz) / 2, btnSz, btnSz);
+        }
+
+        void OnListMouseMove(object sender, MouseEventArgs e)
+        {
+            if (items.Count == 0) return;
+            int yStart = S(4);
+            int found = -1;
+            bool del = false;
+            for (int i = 0; i < items.Count; i++)
+            {
+                Rectangle rr = GetRowRect(i, yStart);
+                if (rr.Contains(e.Location))
+                {
+                    found = i;
+                    del = GetDeleteRect(rr).Contains(e.Location);
+                    break;
+                }
+            }
+            if (found != hoverIdx || del != hoverDelete)
+            {
+                hoverIdx = found;
+                hoverDelete = del;
+                listCanvas.Invalidate();
+            }
+            if (hoverIdx >= 0 && !hoverDelete)
+            {
+                if (tipIdx != hoverIdx)
+                    ShowRowTooltip(hoverIdx, GetRowRect(hoverIdx, yStart));
+            }
+            else
+            {
+                HideRowTooltip();
+            }
+        }
+
+        void OnListMouseDown(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left || items.Count == 0) return;
+            int yStart = S(4);
+            for (int i = 0; i < items.Count; i++)
+            {
+                Rectangle rr = GetRowRect(i, yStart);
+                if (!rr.Contains(e.Location)) continue;
+                BypassPreset chosen = items[i];
+                if (GetDeleteRect(rr).Contains(e.Location))
+                {
+                    HideRowTooltip();
+                    items.RemoveAt(i);
+                    hoverIdx = -1;
+                    hoverDelete = false;
+                    if (onDeleteCb != null) onDeleteCb(chosen);
+                    RecalculateLayout(resizeNow: false);
+                    listCanvas.Invalidate();
+                    return;
+                }
+                HideRowTooltip();
+                BeginClose();
+                if (onApplyCb != null) onApplyCb(chosen);
+                return;
+            }
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            ScrollListByDelta(e.Delta);
+        }
+
+        void ScrollListByDelta(int wheelDelta)
+        {
+            if (items.Count == 0) return;
+            int totalH = items.Count * rowHeight + S(6);
+            int maxScroll = Math.Max(0, totalH - listCanvas.Height);
+            if (maxScroll <= 0) return;
+            int step = -(int)Math.Round((wheelDelta / 120.0) * (rowHeight / 2.0));
+            if (step == 0 && wheelDelta != 0)
+                step = -Math.Sign(wheelDelta) * S(12);
+            int next = Math.Max(0, Math.Min(maxScroll, scrollOffset + step));
+            if (next != scrollOffset)
+            {
+                scrollOffset = next;
+                HideRowTooltip();
+                listCanvas.Invalidate();
+            }
+        }
+
+        void ShowRowTooltip(int idx, Rectangle rowRect)
+        {
+            if (idx < 0 || idx >= items.Count || closing || IsDisposed) return;
+            HideRowTooltip();
+            tipIdx = idx;
+            BypassPreset pr = items[idx];
+            hoverTip = new HelpTooltipPopup(pr.Name ?? pr.Strategy, pr.FullTooltipBody());
+            Rectangle wa = Screen.FromControl(this).WorkingArea;
+            int gap = S(8);
+            Point rowScreen = listCanvas.PointToScreen(new Point(0, rowRect.Y));
+            int tx = Right + gap;
+            if (tx + hoverTip.Width > wa.Right - gap)
+                tx = Left - hoverTip.Width - gap;
+            tx = Math.Max(wa.Left + gap, Math.Min(tx, wa.Right - hoverTip.Width - gap));
+            int ty = Math.Max(wa.Top + gap, Math.Min(rowScreen.Y, wa.Bottom - hoverTip.Height - gap));
+            hoverTip.ShowNoActivateAt(new Point(tx, ty));
+        }
+
+        void HideRowTooltip()
+        {
+            tipIdx = -1;
+            if (hoverTip != null)
+            {
+                try
+                {
+                    if (!hoverTip.IsDisposed) hoverTip.Close();
+                    hoverTip.Dispose();
+                }
+                catch { }
+                hoverTip = null;
+            }
+        }
+
+        void OnListPaint(object sender, PaintEventArgs e)
+        {
+            ThemePalette p = Theme.Current;
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(p.BgCard);
+
+            if (items.Count == 0)
+            {
+                using (Font ef = new Font("Segoe UI", 8.8f))
+                    TextRenderer.DrawText(g, "Сохранённых пресетов пока нет — запустите мастер настройки", ef,
+                        listCanvas.ClientRectangle, p.TextMuted,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                return;
+            }
+
+            int yStart = S(4);
+            using (Font fName = new Font("Segoe UI Semibold", 9.0f))
+            using (Font fParams = new Font("Segoe UI", 7.9f))
+            using (Font fBadge = new Font("Segoe UI Semibold", 7.6f))
+            using (Font fDel = new Font("Segoe UI", 8.5f, FontStyle.Bold))
+            {
+                for (int i = 0; i < items.Count; i++)
+                {
+                    Rectangle rr = GetRowRect(i, yStart);
+                    if (rr.Bottom < 0 || rr.Top > listCanvas.Height) continue;
+
+                    BypassPreset pr = items[i];
+                    bool isActive = !string.IsNullOrEmpty(activeStrategyName)
+                        && string.Equals(pr.Strategy, activeStrategyName, StringComparison.OrdinalIgnoreCase);
+                    bool isHover = hoverIdx == i;
+
+                    Color fill = isHover ? p.BgHover : (isActive ? p.BgSelected : p.BgInput);
+                    Color border = isActive ? p.Accent : (isHover ? p.Accent : p.Border);
+                    using (GraphicsPath rp = RoundedRect(rr, S(6)))
+                    {
+                        using (SolidBrush br = new SolidBrush(fill))
+                            g.FillPath(br, rp);
+                        using (Pen pen = new Pen(border, 1f))
+                            g.DrawPath(pen, rp);
+                    }
+
+                    Rectangle delRect = GetDeleteRect(rr);
+                    if (isHover && hoverDelete)
+                    {
+                        using (SolidBrush db = new SolidBrush(Color.FromArgb(42, p.Danger)))
+                            g.FillRectangle(db, delRect);
+                    }
+                    TextRenderer.DrawText(g, "✕", fDel, delRect,
+                        isHover && hoverDelete ? p.Danger : p.TextMuted,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+
+                    int pingW = S(52);
+                    Rectangle pingRect = new Rectangle(delRect.Left - S(4) - pingW, rr.Y + S(5), pingW, S(20));
+                    long shownPing = pr.VoiceOk && pr.VoicePingMs >= 0 ? pr.VoicePingMs : pr.AvgPingMs;
+                    string pingText = shownPing >= 0 ? (shownPing + " мс") : "—";
+                    Color pingCol = shownPing >= 0
+                        ? (shownPing <= 80 ? p.Success : (shownPing <= 180 ? p.Accent : p.Warning))
+                        : p.TextMuted;
+                    TextRenderer.DrawText(g, pingText, fBadge, pingRect, pingCol,
+                        TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+
+                    int badgeX = pingRect.Left - S(6);
+                    badgeX = DrawMiniBadge(g, fBadge, pr.YouTubeOk ? "YT OK" : "YT —", pr.YouTubeOk ? p.Success : p.Danger, badgeX, rr.Y + S(6));
+                    string voiceTxt = pr.VoiceTested ? (pr.VoiceOk ? "Голос OK" : "Голос —") : "Голос ?";
+                    Color voiceCol = pr.VoiceTested ? (pr.VoiceOk ? p.Success : p.Danger) : p.TextMuted;
+                    badgeX = DrawMiniBadge(g, fBadge, voiceTxt, voiceCol, badgeX - S(4), rr.Y + S(6));
+                    badgeX = DrawMiniBadge(g, fBadge, pr.DiscordOk ? "DC OK" : "DC —", pr.DiscordOk ? p.Success : p.Danger, badgeX - S(4), rr.Y + S(6));
+
+                    int leftX = rr.X + S(10);
+                    if (isActive)
+                    {
+                        using (SolidBrush actBr = new SolidBrush(p.Success))
+                            g.FillEllipse(actBr, leftX, rr.Y + S(10), S(7), S(7));
+                        leftX += S(13);
+                    }
+
+                    int nameW = Math.Max(S(80), badgeX - leftX - S(8));
+                    TextRenderer.DrawText(g, pr.Name ?? pr.Strategy, fName,
+                        new Rectangle(leftX, rr.Y + S(4), nameW, S(20)), p.TextPrimary,
+                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+
+                    int subW = Math.Max(S(100), delRect.Left - (rr.X + S(10)) - S(8));
+                    TextRenderer.DrawText(g, pr.ParamsSummary(), fParams,
+                        new Rectangle(rr.X + S(10), rr.Y + S(24), subW, S(16)), p.TextSecondary,
+                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+                }
+            }
+        }
+
+        static GraphicsPath RoundedRect(Rectangle r, int radius)
+        {
+            GraphicsPath gp = new GraphicsPath();
+            int d = Math.Max(2, radius * 2);
+            gp.AddArc(r.X, r.Y, d, d, 180, 90);
+            gp.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            gp.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            gp.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            gp.CloseFigure();
+            return gp;
+        }
+
+        int DrawMiniBadge(Graphics g, Font font, string text, Color color, int rightEdge, int y)
+        {
+            Size sz = TextRenderer.MeasureText(g, text, font, new Size(S(120), S(20)), TextFormatFlags.NoPadding);
+            int w = sz.Width + S(10);
+            int h = S(18);
+            int x = rightEdge - w;
+            Rectangle r = new Rectangle(x, y, w, h);
+            using (SolidBrush bg = new SolidBrush(Color.FromArgb(26, color)))
+            using (Pen pen = new Pen(Color.FromArgb(95, color), 1f))
+            {
+                g.FillRectangle(bg, r);
+                g.DrawRectangle(pen, r);
+            }
+            TextRenderer.DrawText(g, text, font, r, color,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            return x;
+        }
+
+        public void ShowAnimatedAt(Form owner, Point screenLocation)
+        {
+            if (owner != null)
+            {
+                Rectangle wa = Screen.FromControl(owner).WorkingArea;
+                int margin = S(8);
+                int x = Math.Max(wa.Left + margin, Math.Min(screenLocation.X, wa.Right - scaledPopupWidth - margin));
+                int y = Math.Max(wa.Top + margin, Math.Min(screenLocation.Y, wa.Bottom - targetHeight - margin));
+                Location = new Point(x, y);
+            }
+            else
+            {
+                Location = screenLocation;
+            }
+
+            closing = false;
+            animOut = false;
+            Size = new Size(scaledPopupWidth, scaledStartHeight);
+            Opacity = 0.20;
+            animClock.Restart();
+            animTimer.Start();
+            if (owner != null) Show(owner);
+            else Show();
+            Activate();
+        }
+
+        public void BeginClose()
+        {
+            HideRowTooltip();
+            if (closing || IsDisposed) return;
+            closing = true;
+            animOut = true;
+            animClock.Restart();
+            if (!animTimer.Enabled) animTimer.Start();
+        }
+
+        public void CloseImmediate()
+        {
+            HideRowTooltip();
+            closing = true;
+            if (animTimer != null) animTimer.Stop();
+            if (!IsDisposed) Close();
+        }
+
+        void OnAnimTick(object sender, EventArgs e)
+        {
+            if (IsDisposed) return;
+            if (!animOut)
+            {
+                double t = Math.Min(1.0, animClock.Elapsed.TotalMilliseconds / OpenDurationMs);
+                double inv = 1.0 - t;
+                double ease = 1.0 - inv * inv * inv;
+                int h = Math.Max(scaledStartHeight, (int)Math.Round(scaledStartHeight + (targetHeight - scaledStartHeight) * ease));
+                Height = h;
+                Opacity = Math.Min(1.0, 0.20 + 0.80 * ease);
+                if (t >= 1.0)
+                {
+                    animTimer.Stop();
+                    Height = targetHeight;
+                    Opacity = 1.0;
+                }
+            }
+            else
+            {
+                double t = Math.Min(1.0, animClock.Elapsed.TotalMilliseconds / CloseDurationMs);
+                double inv = 1.0 - t;
+                double ease = inv * inv;
+                int minH = Math.Max(4, S(10));
+                int h = Math.Max(minH, (int)Math.Round(minH + (targetHeight - minH) * ease));
+                Height = h;
+                Opacity = Math.Max(0.05, ease);
+                if (t >= 1.0)
+                {
+                    animTimer.Stop();
+                    Close();
+                }
+            }
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            HideRowTooltip();
+            if (animTimer != null) animTimer.Stop();
+            if (!closedNotified)
+            {
+                closedNotified = true;
+                if (onClosedCb != null)
+                {
+                    try { onClosedCb(); } catch { }
+                }
+            }
+            base.OnFormClosed(e);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                HideRowTooltip();
+                if (animTimer != null) animTimer.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+    }
+
     public sealed class DnsPickerDialog : Form
     {
         public DnsPreset SelectedPreset { get; private set; }
