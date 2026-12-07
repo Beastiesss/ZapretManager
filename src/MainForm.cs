@@ -357,13 +357,24 @@ namespace ZapretManager
             }
         }
 
+        const int BaseMinWidth = 1060;
+        const int BaseMinHeight = 820;
         const int WS_MINIMIZEBOX = 0x00020000;
         const int WS_MAXIMIZEBOX = 0x00010000;
         const int CS_DBLCLKS = 0x0008;
         const int WM_GETMINMAXINFO = 0x0024;
+        const int WM_SIZING = 0x0214;
         const int WM_NCHITTEST = 0x0084;
         const int WM_ENTERSIZEMOVE = 0x0231;
         const int WM_EXITSIZEMOVE = 0x0232;
+        const int WMSZ_LEFT = 1;
+        const int WMSZ_RIGHT = 2;
+        const int WMSZ_TOP = 3;
+        const int WMSZ_TOPLEFT = 4;
+        const int WMSZ_TOPRIGHT = 5;
+        const int WMSZ_BOTTOM = 6;
+        const int WMSZ_BOTTOMLEFT = 7;
+        const int WMSZ_BOTTOMRIGHT = 8;
         const int HTCLIENT = 1;
         const int HTCAPTION = 2;
         const int HTLEFT = 10;
@@ -375,6 +386,15 @@ namespace ZapretManager
         const int HTBOTTOMLEFT = 16;
         const int HTBOTTOMRIGHT = 17;
         const int HTTRANSPARENT = -1;
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct RECT
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
 
         [StructLayout(LayoutKind.Sequential)]
         struct POINT
@@ -624,10 +644,10 @@ namespace ZapretManager
             }
         }
 
-        void WmGetMinMaxInfo(IntPtr lParam)
+        void WmGetMinMaxInfo(IntPtr hwnd, IntPtr lParam)
         {
-            if (Handle == IntPtr.Zero) return;
-            Screen scr = Screen.FromHandle(Handle);
+            if (hwnd == IntPtr.Zero) return;
+            Screen scr = Screen.FromHandle(hwnd);
             Rectangle wa = scr.WorkingArea;
             Rectangle bnd = scr.Bounds;
             MINMAXINFO mmi = Marshal.PtrToStructure<MINMAXINFO>(lParam);
@@ -635,8 +655,12 @@ namespace ZapretManager
             mmi.ptMaxPosition.y = Math.Abs(wa.Top - bnd.Top);
             mmi.ptMaxSize.x = wa.Width;
             mmi.ptMaxSize.y = wa.Height;
-            if (MinimumSize.Width > 0) mmi.ptMinTrackSize.x = MinimumSize.Width;
-            if (MinimumSize.Height > 0) mmi.ptMinTrackSize.y = MinimumSize.Height;
+            int minW = MinimumSize.Width > 0 ? MinimumSize.Width : S(BaseMinWidth);
+            int minH = MinimumSize.Height > 0 ? MinimumSize.Height : S(BaseMinHeight);
+            minW = Math.Min(minW, Math.Max(640, wa.Width - 24));
+            minH = Math.Min(minH, Math.Max(480, wa.Height - 24));
+            mmi.ptMinTrackSize.x = minW;
+            mmi.ptMinTrackSize.y = minH;
             Marshal.StructureToPtr(mmi, lParam, true);
         }
 
@@ -644,7 +668,31 @@ namespace ZapretManager
         {
             if (m.Msg == WM_GETMINMAXINFO)
             {
-                WmGetMinMaxInfo(m.LParam);
+                base.WndProc(ref m);
+                WmGetMinMaxInfo(m.HWnd, m.LParam);
+                m.Result = IntPtr.Zero;
+                return;
+            }
+            if (m.Msg == WM_SIZING && MinimumSize.Width > 0 && MinimumSize.Height > 0)
+            {
+                RECT rc = Marshal.PtrToStructure<RECT>(m.LParam);
+                int edge = m.WParam.ToInt32();
+                if (rc.Right - rc.Left < MinimumSize.Width)
+                {
+                    if (edge == WMSZ_LEFT || edge == WMSZ_TOPLEFT || edge == WMSZ_BOTTOMLEFT)
+                        rc.Left = rc.Right - MinimumSize.Width;
+                    else
+                        rc.Right = rc.Left + MinimumSize.Width;
+                }
+                if (rc.Bottom - rc.Top < MinimumSize.Height)
+                {
+                    if (edge == WMSZ_TOP || edge == WMSZ_TOPLEFT || edge == WMSZ_TOPRIGHT)
+                        rc.Top = rc.Bottom - MinimumSize.Height;
+                    else
+                        rc.Bottom = rc.Top + MinimumSize.Height;
+                }
+                Marshal.StructureToPtr(rc, m.LParam, true);
+                m.Result = (IntPtr)1;
                 return;
             }
             if (m.Msg == WM_ENTERSIZEMOVE)
@@ -718,8 +766,8 @@ namespace ZapretManager
             FormBorderStyle = FormBorderStyle.None;
             Padding = new Padding(2);
             StartPosition = FormStartPosition.CenterScreen;
-            Size = new Size(1100, 800);
-            MinimumSize = new Size(980, 780);
+            Size = new Size(1100, 820);
+            MinimumSize = new Size(BaseMinWidth, BaseMinHeight);
             Font = new Font("Segoe UI", 9.2f);
             DoubleBuffered = true;
             try { Icon = AppIcons.GetAppIcon(); } catch { }
@@ -828,11 +876,13 @@ namespace ZapretManager
         void ApplyDpiLayoutAdjustments()
         {
             Rectangle wa = Screen.FromControl(this).WorkingArea;
-            int minW = Math.Min(S(920), Math.Max(640, wa.Width - 24));
-            int minH = Math.Min(S(640), Math.Max(480, wa.Height - 24));
+            int minW = Math.Min(S(BaseMinWidth), Math.Max(640, wa.Width - 24));
+            int minH = Math.Min(S(BaseMinHeight), Math.Max(480, wa.Height - 24));
             MinimumSize = new Size(minW, minH);
-            if (Width > wa.Width - 16 || Height > wa.Height - 16)
-                Size = new Size(Math.Min(Width, wa.Width - 16), Math.Min(Height, wa.Height - 16));
+            int targetW = Math.Max(minW, Math.Min(Width, wa.Width - 16));
+            int targetH = Math.Max(minH, Math.Min(Height, wa.Height - 16));
+            if (Width != targetW || Height != targetH)
+                Size = new Size(targetW, targetH);
 
             if (listStrategies != null && !listStrategies.IsDisposed)
             {
