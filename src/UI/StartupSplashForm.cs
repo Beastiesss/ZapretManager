@@ -303,7 +303,7 @@ namespace ZapretManager
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
 
             int barH = Math.Max(2, sc(3));
-            using (SolidBrush trackBr = new SolidBrush(p.IsDark ? Color.FromArgb(30, 35, 48) : Color.FromArgb(224, 230, 240)))
+            using (SolidBrush trackBr = new SolidBrush(p.IsDark ? Color.FromArgb(44, 44, 48) : Color.FromArgb(226, 226, 230)))
                 g.FillRectangle(trackBr, 0, h - barH, w, barH);
             int barW = Math.Max(0, Math.Min(w, (int)Math.Round(w * smoothProgress)));
             if (barW > 0)

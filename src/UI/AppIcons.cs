@@ -41,7 +41,7 @@ namespace ZapretManager
         [DllImport("user32.dll", SetLastError = true)]
         static extern bool DestroyIcon(IntPtr hIcon);
 
-        static readonly Color BrandBg = Color.FromArgb(19, 23, 32);
+        static readonly Color BrandBg = Color.FromArgb(28, 28, 31);
         static readonly Color BrandChevron = Color.FromArgb(34, 211, 238);
         static readonly Color BrandShield = Color.FromArgb(14, 165, 233);
 

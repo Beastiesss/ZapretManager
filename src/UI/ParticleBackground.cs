@@ -62,7 +62,7 @@ namespace ZapretManager
         public float MaxCursorDistance { get; set; } = 115f;
         public float CursorRepelRadius { get; set; } = 44f;
         public Color PointColor { get; set; } = Color.White;
-        public Color LineColor { get; set; } = Color.FromArgb(203, 213, 225);
+        public Color LineColor { get; set; } = Color.FromArgb(196, 196, 200);
         public Color CursorLineColor { get; set; } = Color.White;
         public bool Enabled { get; private set; }
 

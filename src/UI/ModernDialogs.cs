@@ -1360,7 +1360,7 @@ namespace ZapretManager
             if (blurredBackdrop != null)
                 g.DrawImage(blurredBackdrop, ClientRectangle);
             else
-                g.Clear(Color.FromArgb(16, 20, 28));
+                g.Clear(p.BgMain);
 
             int shOff = sc(4);
             using (GraphicsPath shadowPath = RoundedRect(new RectangleF(dialogRect.X - shOff, dialogRect.Y + shOff, dialogRect.Width + shOff * 2, dialogRect.Height + shOff * 2), 14f * dpiScale))
@@ -1468,7 +1468,7 @@ namespace ZapretManager
             bool canApply = HasChanges();
             Color btnFill = canApply
                 ? (applyHovered ? previewSel.AccentHover : activeAccent)
-                : (p.IsDark ? Color.FromArgb(30, 34, 43) : Color.FromArgb(236, 239, 245));
+                : (p.IsDark ? Color.FromArgb(38, 38, 41) : Color.FromArgb(236, 236, 239));
             Color btnFore = canApply ? previewSel.AccentText : p.TextMuted;
             using (GraphicsPath bp = RoundedRect(applyBtnRect, 7f * dpiScale))
             {
@@ -1540,7 +1540,7 @@ namespace ZapretManager
 
             float trR = 3f * dpiScale;
             using (GraphicsPath tp = RoundedRect(tr, trR))
-            using (SolidBrush tb = new SolidBrush(p.IsDark ? Color.FromArgb(42, 48, 60) : Color.FromArgb(222, 228, 238)))
+            using (SolidBrush tb = new SolidBrush(p.IsDark ? Color.FromArgb(52, 52, 56) : Color.FromArgb(224, 224, 228)))
                 g.FillPath(tb, tp);
 
             float t = (float)(val - min) / (max - min);
@@ -2038,7 +2038,7 @@ namespace ZapretManager
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
 
             float lum = (0.299f * cur.R + 0.587f * cur.G + 0.114f * cur.B) / 255f;
-            Color okText = lum > 0.65f ? Color.FromArgb(15, 23, 42) : Color.White;
+            Color okText = lum > 0.65f ? Color.FromArgb(24, 24, 27) : Color.White;
             Color okFill = okHovered ? ControlPaint.Light(cur, 0.1f) : cur;
             using (GraphicsPath op = RoundedRect(okRect, r))
             using (SolidBrush ob = new SolidBrush(okFill))
