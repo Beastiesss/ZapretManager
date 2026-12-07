@@ -1,0 +1,210 @@
+name: Release Build
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Тег релиза (должен совпадать с <Version> в src/ZapretManager.csproj, например v2.3.1)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Resolve release tag and verify csproj version
+        shell: pwsh
+        run: |
+          $inputTag = '${{ github.event.inputs.tag }}'
+          $refName = '${{ github.ref_name }}'
+          $tag = if ([string]::IsNullOrWhiteSpace($inputTag)) { $refName } else { $inputTag.Trim() }
+          if ($tag -notmatch '^v\d+\.\d+\.\d+') {
+            throw "Тег релиза '$tag' должен начинаться с vX.Y.Z."
+          }
+          $cleanVer = $tag.TrimStart('v', 'V').Trim()
+          [xml]$csproj = Get-Content -Path 'src/ZapretManager.csproj' -Encoding UTF8
+          $verNodes = @($csproj.Project.PropertyGroup.Version | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+          if ($verNodes.Count -eq 0) {
+            throw "Не найден тег <Version> в src/ZapretManager.csproj."
+          }
+          $csprojVer = ([string]$verNodes[0]).Trim()
+          if ($csprojVer -ne $cleanVer) {
+            throw "Версия тега '$cleanVer' не совпадает с <Version>$csprojVer</Version> в src/ZapretManager.csproj."
+          }
+          "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "CLEAN_VER=$cleanVer" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Release tag $tag matches csproj Version $csprojVer"
+
+      - name: Verify zero comments in C# files
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem -Path src, tests -Recurse -Filter *.cs | Where-Object { $_.FullName -notmatch '\\(bin|obj)\\' }
+          $bad = @()
+          foreach ($f in $files) {
+            $text = [System.IO.File]::ReadAllText($f.FullName)
+            $stripped = [regex]::Replace($text, '@"(?:""|[^"])*"|"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''', '""')
+            if ($stripped -match '//|/\*') { $bad += $f.FullName }
+          }
+          if ($bad.Count -gt 0) {
+            Write-Error ("Comments found in: " + ($bad -join ', '))
+            exit 1
+          }
+          Write-Host "ZERO_COMMENTS_OK ($($files.Count) files checked)"
+
+      - name: Build Release
+        shell: pwsh
+        run: |
+          dotnet build src/ZapretManager.csproj -c Release --no-incremental
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run Unit Tests
+        shell: pwsh
+        run: |
+          dotnet run --project tests/ZapretManager.Tests/ZapretManager.Tests.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Package portable zip and compute SHA-256
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $relBin = 'src\bin\Release\net8.0-windows'
+          $distDir = 'dist'
+          $stageDir = 'dist\stage'
+          if (Test-Path $distDir) { Remove-Item -Recurse -Force $distDir }
+          New-Item -ItemType Directory -Path $stageDir | Out-Null
+
+          foreach ($name in @('ZapretManager.exe', 'ZapretManager.dll', 'ZapretManager.deps.json', 'ZapretManager.runtimeconfig.json')) {
+            Copy-Item (Join-Path $relBin $name) (Join-Path $stageDir $name) -Force
+          }
+          Copy-Item 'README.md' (Join-Path $stageDir 'README.md') -Force
+          Copy-Item 'LICENSE' (Join-Path $stageDir 'LICENSE') -Force
+
+          $exePath = (Resolve-Path (Join-Path $stageDir 'ZapretManager.exe')).Path
+          $vi = (Get-Item $exePath).VersionInfo
+          if (-not $vi.FileVersion.StartsWith($env:CLEAN_VER)) {
+            throw "Неожиданная FileVersion=$($vi.FileVersion), ожидалась $($env:CLEAN_VER).*"
+          }
+
+          $zipName = "ZapretManager-$($env:RELEASE_TAG)-win-x64.zip"
+          $zipPath = Join-Path (Resolve-Path $distDir).Path $zipName
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [System.IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path $stageDir).Path, $zipPath, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+
+          $z = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+          try {
+            if ($z.Entries.Count -ne 6) {
+              throw "Ожидалось 6 файлов в корне архива, получено $($z.Entries.Count)."
+            }
+            foreach ($entry in $z.Entries) {
+              if ($entry.FullName.Contains('/') -or $entry.FullName.Contains('\') -or $entry.Length -le 0) {
+                throw "Некорректная запись в архиве: $($entry.FullName) ($($entry.Length) B)"
+              }
+            }
+          }
+          finally {
+            $z.Dispose()
+          }
+
+          $zipSha = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $exeSha = (Get-FileHash $exePath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $sumsPath = Join-Path (Resolve-Path $distDir).Path 'SHA256SUMS.txt'
+          $sumsText = "$zipSha  $zipName`n$exeSha  ZapretManager.exe`n"
+          [System.IO.File]::WriteAllText($sumsPath, $sumsText, [System.Text.UTF8Encoding]::new($false))
+
+          "ZIP_PATH=$zipPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "EXE_PATH=$exePath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "ZIP_SHA256=$zipSha" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "EXE_SHA256=$exeSha" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "ZIP_NAME=$zipName" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Packaged $zipName ($zipSha)"
+
+      - name: Upload to VirusTotal (optional if VT_API_KEY secret is set)
+        shell: pwsh
+        env:
+          VT_API_KEY: ${{ secrets.VT_API_KEY }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:VT_API_KEY)) {
+            Write-Host "VT_API_KEY secret is not configured; skipping automatic VirusTotal upload."
+            Write-Host "You can check SHA-256 or upload the archive manually before publishing the draft release."
+            return
+          }
+          foreach ($f in @($env:ZIP_PATH, $env:EXE_PATH)) {
+            try {
+              Write-Host "Uploading $(Split-Path $f -Leaf) to VirusTotal..."
+              $resp = Invoke-RestMethod -Uri 'https://www.virustotal.com/api/v3/files' -Method Post -Headers @{ 'x-apikey' = $env:VT_API_KEY } -Form @{ file = Get-Item $f } -TimeoutSec 60
+              Write-Host "VirusTotal analysis queued: $($resp.data.id)"
+            }
+            catch {
+              Write-Warning "VirusTotal upload skipped for $(Split-Path $f -Leaf): $_"
+            }
+          }
+
+      - name: Generate release notes template
+        shell: pwsh
+        run: |
+          $commitSha = '${{ github.sha }}'
+          $zipName = $env:ZIP_NAME
+          $zipSha = $env:ZIP_SHA256
+          $exeSha = $env:EXE_SHA256
+          $vtZipUrl = "https://www.virustotal.com/gui/file/$zipSha"
+          $vtExeUrl = "https://www.virustotal.com/gui/file/$exeSha"
+          $lines = @(
+            '## Что нового'
+            ''
+            '- (Добавьте описание изменений перед публикацией черновика релиза.)'
+            ''
+            '---'
+            ''
+            '## Проверка целостности и открытая сборка'
+            ''
+            ('Архив собран публично серверами GitHub Actions напрямую из открытого кода (коммит `{0}`) после прохождения всех автотестов.' -f $commitSha)
+            ''
+            '| Файл | SHA-256 | VirusTotal |'
+            '|---|---|---|'
+            ('| `{0}` | `{1}` | [Открыть отчёт]({2}) |' -f $zipName, $zipSha, $vtZipUrl)
+            ('| `ZapretManager.exe` | `{0}` | [Открыть отчёт]({1}) |' -f $exeSha, $vtExeUrl)
+            ''
+            '---'
+            ''
+            '## Важно перед запуском'
+            ''
+            '- Для запуска требуется [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/en-us/download/dotnet/8.0).'
+            '- Приложение запрашивает права администратора для управления драйвером `WinDivert` и службой Windows. Из-за отсутствия платной цифровой подписи Windows SmartScreen может показать предупреждение при первом запуске — подлинность архива можно сверить по `SHA-256` выше.'
+          )
+          $body = ($lines -join "`n") + "`n"
+          [System.IO.File]::WriteAllText((Join-Path (Resolve-Path 'dist').Path 'release-body.md'), $body, [System.Text.UTF8Encoding]::new($false))
+
+      - name: Create or update Draft GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = $env:RELEASE_TAG
+          gh release view $tag 2>$null 1>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $env:ZIP_PATH dist/SHA256SUMS.txt --clobber
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            gh release edit $tag --notes-file dist/release-body.md
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          else {
+            $argsList = @('release', 'create', $tag, $env:ZIP_PATH, 'dist/SHA256SUMS.txt', '--draft', '--title', "Zapret Manager $tag", '--notes-file', 'dist/release-body.md')
+            if ('${{ github.event_name }}' -eq 'workflow_dispatch') {
+              $argsList += @('--target', '${{ github.sha }}')
+            }
+            & gh @argsList
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
