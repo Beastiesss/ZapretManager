@@ -100,7 +100,7 @@ namespace ZapretManager
             cardConf.Controls.Add(conflictsChipsPanel);
             cardConf.Resize += delegate
             {
-                int w = Math.Max(200, cardConf.ClientSize.Width - 28);
+                int w = Math.Max(S(200), cardConf.ClientSize.Width - S(28));
                 lblConflictsStatus.Width = w;
                 conflictsChipsPanel.Width = w;
             };

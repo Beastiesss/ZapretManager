@@ -94,13 +94,14 @@ namespace ZapretManager
         void UpdateProbeAreaLayout()
         {
             if (probeArea == null || probeArea.IsDisposed) return;
-            const int ColumnsHeight = 158;
-            const int BarGap = 6;
-            const int BarHeight = 30;
-            const int BaseListGap = 4;
-            const int BaseListHeight = 122;
-            const int TopPad = 8;
-            const int BottomPad = 8;
+            int ColumnsHeight = S(158);
+            int BarGap = S(6);
+            int BarHeight = S(30);
+            int BaseListGap = S(4);
+            int BaseListHeight = S(122);
+            int TopPad = S(8);
+            int BottomPad = S(8);
+            int colGap = S(8);
 
             int desiredHeight = baseNetExpanded
                 ? (TopPad + ColumnsHeight + BarGap + BarHeight + BaseListGap + BaseListHeight + BottomPad)
@@ -110,13 +111,14 @@ namespace ZapretManager
 
             int w = probeArea.ClientSize.Width;
             if (w <= 0) return;
-            int half = Math.Max(140, (w - 8) / 2);
-            int rightW = Math.Max(140, w - half - 8);
+            int minHalf = S(140);
+            int half = Math.Max(minHalf, (w - colGap) / 2);
+            int rightW = Math.Max(minHalf, w - half - colGap);
 
             if (lvProbeDiscord != null)
                 lvProbeDiscord.Bounds = new Rectangle(0, TopPad, half, ColumnsHeight);
             if (lvProbeYouTube != null)
-                lvProbeYouTube.Bounds = new Rectangle(half + 8, TopPad, rightW, ColumnsHeight);
+                lvProbeYouTube.Bounds = new Rectangle(half + colGap, TopPad, rightW, ColumnsHeight);
             if (pnlBaseNetBar != null)
                 pnlBaseNetBar.Bounds = new Rectangle(0, TopPad + ColumnsHeight + BarGap, w, BarHeight);
             if (lvProbeBase != null)
@@ -189,15 +191,18 @@ namespace ZapretManager
                 g.DrawRectangle(pen, 0, 0, w - 1, h - 1);
 
             using (SolidBrush stripe = new SolidBrush(accentCol))
-                g.FillRectangle(stripe, 0, 0, 4, h);
+                g.FillRectangle(stripe, 0, 0, S(4), h);
 
             string leftText = (baseNetExpanded ? "▾  " : "▸  ") + "Базовая сеть (DNS / Cloudflare / Google)";
             using (Font f = new Font("Segoe UI Semibold", 8.9f))
             {
                 Size rightSize = TextRenderer.MeasureText(rightText, f);
-                int leftMaxW = Math.Max(60, w - rightSize.Width - 28);
-                Rectangle leftRect = new Rectangle(12, 0, leftMaxW, h);
-                Rectangle rightRect = new Rectangle(w - rightSize.Width - 14, 0, rightSize.Width + 6, h);
+                int leftX = S(12);
+                int padRight = S(14);
+                int gapLR = S(16);
+                int leftMaxW = Math.Max(S(60), w - rightSize.Width - leftX - gapLR);
+                Rectangle leftRect = new Rectangle(leftX, 0, leftMaxW, h);
+                Rectangle rightRect = new Rectangle(w - rightSize.Width - padRight, 0, rightSize.Width + S(6), h);
                 TextRenderer.DrawText(g, leftText, f, leftRect, p.TextPrimary,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
                 TextRenderer.DrawText(g, rightText, f, rightRect, statusCol,
@@ -305,10 +310,13 @@ namespace ZapretManager
 
             compareCard.Resize += delegate
             {
-                cmbCompareVersion.Location = new Point(Math.Max(614, compareCard.ClientSize.Width - cmbCompareVersion.Width - 12), 12);
-                int stratW = Math.Max(200, compareCard.ClientSize.Width - 24);
-                int stratH = Math.Max(80, compareCard.ClientSize.Height - 64);
-                lvStrategies.Bounds = new Rectangle(12, 52, stratW, stratH);
+                int pad = S(12);
+                int minX = btnCompareStability.Right + S(8);
+                int topLv = btnCompareRun.Bottom + S(10);
+                cmbCompareVersion.Location = new Point(Math.Max(minX, compareCard.ClientSize.Width - cmbCompareVersion.Width - pad), pad);
+                int stratW = Math.Max(S(200), compareCard.ClientSize.Width - pad * 2);
+                int stratH = Math.Max(S(80), compareCard.ClientSize.Height - topLv - pad);
+                lvStrategies.Bounds = new Rectangle(pad, topLv, stratW, stratH);
             };
 
             compareCard.Controls.Add(btnCompareRun);

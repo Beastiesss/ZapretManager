@@ -77,12 +77,15 @@ namespace ZapretManager
             public bool ActionHovered;
             public float CurrentY;
             public int TargetY;
-            public readonly int CardWidth = 356;
+            public readonly int CardWidth;
             public readonly int CardHeight;
 
+            readonly Form ownerRef;
             readonly Rectangle actionRect;
             readonly bool hasAction;
             Bitmap surface;
+
+            int S(int px) { return Theme.Scale(ownerRef, px); }
 
             protected override CreateParams CreateParams
             {
@@ -98,6 +101,7 @@ namespace ZapretManager
 
             public ToastWindow(Form owner, string message, ToastKind kind, double lifetimeSec, string actionText, Action onAction)
             {
+                ownerRef = owner;
                 Message = message ?? "";
                 Kind = kind;
                 LifetimeSec = lifetimeSec;
@@ -111,10 +115,11 @@ namespace ZapretManager
                 Cursor = Cursors.Hand;
                 Owner = owner;
 
-                CardHeight = MeasureCardHeight(Message, CardWidth, hasAction);
+                CardWidth = S(356);
+                CardHeight = MeasureCardHeight(ownerRef, Message, CardWidth, hasAction);
                 Size = new Size(CardWidth, CardHeight);
                 if (hasAction)
-                    actionRect = new Rectangle(46, CardHeight - 38, CardWidth - 62, 26);
+                    actionRect = new Rectangle(S(46), CardHeight - S(38), CardWidth - S(62), S(26));
 
                 surface = new Bitmap(CardWidth, CardHeight, PixelFormat.Format32bppPArgb);
 
@@ -135,14 +140,15 @@ namespace ZapretManager
                 };
             }
 
-            static int MeasureCardHeight(string text, int cardWidth, bool withAction)
+            static int MeasureCardHeight(Form owner, string text, int cardWidth, bool withAction)
             {
+                Func<int, int> sc = px => Theme.Scale(owner, px);
                 using (Font f = new Font("Segoe UI", 9f))
                 {
-                    Size sz = TextRenderer.MeasureText(text, f, new Size(cardWidth - 74, 240),
+                    Size sz = TextRenderer.MeasureText(text, f, new Size(cardWidth - sc(74), sc(240)),
                         TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPadding);
-                    int baseH = Math.Max(58, Math.Min(164, sz.Height + 28));
-                    return withAction ? baseH + 34 : baseH;
+                    int baseH = Math.Max(sc(58), Math.Min(sc(164), sz.Height + sc(28)));
+                    return withAction ? baseH + sc(34) : baseH;
                 }
             }
 
@@ -196,7 +202,8 @@ namespace ZapretManager
                     g.Clear(Color.Transparent);
 
                     RectangleF rect = new RectangleF(1f, 1f, CardWidth - 2.5f, CardHeight - 2.5f);
-                    using (GraphicsPath path = RoundedRect(rect, 9f))
+                    float dScale = Theme.GetDpiFactor(ownerRef);
+                    using (GraphicsPath path = RoundedRect(rect, 9f * dScale))
                     {
                         using (SolidBrush bg = new SolidBrush(bgCol))
                             g.FillPath(bg, path);
@@ -205,14 +212,15 @@ namespace ZapretManager
                         g.SetClip(path, CombineMode.Intersect);
 
                         using (SolidBrush bar = new SolidBrush(acc))
-                            g.FillRectangle(bar, 1, 1, 4, CardHeight - 2);
+                            g.FillRectangle(bar, 1, 1, S(4), CardHeight - 2);
 
                         float remain = (float)Math.Max(0.0, 1.0 - ElapsedSec / Math.Max(0.1, LifetimeSec));
-                        int barW = (int)((CardWidth - 6) * remain);
+                        int barW = (int)((CardWidth - S(6)) * remain);
                         if (barW > 0)
                         {
+                            int barH = Math.Max(2, S(3));
                             using (SolidBrush pb = new SolidBrush(Color.FromArgb(165, acc)))
-                                g.FillRectangle(pb, 5, CardHeight - 4, barW, 3);
+                                g.FillRectangle(pb, S(5), CardHeight - barH - 1, barW, barH);
                         }
 
                         g.Clip = prevClip;
@@ -221,18 +229,22 @@ namespace ZapretManager
                             g.DrawPath(border, path);
                     }
 
-                    int iconX = 15;
-                    int iconY = hasAction ? 16 : (CardHeight - 20) / 2;
+                    int iconX = S(15);
+                    int iconY = hasAction ? S(16) : (CardHeight - S(20)) / 2;
                     GlyphKind glyph = Kind == ToastKind.Success ? GlyphKind.Check
                                     : Kind == ToastKind.Warning ? GlyphKind.Warning
                                     : Kind == ToastKind.Error ? GlyphKind.Power
                                     : GlyphKind.Shield;
+                    int circlePad = S(4);
+                    int circleSz = S(28);
+                    int glyphSz = S(16);
+                    int glyphPad = S(2);
                     using (SolidBrush circle = new SolidBrush(Color.FromArgb(34, acc)))
-                        g.FillEllipse(circle, iconX - 4, iconY - 4, 28, 28);
-                    using (Bitmap bmp = AppIcons.RenderGlyph(glyph, 16, acc))
-                        g.DrawImage(bmp, iconX + 2, iconY + 2, 16, 16);
+                        g.FillEllipse(circle, iconX - circlePad, iconY - circlePad, circleSz, circleSz);
+                    using (Bitmap bmp = AppIcons.RenderGlyph(glyph, glyphSz, acc))
+                        g.DrawImage(bmp, iconX + glyphPad, iconY + glyphPad, glyphSz, glyphSz);
 
-                    Rectangle textRect = new Rectangle(46, 10, CardWidth - 74, hasAction ? CardHeight - 52 : CardHeight - 20);
+                    Rectangle textRect = new Rectangle(S(46), S(10), CardWidth - S(74), hasAction ? CardHeight - S(52) : CardHeight - S(20));
                     using (Font f = new Font("Segoe UI", 9f))
                     {
                         DrawCrispText(g, Message, f, p.TextPrimary, bgCol, textRect,
@@ -243,14 +255,14 @@ namespace ZapretManager
                     {
                         Color btnFill = ActionHovered ? acc : BlendOver(bgCol, acc, 0.16f);
                         Color btnText = ActionHovered ? Color.White : acc;
-                        using (GraphicsPath bp = RoundedRect(actionRect, 5f))
+                        using (GraphicsPath bp = RoundedRect(actionRect, 5f * dScale))
                         {
                             using (SolidBrush bb = new SolidBrush(btnFill))
                                 g.FillPath(bb, bp);
                             using (Pen bpen = new Pen(Color.FromArgb(150, acc), 1f))
                                 g.DrawPath(bpen, bp);
                         }
-                        Rectangle btnTextRect = new Rectangle(actionRect.X + 4, actionRect.Y + 2, actionRect.Width - 8, actionRect.Height - 4);
+                        Rectangle btnTextRect = new Rectangle(actionRect.X + S(4), actionRect.Y + S(2), actionRect.Width - S(8), actionRect.Height - S(4));
                         using (Font bf = new Font("Segoe UI Semibold", 8.5f))
                         {
                             DrawCrispText(g, ActionText, bf, btnText, btnFill, btnTextRect,
@@ -258,12 +270,13 @@ namespace ZapretManager
                         }
                     }
 
-                    using (Pen xp = new Pen(Hovered ? p.TextPrimary : p.TextMuted, 1.4f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                    using (Pen xp = new Pen(Hovered ? p.TextPrimary : p.TextMuted, Math.Max(1.2f, 1.4f * dScale)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
                     {
-                        int cx = CardWidth - 18;
-                        int cy = 15;
-                        g.DrawLine(xp, cx - 3, cy - 3, cx + 3, cy + 3);
-                        g.DrawLine(xp, cx + 3, cy - 3, cx - 3, cy + 3);
+                        int cx = CardWidth - S(18);
+                        int cy = S(15);
+                        int xr = Math.Max(3, S(3));
+                        g.DrawLine(xp, cx - xr, cy - xr, cx + xr, cy + xr);
+                        g.DrawLine(xp, cx + xr, cy - xr, cx - xr, cy + xr);
                     }
                 }
 
@@ -316,7 +329,7 @@ namespace ZapretManager
         }
 
         readonly Form ownerForm;
-        readonly int bottomMargin;
+        readonly int baseBottomOffset;
         readonly List<ToastWindow> active = new List<ToastWindow>();
         readonly System.Windows.Forms.Timer animTimer;
         readonly Stopwatch clock = new Stopwatch();
@@ -325,10 +338,12 @@ namespace ZapretManager
         const int RightMargin = 16;
         const int StackGap = 8;
 
+        int S(int px) { return Theme.Scale(ownerForm, px); }
+
         public ToastManager(Form host, int bottomOffset = 34)
         {
             ownerForm = host;
-            bottomMargin = bottomOffset;
+            baseBottomOffset = bottomOffset;
             animTimer = new System.Windows.Forms.Timer { Interval = 8 };
             animTimer.Tick += delegate { Step(); };
             ownerForm.LocationChanged += delegate { RepositionAll(snap: true); };
@@ -364,8 +379,8 @@ namespace ZapretManager
             win.Show();
 
             Point origin = ownerForm.PointToScreen(Point.Empty);
-            int targetX = origin.X + ownerForm.ClientSize.Width - RightMargin - win.CardWidth;
-            win.RenderAt(targetX + 42, origin.Y + win.TargetY, 0f);
+            int targetX = origin.X + ownerForm.ClientSize.Width - S(RightMargin) - win.CardWidth;
+            win.RenderAt(targetX + S(42), origin.Y + win.TargetY, 0f);
 
             if (!clock.IsRunning)
             {
@@ -392,13 +407,14 @@ namespace ZapretManager
 
         void RecalcTargets()
         {
-            int y = ownerForm.ClientSize.Height - bottomMargin;
+            int y = ownerForm.ClientSize.Height - S(baseBottomOffset);
+            int gap = S(StackGap);
             for (int i = active.Count - 1; i >= 0; i--)
             {
                 ToastWindow w = active[i];
                 y -= w.CardHeight;
                 w.TargetY = y;
-                y -= StackGap;
+                y -= gap;
             }
         }
 
@@ -409,14 +425,15 @@ namespace ZapretManager
 
             RecalcTargets();
             Point origin = ownerForm.PointToScreen(Point.Empty);
-            int baseRight = origin.X + ownerForm.ClientSize.Width - RightMargin;
+            int baseRight = origin.X + ownerForm.ClientSize.Width - S(RightMargin);
+            float slideOffset = S(42);
 
             foreach (ToastWindow w in active)
             {
                 if (snap) w.CurrentY = w.TargetY;
                 float ease = EaseOutQuint(w.Progress);
                 int targetX = baseRight - w.CardWidth;
-                int x = (int)Math.Round(targetX + 42f * (1f - ease));
+                int x = (int)Math.Round(targetX + slideOffset * (1f - ease));
                 w.RenderAt(x, origin.Y + (int)Math.Round(w.CurrentY), ease);
             }
         }
@@ -442,7 +459,7 @@ namespace ZapretManager
 
             RecalcTargets();
             Point origin = ownerForm.PointToScreen(Point.Empty);
-            int baseRight = origin.X + ownerForm.ClientSize.Width - RightMargin;
+            int baseRight = origin.X + ownerForm.ClientSize.Width - S(RightMargin);
 
             for (int i = active.Count - 1; i >= 0; i--)
             {

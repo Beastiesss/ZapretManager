@@ -120,6 +120,7 @@ namespace ZapretManager
             }
 
             ThemePalette p = Theme.Current;
+            SuspendLayout();
 
             Text = "Подбор параметров — " + strategyName;
             FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -247,6 +248,11 @@ namespace ZapretManager
                 if (cts != null) cts.Cancel();
                 Zapret.KillAllIsolatedTestProcesses();
             };
+
+            AutoScaleDimensions = new SizeF(96f, 96f);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            ResumeLayout(false);
+            PerformLayout();
         }
 
         void CaptureOriginalSnapshot()

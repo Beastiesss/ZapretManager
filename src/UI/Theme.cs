@@ -66,6 +66,23 @@ namespace ZapretManager
         const uint SWP_FRAMECHANGED = 0x0020;
         const int WM_NCACTIVATE = 0x0086;
 
+        public static float GetDpiFactor(Control c)
+        {
+            int dpi = (c != null && !c.IsDisposed && c.DeviceDpi > 0) ? c.DeviceDpi : 96;
+            return dpi / 96f;
+        }
+
+        public static int Scale(Control c, int logicalPx)
+        {
+            return (int)Math.Round(logicalPx * GetDpiFactor(c));
+        }
+
+        public static int ScaleDpi(int logicalPx, int deviceDpi)
+        {
+            int dpi = deviceDpi > 0 ? deviceDpi : 96;
+            return (int)Math.Round(logicalPx * (dpi / 96f));
+        }
+
         public static readonly ThemePalette Dark = new ThemePalette
         {
             Mode = AppThemeMode.Dark,
@@ -403,32 +420,47 @@ namespace ZapretManager
         public static void ConfigureThemedListView(ListView lv)
         {
             lv.OwnerDraw = true;
-            Action fitLastColumn = delegate
+            int[] baseWidths = new int[lv.Columns.Count];
+            for (int i = 0; i < lv.Columns.Count; i++)
+                baseWidths[i] = lv.Columns[i].Width;
+            int lastScaledDpi = 96;
+            Action syncColumns = delegate
             {
                 if (lv.IsDisposed || lv.Columns.Count == 0) return;
+                int curDpi = lv.DeviceDpi > 0 ? lv.DeviceDpi : 96;
+                if (curDpi != lastScaledDpi)
+                {
+                    int count = Math.Min(lv.Columns.Count, baseWidths.Length);
+                    for (int i = 0; i < count; i++)
+                        lv.Columns[i].Width = ScaleDpi(baseWidths[i], curDpi);
+                    lastScaledDpi = curDpi;
+                }
                 int others = 0;
                 for (int i = 0; i < lv.Columns.Count - 1; i++)
                     others += lv.Columns[i].Width;
                 int avail = lv.ClientSize.Width - others;
-                if (avail > 80)
+                if (avail > Scale(lv, 80))
                     lv.Columns[lv.Columns.Count - 1].Width = avail;
             };
-            lv.HandleCreated += delegate { fitLastColumn(); };
-            lv.Resize += delegate { fitLastColumn(); };
+            lv.HandleCreated += delegate { syncColumns(); };
+            lv.Resize += delegate { syncColumns(); };
+            lv.DpiChangedAfterParent += delegate { syncColumns(); };
 
             lv.DrawColumnHeader += delegate(object s, DrawListViewColumnHeaderEventArgs e)
             {
                 ThemePalette p = Current;
+                int sepPad = Scale(lv, 4);
                 using (SolidBrush bg = new SolidBrush(p.BgSidebar))
                     e.Graphics.FillRectangle(bg, e.Bounds);
                 using (Pen sep = new Pen(p.Border))
                 {
                     e.Graphics.DrawLine(sep, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
-                    e.Graphics.DrawLine(sep, e.Bounds.Right - 1, e.Bounds.Top + 4, e.Bounds.Right - 1, e.Bounds.Bottom - 4);
+                    e.Graphics.DrawLine(sep, e.Bounds.Right - 1, e.Bounds.Top + sepPad, e.Bounds.Right - 1, e.Bounds.Bottom - sepPad);
                 }
-                Rectangle textRect = new Rectangle(e.Bounds.X + 8, e.Bounds.Y, Math.Max(0, e.Bounds.Width - 12), e.Bounds.Height);
-                TextRenderer.DrawText(e.Graphics, e.Header.Text, new Font("Segoe UI Semibold", 8.6f), textRect, p.TextSecondary,
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+                Rectangle textRect = new Rectangle(e.Bounds.X + Scale(lv, 8), e.Bounds.Y, Math.Max(0, e.Bounds.Width - Scale(lv, 12)), e.Bounds.Height);
+                using (Font hf = new Font("Segoe UI Semibold", 8.6f))
+                    TextRenderer.DrawText(e.Graphics, e.Header.Text, hf, textRect, p.TextSecondary,
+                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
             };
             lv.DrawItem += delegate(object s, DrawListViewItemEventArgs e)
             {
@@ -449,7 +481,7 @@ namespace ZapretManager
                     if (e.ColumnIndex == 0)
                     {
                         Color grpFg = p.IsDark ? Blend(p.Accent, Color.White, 0.35f) : p.Accent;
-                        Rectangle grpRect = new Rectangle(e.Bounds.X + 8, e.Bounds.Y, Math.Max(0, lv.ClientSize.Width - 16), e.Bounds.Height);
+                        Rectangle grpRect = new Rectangle(e.Bounds.X + Scale(lv, 8), e.Bounds.Y, Math.Max(0, lv.ClientSize.Width - Scale(lv, 16)), e.Bounds.Height);
                         using (Font gf = new Font("Segoe UI Semibold", 8.8f))
                             TextRenderer.DrawText(e.Graphics, e.Item.Text, gf, grpRect, grpFg,
                                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
@@ -466,7 +498,7 @@ namespace ZapretManager
                 if (fg == Color.Empty || fg == SystemColors.WindowText || fg == Color.Black)
                     fg = p.TextPrimary;
 
-                Rectangle textRect = new Rectangle(e.Bounds.X + 8, e.Bounds.Y, Math.Max(0, e.Bounds.Width - 12), e.Bounds.Height);
+                Rectangle textRect = new Rectangle(e.Bounds.X + Scale(lv, 8), e.Bounds.Y, Math.Max(0, e.Bounds.Width - Scale(lv, 12)), e.Bounds.Height);
                 TextRenderer.DrawText(e.Graphics, e.SubItem.Text, lv.Font, textRect, fg,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
             };

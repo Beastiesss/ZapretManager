@@ -20,6 +20,7 @@ namespace ZapretManager
 
         public FirstRunWizard(bool hasZapretVersion)
         {
+            SuspendLayout();
             Text = "Zapret Manager";
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -120,6 +121,11 @@ namespace ZapretManager
             };
             FormClosed += delegate { previewParticles.Dispose(); };
             ApplyPreviewTheme();
+
+            AutoScaleDimensions = new SizeF(96f, 96f);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            ResumeLayout(false);
+            PerformLayout();
         }
 
         protected override void OnPaintBackground(PaintEventArgs e)
@@ -152,25 +158,27 @@ namespace ZapretManager
             {
                 Graphics g = e.Graphics;
                 g.SmoothingMode = SmoothingMode.AntiAlias;
+                float sf = Theme.GetDpiFactor(preview);
+                Func<int, int> sc = px => Theme.Scale(preview, px);
                 using (SolidBrush sb = new SolidBrush(pal.BgSidebar))
-                    g.FillRectangle(sb, 0, 0, 54, preview.Height);
+                    g.FillRectangle(sb, 0, 0, sc(54), preview.Height);
                 using (SolidBrush ab = new SolidBrush(pal.Accent))
-                    g.FillRectangle(ab, 8, 12, 38, 8);
+                    g.FillRectangle(ab, sc(8), sc(12), sc(38), sc(8));
                 using (SolidBrush mb = new SolidBrush(pal.Border))
                 {
-                    g.FillRectangle(mb, 8, 26, 30, 6);
-                    g.FillRectangle(mb, 8, 38, 34, 6);
+                    g.FillRectangle(mb, sc(8), sc(26), sc(30), sc(6));
+                    g.FillRectangle(mb, sc(8), sc(38), sc(34), sc(6));
                 }
 
                 if (pal.HasParticles)
                 {
                     PointF[] pts = new[]
                     {
-                        new PointF(74, 16), new PointF(112, 24), new PointF(156, 14),
-                        new PointF(198, 28), new PointF(88, 56), new PointF(140, 52),
-                        new PointF(186, 58)
+                        new PointF(74 * sf, 16 * sf), new PointF(112 * sf, 24 * sf), new PointF(156 * sf, 14 * sf),
+                        new PointF(198 * sf, 28 * sf), new PointF(88 * sf, 56 * sf), new PointF(140 * sf, 52 * sf),
+                        new PointF(186 * sf, 58 * sf)
                     };
-                    using (Pen lp = new Pen(Color.FromArgb(115, pal.ParticleLine), 1f))
+                    using (Pen lp = new Pen(Color.FromArgb(115, pal.ParticleLine), Math.Max(1f, sf)))
                     {
                         g.DrawLine(lp, pts[0], pts[1]);
                         g.DrawLine(lp, pts[1], pts[2]);
@@ -181,22 +189,23 @@ namespace ZapretManager
                         g.DrawLine(lp, pts[5], pts[6]);
                         g.DrawLine(lp, pts[3], pts[6]);
                     }
+                    float dotR = 2.3f * sf;
                     using (SolidBrush pb = new SolidBrush(pal.ParticlePoint))
                     {
                         foreach (PointF pt in pts)
-                            g.FillEllipse(pb, pt.X - 2.3f, pt.Y - 2.3f, 4.6f, 4.6f);
+                            g.FillEllipse(pb, pt.X - dotR, pt.Y - dotR, dotR * 2f, dotR * 2f);
                     }
                 }
                 else
                 {
                     using (SolidBrush cb = new SolidBrush(pal.BgCard))
-                        g.FillRectangle(cb, 64, 12, 144, 50);
+                        g.FillRectangle(cb, sc(64), sc(12), sc(144), sc(50));
                     using (Pen bp = new Pen(pal.Border))
-                        g.DrawRectangle(bp, 64, 12, 144, 50);
+                        g.DrawRectangle(bp, sc(64), sc(12), sc(144), sc(50));
                     using (SolidBrush ab = new SolidBrush(pal.Accent))
-                        g.FillRectangle(ab, 74, 40, 52, 12);
+                        g.FillRectangle(ab, sc(74), sc(40), sc(52), sc(12));
                     using (SolidBrush tb = new SolidBrush(pal.TextMuted))
-                        g.FillRectangle(tb, 74, 22, 86, 7);
+                        g.FillRectangle(tb, sc(74), sc(22), sc(86), sc(7));
                 }
 
                 using (Pen borderPen = new Pen(pal.Border))

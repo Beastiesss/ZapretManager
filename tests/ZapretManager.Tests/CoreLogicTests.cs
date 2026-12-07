@@ -30,6 +30,7 @@ namespace ZapretManager.Tests
             Run("SelfUpdater.BuildUpdateScript avoids delayed expansion and verifies before cleanup", TestSelfUpdaterScriptHardening);
             Run("SelfUpdater selects Portable vs Light zip matching installation mode", TestSelfUpdaterPortableVsLightSelection);
             Run("SelfUpdater verifies single-file Portable zip and generates Portable update script", TestSelfUpdaterPortableScriptAndZipVerify);
+            Run("Theme.ScaleDpi computes exact PerMonitorV2 factors and rejects invalid DPI", TestDpiScalingMath);
 
             Console.WriteLine();
             Console.WriteLine(string.Format("TOTAL: {0} passed, {1} failed", passed, failed));
@@ -675,6 +676,17 @@ namespace ZapretManager.Tests
             {
                 try { if (File.Exists(tempZip)) File.Delete(tempZip); } catch { }
             }
+        }
+
+        static void TestDpiScalingMath()
+        {
+            AssertEqual(100, Theme.ScaleDpi(100, 96), "96 DPI keeps 100%");
+            AssertEqual(125, Theme.ScaleDpi(100, 120), "120 DPI scales to 125%");
+            AssertEqual(150, Theme.ScaleDpi(100, 144), "144 DPI scales to 150%");
+            AssertEqual(175, Theme.ScaleDpi(100, 168), "168 DPI scales to 175%");
+            AssertEqual(200, Theme.ScaleDpi(100, 192), "192 DPI scales to 200%");
+            AssertEqual(100, Theme.ScaleDpi(100, 0), "zero DPI falls back to 96");
+            AssertEqual(100, Theme.ScaleDpi(100, -1), "negative DPI falls back to 96");
         }
     }
 }

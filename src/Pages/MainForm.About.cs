@@ -53,7 +53,7 @@ namespace ZapretManager
             cardDesc.Controls.Add(lblAboutDesc);
             cardDesc.Resize += delegate
             {
-                lblAboutDesc.Width = Math.Max(200, cardDesc.ClientSize.Width - 32);
+                lblAboutDesc.Width = Math.Max(S(200), cardDesc.ClientSize.Width - S(32));
             };
 
             LinkLabel lnkRepo = RegisterLink(new LinkLabel
@@ -134,14 +134,15 @@ namespace ZapretManager
 
             cardFeedback.Resize += delegate
             {
-                int rightBtnX = Math.Max(420, cardFeedback.ClientSize.Width - 196);
-                btnCopyTg.Location = new Point(rightBtnX, 48);
-                btnCopyDs.Location = new Point(rightBtnX, 88);
-                btnOpenIssues.Location = new Point(rightBtnX, 128);
-                btnCatPaw.Location = new Point(rightBtnX + (btnCopyTg.Width - btnCatPaw.Width) / 2, 12);
-                int boxX = Math.Max(310, rightBtnX - catBox.Width - 28);
-                catBox.Location = new Point(boxX, 42);
-                lblFeedbackNote.Width = Math.Max(200, cardFeedback.ClientSize.Width - 32);
+                int pad = S(16);
+                int rightBtnX = Math.Max(S(380), cardFeedback.ClientSize.Width - btnOpenIssues.Width - pad);
+                btnCopyTg.Location = new Point(rightBtnX, S(48));
+                btnCopyDs.Location = new Point(rightBtnX, S(88));
+                btnOpenIssues.Location = new Point(rightBtnX, S(128));
+                btnCatPaw.Location = new Point(rightBtnX + (btnCopyTg.Width - btnCatPaw.Width) / 2, S(12));
+                int boxX = Math.Max(S(280), rightBtnX - catBox.Width - S(24));
+                catBox.Location = new Point(boxX, S(42));
+                lblFeedbackNote.Width = Math.Max(S(200), cardFeedback.ClientSize.Width - S(32));
             };
 
             Panel spacerFaq = new Panel { Dock = DockStyle.Top, Height = 12 };
@@ -218,25 +219,25 @@ namespace ZapretManager
             cardFaq.MinimumSize = new Size(0, fy + 8);
             cardFaq.Resize += delegate
             {
-                int availW = Math.Max(260, cardFaq.ClientSize.Width - 36);
-                int cy = 46;
+                int availW = Math.Max(S(260), cardFaq.ClientSize.Width - S(36));
+                int cy = S(46);
                 for (int i = 0; i < faqQuestionLabels.Count; i++)
                 {
                     Label lq = faqQuestionLabels[i];
                     Label la = faqAnswerLabels[i];
-                    lq.Location = new Point(16, cy);
+                    lq.Location = new Point(S(16), cy);
                     lq.Width = availW;
                     Size qSz = TextRenderer.MeasureText(lq.Text, lq.Font, new Size(availW, 0), TextFormatFlags.WordBreak);
-                    lq.Height = Math.Max(20, qSz.Height + 2);
-                    cy += lq.Height + 2;
+                    lq.Height = Math.Max(S(20), qSz.Height + S(2));
+                    cy += lq.Height + S(2);
 
-                    la.Location = new Point(28, cy);
-                    la.Width = Math.Max(220, availW - 12);
+                    la.Location = new Point(S(28), cy);
+                    la.Width = Math.Max(S(220), availW - S(12));
                     Size aSz = TextRenderer.MeasureText(la.Text, la.Font, new Size(la.Width, 0), TextFormatFlags.WordBreak);
-                    la.Height = Math.Max(20, aSz.Height + 4);
-                    cy += la.Height + 10;
+                    la.Height = Math.Max(S(20), aSz.Height + S(4));
+                    cy += la.Height + S(10);
                 }
-                cardFaq.Height = cy + 8;
+                cardFaq.Height = cy + S(8);
             };
 
             page.Controls.Add(cardFaq);

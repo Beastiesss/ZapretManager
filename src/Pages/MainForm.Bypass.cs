@@ -108,10 +108,10 @@ namespace ZapretManager
             heroCard.Controls.Add(actionRow);
             heroCard.Resize += delegate
             {
-                int rx = heroCard.ClientSize.Width - btnSmartSelect.Width - 16;
-                btnSmartSelect.Location = new Point(rx, 12);
-                btnTuneParamsStub.Location = new Point(rx, 52);
-                actionRow.Width = heroCard.ClientSize.Width - 28;
+                int rx = heroCard.ClientSize.Width - btnSmartSelect.Width - S(16);
+                btnSmartSelect.Location = new Point(rx, S(12));
+                btnTuneParamsStub.Location = new Point(rx, S(52));
+                actionRow.Width = Math.Max(S(240), heroCard.ClientSize.Width - S(28));
             };
 
             TableLayoutPanel grid = new TableLayoutPanel
@@ -200,12 +200,13 @@ namespace ZapretManager
             fakeCard.Margin = new Padding(0, 0, 0, 8);
             Label lblFakeTitle = RegisterPrimary(new Label { Text = "Активные fake-пакеты (ACTIVE_*.bin)", Font = new Font("Segoe UI Semibold", 9.8f), Location = new Point(12, 8), AutoSize = true });
             fakeCard.Controls.Add(lblFakeTitle);
-            fakeCard.Controls.Add(new HelpBadgeControl(
+            HelpBadgeControl badgeFake = new HelpBadgeControl(
                 "Активные fake-пакеты",
                 "Фейковые QUIC/UDP-пакеты, которые отправляются перед реальным трафиком, чтобы сбить DPI провайдера с толку при установке голосового соединения в Discord и онлайн-играх.\n\nЕсли голос в Discord или игры не подключаются — попробуйте выбрать другой пакет и нажать «Применить».")
             {
-                Location = new Point(lblFakeTitle.Left + lblFakeTitle.PreferredSize.Width + 8, lblFakeTitle.Top - 1)
-            });
+                Location = new Point(280, 7)
+            };
+            fakeCard.Controls.Add(badgeFake);
             fakeCard.Controls.Add(RegisterSecondary(new Label { Text = "Discord UDP:", Location = new Point(12, 37), AutoSize = true }));
             cmbFakeDiscord = new ComboBox { Location = new Point(108, 34), Width = 190, DropDownStyle = ComboBoxStyle.DropDownList };
             cmbFakeDiscord.SelectedIndexChanged += delegate { if (!suppressSettingEvents) UpdateFilterApplyButtons(); };
@@ -229,10 +230,12 @@ namespace ZapretManager
             fakeCard.Controls.Add(btnResetFakes);
             fakeCard.Resize += delegate
             {
-                int btnX = Math.Max(290, fakeCard.ClientSize.Width - btnApplyFakes.Width - 14);
-                btnApplyFakes.Location = new Point(btnX, 34);
-                btnResetFakes.Location = new Point(btnX, 66);
-                int cbW = Math.Max(140, btnX - 108 - 12);
+                badgeFake.Location = new Point(lblFakeTitle.Right + S(8), Math.Max(0, lblFakeTitle.Top - S(1)));
+                int btnX = Math.Max(S(290), fakeCard.ClientSize.Width - btnApplyFakes.Width - S(14));
+                btnApplyFakes.Location = new Point(btnX, S(34));
+                btnResetFakes.Location = new Point(btnX, S(66));
+                int cbX = cmbFakeDiscord.Left;
+                int cbW = Math.Max(S(140), btnX - cbX - S(12));
                 cmbFakeDiscord.Width = cbW;
                 cmbFakeGame.Width = cbW;
             };
@@ -242,12 +245,13 @@ namespace ZapretManager
             gameCard.Margin = new Padding(0, 0, 0, 8);
             Label lblGameTitle = RegisterPrimary(new Label { Text = "Игровой фильтр портов", Font = new Font("Segoe UI Semibold", 9.8f), Location = new Point(12, 8), AutoSize = true });
             gameCard.Controls.Add(lblGameTitle);
-            gameCard.Controls.Add(new HelpBadgeControl(
+            HelpBadgeControl badgeGame = new HelpBadgeControl(
                 "Игровой фильтр портов",
                 "Расширяет обход DPI на дополнительные диапазоны TCP и UDP портов (по умолчанию 1024–65535), используемые в онлайн-играх и лаунчерах.\n\nВключайте фильтр, если не заходит в матч, лобби или голосовой чат игры.")
             {
-                Location = new Point(lblGameTitle.Left + lblGameTitle.PreferredSize.Width + 8, lblGameTitle.Top - 1)
-            });
+                Location = new Point(200, 7)
+            };
+            gameCard.Controls.Add(badgeGame);
             chkGameAll = RegisterCheck(new CheckBox { Text = "TCP + UDP", Location = new Point(12, 34), AutoSize = true });
             chkGameTcp = RegisterCheck(new CheckBox { Text = "TCP", Location = new Point(110, 34), AutoSize = true });
             chkGameUdp = RegisterCheck(new CheckBox { Text = "UDP", Location = new Point(170, 34), AutoSize = true });
@@ -303,9 +307,11 @@ namespace ZapretManager
             gameCard.Controls.Add(btnGameReset);
             gameCard.Resize += delegate
             {
-                int btnX = Math.Max(314, gameCard.ClientSize.Width - btnGameApply.Width - 14);
-                btnGameApply.Location = new Point(btnX, 34);
-                btnGameReset.Location = new Point(btnX, 66);
+                badgeGame.Location = new Point(lblGameTitle.Right + S(8), Math.Max(0, lblGameTitle.Top - S(1)));
+                int minBtnX = Math.Max(S(314), txtUdp.Right + S(8));
+                int btnX = Math.Max(minBtnX, gameCard.ClientSize.Width - btnGameApply.Width - S(14));
+                btnGameApply.Location = new Point(btnX, S(34));
+                btnGameReset.Location = new Point(btnX, S(66));
             };
 
             Panel ipsetCard = RegisterCard(Theme.CreateCard(12));
@@ -313,12 +319,13 @@ namespace ZapretManager
             ipsetCard.Margin = new Padding(0, 0, 0, 8);
             Label lblIpsetTitle = RegisterPrimary(new Label { Text = "IPSet-фильтр", Font = new Font("Segoe UI Semibold", 9.8f), Location = new Point(12, 8), AutoSize = true });
             ipsetCard.Controls.Add(lblIpsetTitle);
-            ipsetCard.Controls.Add(new HelpBadgeControl(
+            HelpBadgeControl badgeIpset = new HelpBadgeControl(
                 "IPSet-фильтр",
                 "Управляет фильтрацией трафика по спискам IP-адресов:\n• loaded — обход применяется только к IP из списка ipset-all.txt;\n• none — фильтрация по IP отключена (работает только по доменам);\n• any — обход применяется ко всем IP-адресам.")
             {
-                Location = new Point(lblIpsetTitle.Left + lblIpsetTitle.PreferredSize.Width + 8, lblIpsetTitle.Top - 1)
-            });
+                Location = new Point(140, 7)
+            };
+            ipsetCard.Controls.Add(badgeIpset);
             cmbIpset = new ComboBox { Location = new Point(12, 34), Width = 230, DropDownStyle = ComboBoxStyle.DropDownList };
             cmbIpset.Items.AddRange(new object[] { "loaded — только из списка", "none — не фильтровать", "any — фильтровать всё" });
             cmbIpset.SelectedIndexChanged += delegate { if (!suppressSettingEvents) UpdateFilterApplyButtons(); };
@@ -342,10 +349,11 @@ namespace ZapretManager
             ipsetCard.Controls.Add(btnIpsetUpdate);
             ipsetCard.Resize += delegate
             {
-                int btnX = Math.Max(252, ipsetCard.ClientSize.Width - btnIpsetApply.Width - 14);
-                btnIpsetApply.Location = new Point(btnX, 34);
-                btnIpsetReset.Location = new Point(btnX, 66);
-                cmbIpset.Width = Math.Max(180, btnX - 12 - 12);
+                badgeIpset.Location = new Point(lblIpsetTitle.Right + S(8), Math.Max(0, lblIpsetTitle.Top - S(1)));
+                int btnX = Math.Max(S(252), ipsetCard.ClientSize.Width - btnIpsetApply.Width - S(14));
+                btnIpsetApply.Location = new Point(btnX, S(34));
+                btnIpsetReset.Location = new Point(btnX, S(66));
+                cmbIpset.Width = Math.Max(S(180), btnX - cmbIpset.Left - S(12));
             };
 
             Panel ytWsCard = RegisterCard(Theme.CreateCard(12));
@@ -353,7 +361,7 @@ namespace ZapretManager
             ytWsCard.Margin = new Padding(0, 0, 0, 8);
             Label lblYtWsTitle = RegisterPrimary(new Label { Text = "YouTube WS", Font = new Font("Segoe UI Semibold", 9.8f), Location = new Point(12, 8), AutoSize = true });
             ytWsCard.Controls.Add(lblYtWsTitle);
-            ytWsCard.Controls.Add(new HelpBadgeControl(
+            HelpBadgeControl badgeYtWs = new HelpBadgeControl(
                 "YouTube WS (Window Size для googlevideo.com)",
                 "Настройка обхода замедления и блокировки видеопотока YouTube (googlevideo.com) в zapret-discord-youtube 2.0+:\n\n" +
                 "• 1. disabled — функция отключена (если YouTube работает стандартно или мешает другому обходу).\n" +
@@ -362,8 +370,9 @@ namespace ZapretManager
                 "• 4. ws-disorder2 — альтернативное разбиение ClientHello (pos=1,sld+2,midsld+2,endhost-3) без fake.\n\n" +
                 "Если видео на YouTube не грузятся на одном режиме — переключите режим, нажмите «Применить» и перезапустите обход.")
             {
-                Location = new Point(lblYtWsTitle.Left + lblYtWsTitle.PreferredSize.Width + 8, lblYtWsTitle.Top - 1)
-            });
+                Location = new Point(120, 7)
+            };
+            ytWsCard.Controls.Add(badgeYtWs);
             cmbYoutubeWs = new ComboBox { Location = new Point(12, 34), Width = 230, DropDownStyle = ComboBoxStyle.DropDownList };
             cmbYoutubeWs.Items.AddRange(new object[]
             {
@@ -396,10 +405,11 @@ namespace ZapretManager
             ytWsCard.Controls.Add(btnYoutubeWsReset);
             ytWsCard.Resize += delegate
             {
-                int btnX = Math.Max(252, ytWsCard.ClientSize.Width - btnYoutubeWsApply.Width - 14);
-                btnYoutubeWsApply.Location = new Point(btnX, 34);
-                btnYoutubeWsReset.Location = new Point(btnX, 66);
-                int cw = Math.Max(180, btnX - 12 - 12);
+                badgeYtWs.Location = new Point(lblYtWsTitle.Right + S(8), Math.Max(0, lblYtWsTitle.Top - S(1)));
+                int btnX = Math.Max(S(252), ytWsCard.ClientSize.Width - btnYoutubeWsApply.Width - S(14));
+                btnYoutubeWsApply.Location = new Point(btnX, S(34));
+                btnYoutubeWsReset.Location = new Point(btnX, S(66));
+                int cw = Math.Max(S(180), btnX - cmbYoutubeWs.Left - S(12));
                 cmbYoutubeWs.Width = cw;
                 lblYoutubeWsStatus.Width = cw;
             };
@@ -409,12 +419,13 @@ namespace ZapretManager
             dnsCard.Margin = new Padding(0);
             Label lblDnsTitle = RegisterPrimary(new Label { Text = "DNS-сервер", Font = new Font("Segoe UI Semibold", 9.8f), Location = new Point(12, 8), AutoSize = true });
             dnsCard.Controls.Add(lblDnsTitle);
-            dnsCard.Controls.Add(new HelpBadgeControl(
+            HelpBadgeControl badgeDns = new HelpBadgeControl(
                 "DNS-сервер",
                 "Переключает DNS-сервер активного сетевого адаптера Windows (Ethernet / Wi-Fi) и очищает кэш DNS.\n\nПомогает, если провайдер блокирует разрешение доменов (ошибка «Этот хост неизвестен»). Выберите провайдера и нажмите «Применить», а «Сбросить» вернёт режим «Авто (DHCP)».")
             {
-                Location = new Point(lblDnsTitle.Left + lblDnsTitle.PreferredSize.Width + 8, lblDnsTitle.Top - 1)
-            });
+                Location = new Point(120, 7)
+            };
+            dnsCard.Controls.Add(badgeDns);
             cmbDnsPreset = new ComboBox { Location = new Point(12, 34), Width = 230, DropDownStyle = ComboBoxStyle.DropDownList };
             foreach (DnsPreset pr in DnsManager.Presets)
                 cmbDnsPreset.Items.Add(pr.IsAuto ? pr.Name : (pr.Name + " (" + pr.Primary + ")"));
@@ -444,10 +455,11 @@ namespace ZapretManager
             dnsCard.Controls.Add(btnDnsReset);
             dnsCard.Resize += delegate
             {
-                int btnX = Math.Max(252, dnsCard.ClientSize.Width - btnDnsApply.Width - 14);
-                btnDnsApply.Location = new Point(btnX, 34);
-                btnDnsReset.Location = new Point(btnX, 66);
-                int cw = Math.Max(180, btnX - 12 - 12);
+                badgeDns.Location = new Point(lblDnsTitle.Right + S(8), Math.Max(0, lblDnsTitle.Top - S(1)));
+                int btnX = Math.Max(S(252), dnsCard.ClientSize.Width - btnDnsApply.Width - S(14));
+                btnDnsApply.Location = new Point(btnX, S(34));
+                btnDnsReset.Location = new Point(btnX, S(66));
+                int cw = Math.Max(S(180), btnX - cmbDnsPreset.Left - S(12));
                 cmbDnsPreset.Width = cw;
                 lblDnsStatus.Width = cw;
             };
@@ -473,13 +485,15 @@ namespace ZapretManager
         const int StratColStabW = 42;
         const int StratColPadRight = 6;
 
-        static void ComputeStratColX(int rightEdge, out int xDc, out int xVoice, out int xYt, out int xPing, out int xStab)
+        static void ComputeStratColX(
+            int rightEdge, int wDc, int wVoice, int wYt, int wPing, int wStab,
+            out int xDc, out int xVoice, out int xYt, out int xPing, out int xStab)
         {
-            xStab = rightEdge - StratColStabW;
-            xPing = xStab - StratColPingW;
-            xYt = xPing - StratColYtW;
-            xVoice = xYt - StratColVoiceW;
-            xDc = xVoice - StratColDcW;
+            xStab = rightEdge - wStab;
+            xPing = xStab - wPing;
+            xYt = xPing - wYt;
+            xVoice = xYt - wVoice;
+            xDc = xVoice - wDc;
         }
 
         void OnPaintStrategyColsHeader(object sender, PaintEventArgs e)
@@ -500,24 +514,30 @@ namespace ZapretManager
                 ? listStrategies.ClientSize.Width
                 : w;
             int borderOffset = (listStrategies != null && listStrategies.IsHandleCreated) ? 1 : 0;
-            int rightEdge = Math.Max(200, contentW - StratColPadRight + borderOffset);
+            int wDc = S(StratColDcW);
+            int wVoice = S(StratColVoiceW);
+            int wYt = S(StratColYtW);
+            int wPing = S(StratColPingW);
+            int wStab = S(StratColStabW);
+            int rightEdge = Math.Max(S(200), contentW - S(StratColPadRight) + borderOffset);
             int xDc, xVoice, xYt, xPing, xStab;
-            ComputeStratColX(rightEdge, out xDc, out xVoice, out xYt, out xPing, out xStab);
+            ComputeStratColX(rightEdge, wDc, wVoice, wYt, wPing, wStab, out xDc, out xVoice, out xYt, out xPing, out xStab);
 
             using (Font hf = new Font("Segoe UI Semibold", 8.0f))
             {
-                int nameW = Math.Max(40, xDc - 24);
-                TextRenderer.DrawText(g, "Конфиг", hf, new Rectangle(22, 0, nameW, h - 1), p.TextMuted,
+                int nameX = S(22);
+                int nameW = Math.Max(S(40), xDc - nameX - S(2));
+                TextRenderer.DrawText(g, "Конфиг", hf, new Rectangle(nameX, 0, nameW, h - 1), p.TextMuted,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
-                TextRenderer.DrawText(g, "ДС", hf, new Rectangle(xDc, 0, StratColDcW, h - 1), p.TextMuted,
+                TextRenderer.DrawText(g, "ДС", hf, new Rectangle(xDc, 0, wDc, h - 1), p.TextMuted,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-                TextRenderer.DrawText(g, "Голос", hf, new Rectangle(xVoice, 0, StratColVoiceW, h - 1), p.TextMuted,
+                TextRenderer.DrawText(g, "Голос", hf, new Rectangle(xVoice, 0, wVoice, h - 1), p.TextMuted,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-                TextRenderer.DrawText(g, "ЮТ", hf, new Rectangle(xYt, 0, StratColYtW, h - 1), p.TextMuted,
+                TextRenderer.DrawText(g, "ЮТ", hf, new Rectangle(xYt, 0, wYt, h - 1), p.TextMuted,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-                TextRenderer.DrawText(g, "Пинг", hf, new Rectangle(xPing, 0, StratColPingW, h - 1), p.TextMuted,
+                TextRenderer.DrawText(g, "Пинг", hf, new Rectangle(xPing, 0, wPing, h - 1), p.TextMuted,
                     TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
-                TextRenderer.DrawText(g, "Стаб.", hf, new Rectangle(xStab, 0, StratColStabW, h - 1), p.TextMuted,
+                TextRenderer.DrawText(g, "Стаб.", hf, new Rectangle(xStab, 0, wStab, h - 1), p.TextMuted,
                     TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
             }
         }
@@ -540,35 +560,42 @@ namespace ZapretManager
             if (selected)
             {
                 using (SolidBrush acc = new SolidBrush(p.Accent))
-                    g.FillRectangle(acc, e.Bounds.Left, e.Bounds.Top, 3, e.Bounds.Height);
+                    g.FillRectangle(acc, e.Bounds.Left, e.Bounds.Top, S(3), e.Bounds.Height);
             }
 
             StrategyStatEntry st = StrategyStats.Get(name);
             bool hasData = st != null && st.HasData;
 
-            int dotX = e.Bounds.Left + 9;
-            int dotY = e.Bounds.Top + (e.Bounds.Height - 7) / 2;
+            int dotSz = S(7);
+            int dotX = e.Bounds.Left + S(9);
+            int dotY = e.Bounds.Top + (e.Bounds.Height - dotSz) / 2;
             SmoothingMode prevSmooth = g.SmoothingMode;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             if (!hasData)
             {
                 using (Pen pen = new Pen(p.TextMuted, 1.3f))
-                    g.DrawEllipse(pen, dotX, dotY, 7, 7);
+                    g.DrawEllipse(pen, dotX, dotY, dotSz, dotSz);
             }
             else
             {
                 using (SolidBrush dotBr = new SolidBrush(StrategyTierColor(st.PriorityTier, st.VoiceTested)))
-                    g.FillEllipse(dotBr, dotX, dotY, 7, 7);
+                    g.FillEllipse(dotBr, dotX, dotY, dotSz, dotSz);
             }
             g.SmoothingMode = prevSmooth;
 
-            int rightEdge = e.Bounds.Right - StratColPadRight;
+            int wDc = S(StratColDcW);
+            int wVoice = S(StratColVoiceW);
+            int wYt = S(StratColYtW);
+            int wPing = S(StratColPingW);
+            int wStab = S(StratColStabW);
+            int rightEdge = e.Bounds.Right - S(StratColPadRight);
             int xDc, xVoice, xYt, xPing, xStab;
-            ComputeStratColX(rightEdge, out xDc, out xVoice, out xYt, out xPing, out xStab);
+            ComputeStratColX(rightEdge, wDc, wVoice, wYt, wPing, wStab, out xDc, out xVoice, out xYt, out xPing, out xStab);
 
-            int nameX = e.Bounds.Left + 22;
-            int nameRight = hasData ? xDc : (rightEdge - 92);
-            int nameW = Math.Max(40, nameRight - nameX - 4);
+            int nameX = e.Bounds.Left + S(22);
+            int unprovW = S(92);
+            int nameRight = hasData ? xDc : (rightEdge - unprovW);
+            int nameW = Math.Max(S(40), nameRight - nameX - S(4));
             Rectangle nameRect = new Rectangle(nameX, e.Bounds.Top, nameW, e.Bounds.Height);
             Color nameCol = hasData ? p.TextPrimary : p.TextSecondary;
             using (Font nf = new Font("Segoe UI", 9.0f, selected ? FontStyle.Bold : FontStyle.Regular))
@@ -584,7 +611,7 @@ namespace ZapretManager
                 {
                     Color dcCol = st.DiscordWorking ? p.Success : p.Danger;
                     TextRenderer.DrawText(g, st.DiscordWorking ? "OK" : "нет", mf,
-                        new Rectangle(xDc, e.Bounds.Top, StratColDcW, e.Bounds.Height), dcCol,
+                        new Rectangle(xDc, e.Bounds.Top, wDc, e.Bounds.Height), dcCol,
                         TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
 
                     Color voiceCol;
@@ -595,17 +622,17 @@ namespace ZapretManager
                     else voiceCol = p.TextMuted;
 
                     TextRenderer.DrawText(g, st.FormatVoice(), mf,
-                        new Rectangle(xVoice, e.Bounds.Top, StratColVoiceW, e.Bounds.Height), voiceCol,
+                        new Rectangle(xVoice, e.Bounds.Top, wVoice, e.Bounds.Height), voiceCol,
                         TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
 
                     Color ytCol = st.YouTubeWorking ? p.Success : p.Danger;
                     TextRenderer.DrawText(g, st.YouTubeWorking ? "OK" : "нет", mf,
-                        new Rectangle(xYt, e.Bounds.Top, StratColYtW, e.Bounds.Height), ytCol,
+                        new Rectangle(xYt, e.Bounds.Top, wYt, e.Bounds.Height), ytCol,
                         TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
 
                     string pingTxt = st.AvgPingMs >= 0 ? (st.AvgPingMs + " мс") : "—";
                     TextRenderer.DrawText(g, pingTxt, rf,
-                        new Rectangle(xPing, e.Bounds.Top, StratColPingW, e.Bounds.Height), p.TextSecondary,
+                        new Rectangle(xPing, e.Bounds.Top, wPing, e.Bounds.Height), p.TextSecondary,
                         TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
 
                     Color stabCol;
@@ -616,7 +643,7 @@ namespace ZapretManager
 
                     string stabTxt = st.StabilityPct >= 0 ? (st.StabilityPct + "%") : "—";
                     TextRenderer.DrawText(g, stabTxt, mf,
-                        new Rectangle(xStab, e.Bounds.Top, StratColStabW, e.Bounds.Height), stabCol,
+                        new Rectangle(xStab, e.Bounds.Top, wStab, e.Bounds.Height), stabCol,
                         TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
                 }
             }
@@ -624,8 +651,9 @@ namespace ZapretManager
             {
                 using (Font uf = new Font("Segoe UI", 8.0f))
                 {
+                    int unw = S(90);
                     TextRenderer.DrawText(g, "не проверен", uf,
-                        new Rectangle(rightEdge - 90, e.Bounds.Top, 90, e.Bounds.Height), p.TextMuted,
+                        new Rectangle(rightEdge - unw, e.Bounds.Top, unw, e.Bounds.Height), p.TextMuted,
                         TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
                 }
             }

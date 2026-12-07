@@ -342,8 +342,11 @@ namespace ZapretManager
             }
         }
 
+        int S(int px) { return Theme.Scale(this, px); }
+
         public MainForm(string[] args, bool runAutoSelectOnStart = false)
         {
+            SuspendLayout();
             startedInTray = Array.IndexOf(args, "--tray") >= 0;
             autoSelectOnStart = runAutoSelectOnStart;
 
@@ -433,15 +436,42 @@ namespace ZapretManager
             Load += OnFormLoad;
             FormClosing += OnFormClosing;
             Resize += delegate { if (particleOverlay != null) particleOverlay.SyncVisibility(); };
+            DpiChanged += delegate { ApplyDpiLayoutAdjustments(); };
 
             ApplyTheme();
             SwitchPage(Zapret.HasActiveVersion ? 0 : 3);
+
+            AutoScaleDimensions = new SizeF(96f, 96f);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            ResumeLayout(false);
+            PerformLayout();
+        }
+
+        void ApplyDpiLayoutAdjustments()
+        {
+            Rectangle wa = Screen.FromControl(this).WorkingArea;
+            int minW = Math.Min(S(920), Math.Max(640, wa.Width - 24));
+            int minH = Math.Min(S(640), Math.Max(480, wa.Height - 24));
+            MinimumSize = new Size(minW, minH);
+            if (Width > wa.Width - 16 || Height > wa.Height - 16)
+                Size = new Size(Math.Min(Width, wa.Width - 16), Math.Min(Height, wa.Height - 16));
+
+            if (listStrategies != null && !listStrategies.IsDisposed)
+            {
+                listStrategies.ItemHeight = S(25);
+                if (pnlStratCols != null && !pnlStratCols.IsDisposed) pnlStratCols.Invalidate();
+                listStrategies.Invalidate();
+            }
+
+            PositionHeaderPills();
+            UpdateProbeAreaLayout();
         }
 
         void OnFormLoad(object sender, EventArgs e)
         {
             Theme.ApplyTitleBar(this, Theme.Current);
             Theme.ApplyNativeScrollbars(this, Theme.Current);
+            ApplyDpiLayoutAdjustments();
             LoadAllUiState();
             RefreshStatus();
             if (particleOverlay != null) particleOverlay.SyncVisibility();
@@ -546,7 +576,8 @@ namespace ZapretManager
                     float y = navIndicatorY;
                     using (System.Drawing.Drawing2D.GraphicsPath gp = new System.Drawing.Drawing2D.GraphicsPath())
                     {
-                        float x = 3f, w = 3.2f, h = 24f, r = 1.5f;
+                        float dScale = Theme.GetDpiFactor(this);
+                        float x = 3f * dScale, w = Math.Max(3f, 3.2f * dScale), h = 24f * dScale, r = 1.5f * dScale;
                         gp.AddArc(x, y, r * 2f, r * 2f, 180, 90);
                         gp.AddArc(x + w - r * 2f, y, r * 2f, r * 2f, 270, 90);
                         gp.AddArc(x + w - r * 2f, y + h - r * 2f, r * 2f, r * 2f, 0, 90);
@@ -576,7 +607,7 @@ namespace ZapretManager
                     float k = (float)(1.0 - Math.Exp(-24.0 * dt));
                     navIndicatorY += diff * k;
                 }
-                sidebarNavPanel.Invalidate(new Rectangle(0, 0, 10, sidebarNavPanel.Height));
+                sidebarNavPanel.Invalidate(new Rectangle(0, 0, S(12), sidebarNavPanel.Height));
             };
 
             sidebarPanel.Controls.Add(sidebarNavPanel);
@@ -642,12 +673,7 @@ namespace ZapretManager
             headerPanel.Controls.Add(btnHeaderUpdate);
             headerPanel.Controls.Add(lblPillDiscord);
             headerPanel.Controls.Add(lblPillYouTube);
-            headerPanel.Resize += delegate
-            {
-                lblPillYouTube.Location = new Point(headerPanel.ClientSize.Width - 144, 20);
-                lblPillDiscord.Location = new Point(headerPanel.ClientSize.Width - 276, 20);
-                btnHeaderUpdate.Location = new Point(headerPanel.ClientSize.Width - 408, 20);
-            };
+            headerPanel.Resize += delegate { PositionHeaderPills(); };
 
             contentHost = new ParticleHostPanel { Dock = DockStyle.Fill, Padding = new Padding(18, 12, 18, 14) };
             particleOverlay = new ParticleOverlayForm(this, particles) { OverlayOpacity = 0.54f };
@@ -658,6 +684,20 @@ namespace ZapretManager
             Controls.Add(rightWrap);
             Controls.Add(sidebarPanel);
             Controls.Add(statusBar);
+        }
+
+        void PositionHeaderPills()
+        {
+            if (headerPanel == null || lblPillYouTube == null || lblPillDiscord == null || btnHeaderUpdate == null) return;
+            int padR = S(20);
+            int gap = S(8);
+            int y = Math.Max(0, (headerPanel.ClientSize.Height - lblPillYouTube.Height) / 2);
+            int xYt = headerPanel.ClientSize.Width - lblPillYouTube.Width - padR;
+            int xDc = xYt - lblPillDiscord.Width - gap;
+            int xUpd = xDc - btnHeaderUpdate.Width - gap;
+            lblPillYouTube.Location = new Point(xYt, y);
+            lblPillDiscord.Location = new Point(xDc, y);
+            btnHeaderUpdate.Location = new Point(xUpd, y);
         }
 
         void BuildPages()
@@ -684,11 +724,11 @@ namespace ZapretManager
             {
                 if (lastConflicts.Count > 0 && !conflictsIgnoredThisSession)
                 {
-                    int sz = 12;
+                    int sz = S(12);
                     using (Bitmap warnIcon = AppIcons.RenderGlyph(GlyphKind.Warning, sz, Theme.Current.Warning))
                     {
-                        int x = svcNavBtn.Width - sz - 3;
-                        int y = 4;
+                        int x = svcNavBtn.Width - sz - S(3);
+                        int y = S(4);
                         e.Graphics.DrawImage(warnIcon, x, y, sz, sz);
                     }
                 }
@@ -700,10 +740,10 @@ namespace ZapretManager
                 if (pendingSelfUpdate != null)
                 {
                     e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                    int bounce = (int)Math.Round(Math.Abs(Math.Sin(updateBadgePhase)) * 3.0);
-                    int size = 12;
-                    int x = settingsNavBtn.Width - size - 3;
-                    int y = 5 - bounce;
+                    int bounce = S((int)Math.Round(Math.Abs(Math.Sin(updateBadgePhase)) * 3.0));
+                    int size = S(12);
+                    int x = settingsNavBtn.Width - size - S(3);
+                    int y = S(5) - bounce;
                     using (SolidBrush br = new SolidBrush(Theme.Current.Accent))
                         e.Graphics.FillEllipse(br, x, y, size, size);
                     using (Pen pen = new Pen(Color.White, 1.4f)
@@ -1550,14 +1590,15 @@ namespace ZapretManager
 
             System.Drawing.Drawing2D.SmoothingMode prevSmooth = g.SmoothingMode;
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            int dotY = (h - 7) / 2;
+            int dotSz = S(7);
+            int dotY = (h - dotSz) / 2;
             using (SolidBrush dbr = new SolidBrush(dotCol))
-                g.FillEllipse(dbr, 10, dotY, 7, 7);
+                g.FillEllipse(dbr, S(10), dotY, dotSz, dotSz);
             g.SmoothingMode = prevSmooth;
 
             using (Font f = new Font("Segoe UI Semibold", 8.5f))
             {
-                Rectangle tr = new Rectangle(20, 0, Math.Max(20, w - 26), h);
+                Rectangle tr = new Rectangle(S(20), 0, Math.Max(S(20), w - S(26)), h);
                 TextRenderer.DrawText(g, txt, f, tr, txtCol,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             }
@@ -1597,8 +1638,8 @@ namespace ZapretManager
             Control anchorCtrl = (lblPillYouTube != null && !lblPillYouTube.IsDisposed)
                 ? (Control)lblPillYouTube
                 : (Control)btnHeaderUpdate;
-            Point rightBottom = anchorCtrl.PointToScreen(new Point(anchorCtrl.Width, anchorCtrl.Height + 6));
-            dlg.ShowAnimatedAt(this, new Point(rightBottom.X - 392, rightBottom.Y));
+            Point rightBottom = anchorCtrl.PointToScreen(new Point(anchorCtrl.Width, anchorCtrl.Height + S(6)));
+            dlg.ShowAnimatedAt(this, new Point(rightBottom.X - dlg.ScaledPopupWidth, rightBottom.Y));
             if (btnHeaderUpdate != null && !btnHeaderUpdate.IsDisposed)
                 btnHeaderUpdate.Invalidate();
         }
