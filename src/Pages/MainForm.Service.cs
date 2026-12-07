@@ -426,6 +426,30 @@ namespace ZapretManager
             if (navEntries.Count > 4) navEntries[4].Button.Invalidate();
         }
 
+        void ApplyConflictsResult(List<ConflictItem> found, bool showToast)
+        {
+            lastConflicts = found ?? new List<ConflictItem>();
+            if (btnConflictsScan != null) btnConflictsScan.Enabled = true;
+            UpdateConflictsUi();
+
+            if (lastConflicts.Count == 0)
+            {
+                if (showToast && currentPageIndex == 4)
+                    Notify("Конфликтующих сторонних сервисов не обнаружено.", ToastKind.Success);
+            }
+            else if (showToast && !conflictsIgnoredThisSession && toasts != null)
+            {
+                List<string> names = new List<string>(lastConflicts.Count);
+                foreach (ConflictItem it in lastConflicts) names.Add(it.ToString());
+                toasts.Show(
+                    "Обнаружены сторонние сервисы (" + lastConflicts.Count + "): " + string.Join(", ", names),
+                    ToastKind.Warning,
+                    10000,
+                    "Выгрузить все",
+                    delegate { UnloadConflictsAsync(); });
+            }
+        }
+
         void ScanConflictsAsync(bool showToast)
         {
             if (btnConflictsScan != null) btnConflictsScan.Enabled = false;
@@ -434,26 +458,7 @@ namespace ZapretManager
                 List<ConflictItem> found = ConflictDetector.Scan();
                 BeginUi(delegate
                 {
-                    lastConflicts = found;
-                    if (btnConflictsScan != null) btnConflictsScan.Enabled = true;
-                    UpdateConflictsUi();
-
-                    if (found.Count == 0)
-                    {
-                        if (showToast && currentPageIndex == 4)
-                            Notify("Конфликтующих сторонних сервисов не обнаружено.", ToastKind.Success);
-                    }
-                    else if (showToast && !conflictsIgnoredThisSession && toasts != null)
-                    {
-                        List<string> names = new List<string>(found.Count);
-                        foreach (ConflictItem it in found) names.Add(it.ToString());
-                        toasts.Show(
-                            "Обнаружены сторонние сервисы (" + found.Count + "): " + string.Join(", ", names),
-                            ToastKind.Warning,
-                            10000,
-                            "Выгрузить все",
-                            delegate { UnloadConflictsAsync(); });
-                    }
+                    ApplyConflictsResult(found, showToast);
                 });
             });
         }

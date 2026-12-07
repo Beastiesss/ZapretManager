@@ -61,19 +61,33 @@ namespace ZapretManager
         {
             lock (gate)
             {
-                try
+                LoadLocked();
+            }
+        }
+
+        static void LoadLocked()
+        {
+            data.Clear();
+            try
+            {
+                if (File.Exists(FilePath))
                 {
-                    if (File.Exists(FilePath))
+                    foreach (string line in File.ReadAllLines(FilePath))
                     {
-                        foreach (string line in File.ReadAllLines(FilePath))
-                        {
-                            int i = line.IndexOf('=');
-                            if (i <= 0) continue;
-                            data[line.Substring(0, i).Trim()] = line.Substring(i + 1).Trim();
-                        }
+                        int i = line.IndexOf('=');
+                        if (i <= 0) continue;
+                        data[line.Substring(0, i).Trim()] = line.Substring(i + 1).Trim();
                     }
                 }
-                catch { }
+            }
+            catch { }
+        }
+
+        public static void Reload()
+        {
+            lock (gate)
+            {
+                LoadLocked();
             }
         }
 
@@ -234,9 +248,30 @@ namespace ZapretManager
         const string IpsetUrl = "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/refs/heads/main/.service/ipset-service.txt";
         const string HostsUrl = "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/refs/heads/main/.service/hosts";
 
+        const string UserSettingsRegSubKey = @"Software\ZapretManager";
+        const string DataDirRegValue = "DataDir";
+
         public static readonly string AppBaseDir = NormalizeDir(AppDomain.CurrentDomain.BaseDirectory);
-        public static readonly string ManagerDataDir = NormalizeDir(
+        public static readonly string DefaultManagerDataDir = NormalizeDir(
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ZapretManager"));
+        public static readonly string RecommendedAsciiDataDir = NormalizeDir(
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "ZapretManager"));
+
+        static readonly object dataDirGate = new object();
+        static string managerDataDir;
+
+        public static string ManagerDataDir
+        {
+            get
+            {
+                lock (dataDirGate)
+                {
+                    if (managerDataDir == null)
+                        managerDataDir = LoadSavedManagerDataDir();
+                    return managerDataDir;
+                }
+            }
+        }
         public static string VersionsDir { get { return ManagerDataDir + "versions\\"; } }
         public static string LogsDir { get { return ManagerDataDir + "logs\\"; } }
         public static string LogFile { get { return LogsDir + "zapret-manager.log"; } }
@@ -279,6 +314,170 @@ namespace ZapretManager
             try { dir = Path.GetFullPath(dir.Trim()); } catch { dir = dir.Trim(); }
             if (!dir.EndsWith("\\")) dir += "\\";
             return dir;
+        }
+
+        static string LoadSavedManagerDataDir()
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(UserSettingsRegSubKey, false))
+                {
+                    if (key != null)
+                    {
+                        string raw = key.GetValue(DataDirRegValue) as string;
+                        if (!string.IsNullOrWhiteSpace(raw) && Path.IsPathRooted(raw.Trim()))
+                            return NormalizeDir(raw);
+                    }
+                }
+            }
+            catch { }
+            return DefaultManagerDataDir;
+        }
+
+        public static bool PathContainsCyrillic(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return false;
+            foreach (char c in path)
+            {
+                if (c > 127)
+                    return true;
+            }
+            return false;
+        }
+
+        public static void ReloadRoot()
+        {
+            activeRoot = null;
+        }
+
+        static void CopyDirectorySafe(string srcDir, string dstDir)
+        {
+            if (string.IsNullOrEmpty(srcDir) || !Directory.Exists(srcDir)) return;
+            Directory.CreateDirectory(dstDir);
+            foreach (string file in Directory.GetFiles(srcDir))
+            {
+                string dstFile = Path.Combine(dstDir, Path.GetFileName(file));
+                try
+                {
+                    if (!File.Exists(dstFile))
+                        File.Copy(file, dstFile, false);
+                }
+                catch { }
+            }
+            foreach (string sub in Directory.GetDirectories(srcDir))
+            {
+                string subName = Path.GetFileName(sub);
+                if (!string.IsNullOrEmpty(subName))
+                    CopyDirectorySafe(sub, Path.Combine(dstDir, subName));
+            }
+        }
+
+        static void RewriteMigratedIniPaths(string iniPath, string oldVersionsDir, string newVersionsDir)
+        {
+            if (!File.Exists(iniPath) || string.IsNullOrEmpty(oldVersionsDir) || string.IsNullOrEmpty(newVersionsDir))
+                return;
+            try
+            {
+                string[] lines = File.ReadAllLines(iniPath, Encoding.UTF8);
+                bool changed = false;
+                for (int i = 0; i < lines.Length; i++)
+                {
+                    int eq = lines[i].IndexOf('=');
+                    if (eq <= 0) continue;
+                    string k = lines[i].Substring(0, eq).Trim();
+                    string v = lines[i].Substring(eq + 1).Trim();
+                    if (string.Equals(k, "ActiveVersionPath", StringComparison.OrdinalIgnoreCase)
+                        && v.StartsWith(oldVersionsDir, StringComparison.OrdinalIgnoreCase))
+                    {
+                        lines[i] = k + "=" + newVersionsDir + v.Substring(oldVersionsDir.Length);
+                        changed = true;
+                    }
+                }
+                if (changed)
+                {
+                    string tmp = iniPath + ".tmp." + Guid.NewGuid().ToString("N");
+                    File.WriteAllLines(tmp, lines, new UTF8Encoding(false));
+                    File.Move(tmp, iniPath, true);
+                }
+            }
+            catch { }
+        }
+
+        public static bool SetManagerDataDir(string newDir, bool migrateExisting, out string error)
+        {
+            error = "";
+            if (string.IsNullOrWhiteSpace(newDir))
+            {
+                error = "Укажите непустой путь к папке данных.";
+                return false;
+            }
+            string rawTrim = newDir.Trim();
+            if (!Path.IsPathRooted(rawTrim))
+            {
+                error = "Укажите полный путь от буквы диска (например, C:\\ProgramData\\ZapretManager).";
+                return false;
+            }
+
+            string norm;
+            try
+            {
+                norm = NormalizeDir(rawTrim);
+                Directory.CreateDirectory(norm);
+                string probe = Path.Combine(norm, ".zm_write_" + Guid.NewGuid().ToString("N") + ".tmp");
+                File.WriteAllText(probe, "ok");
+                File.Delete(probe);
+            }
+            catch (Exception ex)
+            {
+                error = "Нет прав записи в выбранную папку: " + ex.Message;
+                return false;
+            }
+
+            string oldDir = ManagerDataDir;
+            string oldVersionsDir = VersionsDir;
+            if (migrateExisting && !string.Equals(oldDir, norm, StringComparison.OrdinalIgnoreCase) && Directory.Exists(oldDir))
+            {
+                string[] topFiles = new[] { "manager.ini", "strategy_stats.json", "presets.json", "hosts.orig.bak", "hosts.bak" };
+                foreach (string fname in topFiles)
+                {
+                    string src = Path.Combine(oldDir, fname);
+                    string dst = Path.Combine(norm, fname);
+                    try
+                    {
+                        if (File.Exists(src) && !File.Exists(dst))
+                            File.Copy(src, dst, false);
+                    }
+                    catch { }
+                }
+                CopyDirectorySafe(oldVersionsDir, Path.Combine(norm, "versions"));
+                CopyDirectorySafe(Path.Combine(oldDir, "logs"), Path.Combine(norm, "logs"));
+                RewriteMigratedIniPaths(Path.Combine(norm, "manager.ini"), oldVersionsDir, Path.Combine(norm, "versions") + "\\");
+            }
+
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.CreateSubKey(UserSettingsRegSubKey))
+                {
+                    if (key != null)
+                        key.SetValue(DataDirRegValue, norm.TrimEnd('\\'), RegistryValueKind.String);
+                }
+            }
+            catch (Exception ex)
+            {
+                error = "Не удалось сохранить путь в реестре: " + ex.Message;
+                return false;
+            }
+
+            lock (dataDirGate)
+            {
+                managerDataDir = norm;
+            }
+            Settings.Reload();
+            StrategyStats.Reload();
+            PresetManager.Reload();
+            ReloadRoot();
+            Log.Write("Рабочая папка данных: " + norm.TrimEnd('\\'), LogKind.Ok);
+            return true;
         }
 
         public static void SetActiveRoot(string dir)

@@ -59,20 +59,18 @@ namespace ZapretManager
                 {
                     Theme.LoadSaved();
                     bool startInTray = Array.IndexOf(args, "--tray") >= 0;
-                    bool runAutoSelect = false;
+                    StartupBootResult bootResult = null;
 
-                    if (!startInTray && Theme.IsFirstRun())
+                    if (!startInTray)
                     {
-                        using (FirstRunWizard wiz = new FirstRunWizard(Zapret.HasActiveVersion))
+                        using (StartupSplashForm splash = new StartupSplashForm())
                         {
-                            if (wiz.ShowDialog() == DialogResult.OK)
-                                runAutoSelect = wiz.RunSmartAutoSelect;
-                            else
-                                Theme.MarkFirstRunCompleted();
+                            splash.ShowDialog();
+                            bootResult = splash.Result;
                         }
                     }
 
-                    MainForm form = new MainForm(args, runAutoSelect);
+                    MainForm form = new MainForm(args, bootResult);
                     try
                     {
                         wakeEvent = new EventWaitHandle(false, EventResetMode.AutoReset, WakeupEventName);

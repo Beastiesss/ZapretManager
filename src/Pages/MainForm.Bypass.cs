@@ -473,9 +473,239 @@ namespace ZapretManager
             grid.Controls.Add(stratCard, 0, 0);
             grid.Controls.Add(rightCol, 1, 0);
 
+            presetsStrip = RegisterCard(Theme.CreateCard(10));
+            presetsStrip.Dock = DockStyle.Top;
+            presetsStrip.Height = 76;
+
+            lblPresetsTitle = RegisterPrimary(new Label
+            {
+                Text = "Готовые пресеты",
+                Font = new Font("Segoe UI Semibold", 9.3f),
+                Location = new Point(12, 7),
+                AutoSize = true
+            });
+            lblPresetsEmpty = RegisterSecondary(new Label
+            {
+                Text = "Запустите мастер настройки для автоподбора рабочих связок",
+                Font = new Font("Segoe UI", 8.4f),
+                Location = new Point(146, 8),
+                AutoSize = true,
+                AutoEllipsis = true
+            });
+            btnPresetsWizard = RegisterButton(Theme.CreateButton("Мастер настройки"));
+            btnPresetsWizard.Size = new Size(142, 24);
+            btnPresetsWizard.Font = new Font("Segoe UI Semibold", 8.2f);
+            btnPresetsWizard.Click += delegate { ShowOnboardingOverlay(autoRun: false); };
+
+            presetsFlow = new FlowLayoutPanel
+            {
+                Location = new Point(12, 31),
+                Size = new Size(760, 40),
+                WrapContents = false,
+                AutoScroll = true,
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                Margin = new Padding(0),
+                Padding = new Padding(0)
+            };
+
+            presetsStrip.Controls.Add(lblPresetsTitle);
+            presetsStrip.Controls.Add(lblPresetsEmpty);
+            presetsStrip.Controls.Add(btnPresetsWizard);
+            presetsStrip.Controls.Add(presetsFlow);
+            presetsStrip.Resize += delegate
+            {
+                if (btnPresetsWizard != null && !btnPresetsWizard.IsDisposed)
+                    btnPresetsWizard.Location = new Point(Math.Max(S(220), presetsStrip.ClientSize.Width - btnPresetsWizard.Width - S(12)), S(6));
+                if (lblPresetsEmpty != null && !lblPresetsEmpty.IsDisposed && lblPresetsTitle != null && btnPresetsWizard != null)
+                {
+                    int ex = lblPresetsTitle.Right + S(12);
+                    lblPresetsEmpty.Location = new Point(ex, S(8));
+                    lblPresetsEmpty.MaximumSize = new Size(Math.Max(S(60), btnPresetsWizard.Left - ex - S(10)), S(20));
+                }
+                if (presetsFlow != null && !presetsFlow.IsDisposed)
+                    presetsFlow.Bounds = new Rectangle(S(12), S(31), Math.Max(S(160), presetsStrip.ClientSize.Width - S(24)), S(42));
+            };
+
+            Panel spacerPresets = new Panel { Dock = DockStyle.Top, Height = 8, BackColor = Color.Transparent };
+
             page.Controls.Add(grid);
+            page.Controls.Add(presetsStrip);
+            page.Controls.Add(spacerPresets);
             page.Controls.Add(heroCard);
             return page;
+        }
+
+        void ClosePresetTooltip()
+        {
+            presetTooltipLastId = null;
+            if (presetTooltipPopup != null)
+            {
+                try { presetTooltipPopup.Close(); presetTooltipPopup.Dispose(); } catch { }
+                presetTooltipPopup = null;
+            }
+        }
+
+        void ShowPresetTooltip(Control anchor, BypassPreset preset)
+        {
+            if (preset == null || anchor == null || anchor.IsDisposed || !anchor.IsHandleCreated)
+                return;
+            if (presetTooltipPopup != null && !presetTooltipPopup.IsDisposed && string.Equals(presetTooltipLastId, preset.Id, StringComparison.Ordinal))
+                return;
+
+            ClosePresetTooltip();
+            presetTooltipLastId = preset.Id;
+            presetTooltipPopup = new HelpTooltipPopup("Пресет: " + preset.Strategy, preset.FullTooltipBody());
+
+            int gap = S(6);
+            int margin = S(8);
+            Point pt = anchor.PointToScreen(new Point(0, anchor.Height + gap));
+            Rectangle wa = Screen.FromControl(anchor).WorkingArea;
+            int x = Math.Max(wa.Left + margin, Math.Min(pt.X, wa.Right - presetTooltipPopup.Width - margin));
+            int y = pt.Y;
+            if (y + presetTooltipPopup.Height > wa.Bottom - margin)
+                y = anchor.PointToScreen(Point.Empty).Y - presetTooltipPopup.Height - gap;
+            if (y < wa.Top + margin)
+                y = wa.Top + margin;
+
+            presetTooltipPopup.ShowNoActivateAt(new Point(x, y));
+        }
+
+        void ApplyBypassPresetFromChip(BypassPreset preset)
+        {
+            if (preset == null || busy) return;
+            ClosePresetTooltip();
+            busy = true;
+            SetStatusText("Применение пресета: " + preset.Strategy + "…");
+            Task.Run(delegate
+            {
+                string msg = "";
+                bool ok = false;
+                try { ok = PresetManager.ApplyPreset(preset, out msg); }
+                catch (Exception ex) { msg = "Ошибка применения пресета: " + ex.Message; }
+
+                BeginUi(delegate
+                {
+                    busy = false;
+                    LoadAllUiState();
+                    RefreshStatus();
+                    SetStatusText(ok ? ("Пресет активен: " + preset.Strategy) : "Ошибка запуска пресета");
+                    Notify(msg, ok ? ToastKind.Success : ToastKind.Warning);
+                    if (ok) StartProbe();
+                });
+            });
+        }
+
+        void RefreshPresetsStrip()
+        {
+            if (presetsStrip == null || presetsStrip.IsDisposed || presetsFlow == null || presetsFlow.IsDisposed)
+                return;
+
+            ClosePresetTooltip();
+            ThemePalette p = Theme.Current;
+            presetsStrip.BackColor = p.BgCard;
+            presetsFlow.BackColor = p.BgCard;
+
+            while (presetsFlow.Controls.Count > 0)
+            {
+                Control old = presetsFlow.Controls[0];
+                presetsFlow.Controls.RemoveAt(0);
+                old.Dispose();
+            }
+
+            List<BypassPreset> list = PresetManager.GetAll();
+            string activeId = PresetManager.GetActivePresetId();
+
+            if (list.Count == 0)
+            {
+                if (lblPresetsTitle != null) lblPresetsTitle.Text = "Готовые пресеты";
+                if (lblPresetsEmpty != null) lblPresetsEmpty.Visible = true;
+                presetsFlow.Visible = false;
+                presetsStrip.Height = S(38);
+                return;
+            }
+
+            if (lblPresetsTitle != null) lblPresetsTitle.Text = "Готовые пресеты (" + list.Count + ")";
+            if (lblPresetsEmpty != null) lblPresetsEmpty.Visible = false;
+            presetsFlow.Visible = true;
+            presetsStrip.Height = S(78);
+
+            presetsFlow.SuspendLayout();
+            try
+            {
+                int chipH = S(36);
+                using (Font fMeasure = new Font("Segoe UI Semibold", 8.6f))
+                {
+                    foreach (BypassPreset pr in list)
+                    {
+                        BypassPreset cap = pr;
+                        bool isActive = !string.IsNullOrEmpty(activeId) && string.Equals(activeId, cap.Id, StringComparison.OrdinalIgnoreCase);
+                        string titleText = cap.Strategy ?? "";
+                        int measured = TextRenderer.MeasureText(titleText, fMeasure).Width;
+                        int chipW = Math.Max(S(154), Math.Min(S(250), measured + S(36)));
+                        bool chipHovered = false;
+
+                        Panel chip = new Panel
+                        {
+                            Size = new Size(chipW, chipH),
+                            Margin = new Padding(0, 0, S(8), 0),
+                            Cursor = Cursors.Hand,
+                            BackColor = p.BgInput
+                        };
+                        chip.Paint += delegate(object s, PaintEventArgs e)
+                        {
+                            ThemePalette curP = Theme.Current;
+                            Graphics g = e.Graphics;
+                            g.SmoothingMode = SmoothingMode.AntiAlias;
+                            Color bgCol = isActive ? curP.BgSelected : (chipHovered ? curP.BgHover : curP.BgInput);
+                            Color bCol = isActive ? curP.Accent : (chipHovered ? curP.AccentHover : curP.Border);
+                            Color stripeCol = isActive ? curP.Accent : (cap.Verified ? curP.Success : curP.Warning);
+
+                            using (SolidBrush br = new SolidBrush(bgCol))
+                                g.FillRectangle(br, 0, 0, chip.Width, chip.Height);
+                            using (SolidBrush sbr = new SolidBrush(stripeCol))
+                                g.FillRectangle(sbr, 0, 0, Math.Max(2, S(3)), chip.Height);
+                            using (Pen pen = new Pen(bCol, isActive ? 1.4f : 1f))
+                                g.DrawRectangle(pen, 0, 0, chip.Width - 1, chip.Height - 1);
+
+                            using (Font fTitle = new Font("Segoe UI Semibold", 8.5f))
+                                TextRenderer.DrawText(g, titleText, fTitle,
+                                    new Rectangle(S(8), S(3), Math.Max(S(40), chip.Width - S(14)), S(16)),
+                                    isActive ? curP.Accent : curP.TextPrimary,
+                                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+
+                            string sub = cap.ShortBadges() + (cap.AvgPingMs >= 0 ? (" • " + cap.AvgPingMs + " мс") : "");
+                            Color subCol = cap.Verified ? curP.Success : curP.TextSecondary;
+                            using (Font fSub = new Font("Segoe UI", 7.8f))
+                                TextRenderer.DrawText(g, sub, fSub,
+                                    new Rectangle(S(8), S(19), Math.Max(S(40), chip.Width - S(14)), S(14)),
+                                    subCol,
+                                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+                        };
+                        chip.MouseEnter += delegate { chipHovered = true; chip.Invalidate(); ShowPresetTooltip(chip, cap); };
+                        chip.MouseLeave += delegate { chipHovered = false; chip.Invalidate(); ClosePresetTooltip(); };
+                        chip.MouseClick += delegate(object s, MouseEventArgs e)
+                        {
+                            if (e.Button == MouseButtons.Left)
+                                ApplyBypassPresetFromChip(cap);
+                        };
+
+                        ContextMenuStrip cm = new ContextMenuStrip();
+                        cm.Items.Add("Применить пресет", null, delegate { ApplyBypassPresetFromChip(cap); });
+                        cm.Items.Add("Удалить пресет", null, delegate
+                        {
+                            PresetManager.Remove(cap.Id);
+                            RefreshPresetsStrip();
+                        });
+                        chip.ContextMenuStrip = cm;
+
+                        presetsFlow.Controls.Add(chip);
+                    }
+                }
+            }
+            finally
+            {
+                presetsFlow.ResumeLayout(true);
+            }
         }
 
         const int StratColDcW = 28;

@@ -1,0 +1,452 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace ZapretManager
+{
+    public sealed class OnboardingPortSlot
+    {
+        public int Start;
+        public int End;
+    }
+
+    public sealed class StrategyScanOutcome
+    {
+        public string Strategy;
+        public bool DiscordOk;
+        public bool YouTubeOk;
+        public bool YouTubeVideoOk;
+        public int OkCount;
+        public int TotalCount;
+        public long AvgMs = -1;
+        public string FailedState;
+        public List<ProbeResult> Results;
+
+        public bool IsFullEffective { get { return FailedState == null && DiscordOk && YouTubeOk; } }
+        public bool IsPartialEffective { get { return FailedState == null && (DiscordOk || YouTubeOk); } }
+    }
+
+    public static class OnboardingEngine
+    {
+        const int BlockSize = 100;
+        const int DefaultStart = 58200;
+
+        public static List<ProbeTarget> BuildKeyTargets()
+        {
+            List<ProbeTarget> list = new List<ProbeTarget>();
+            foreach (ProbeTarget t in NetworkProbe.AllTargets())
+            {
+                if (t == null || string.Equals(t.Name, "YouTubeShort", StringComparison.OrdinalIgnoreCase)) continue;
+                string g = t.Group ?? "";
+                if (g.StartsWith("Discord", StringComparison.OrdinalIgnoreCase)
+                    || g.StartsWith("YouTube", StringComparison.OrdinalIgnoreCase))
+                    list.Add(t);
+            }
+            return list;
+        }
+
+        static bool IsReachable(ProbeResult r)
+        {
+            return r != null && r.Target != null && (r.Target.PingOnly ? r.PingOk : r.HttpOk);
+        }
+
+        static long GetPingMs(ProbeResult r)
+        {
+            if (r == null) return -1;
+            if (r.HttpOk && r.HttpMs > 0 && (!r.PingOk || r.PingMs <= 2))
+                return r.HttpMs;
+            if (r.PingOk && r.PingMs > 0)
+                return r.PingMs;
+            if (r.HttpOk && r.HttpMs >= 0)
+                return r.HttpMs;
+            return r.PingOk ? r.PingMs : -1;
+        }
+
+        static void EnsurePortSlot(OnboardingPortSlot slot, int minFree, int excludeStart)
+        {
+            if (slot.Start > 0 && excludeStart <= 0 && NetworkProbe.HasEnoughFreePorts(slot.Start, slot.End, minFree))
+                return;
+
+            int preferred = slot.Start > 0 ? slot.Start + BlockSize : DefaultStart;
+            var range = NetworkProbe.FindFreePortRange(BlockSize, preferred, minFree, excludeStart: excludeStart);
+            slot.Start = range.Start;
+            slot.End = range.End;
+        }
+
+        public static async Task<StrategyScanOutcome> ScanSingleStrategyAsync(
+            string strategy,
+            IList<ProbeTarget> keyTargets,
+            OnboardingPortSlot slot,
+            CancellationToken token)
+        {
+            int minFree = Math.Max(16, keyTargets.Count * 2);
+            const int MaxAttempts = 3;
+
+            for (int attempt = 0; attempt < MaxAttempts; attempt++)
+            {
+                token.ThrowIfCancellationRequested();
+                EnsurePortSlot(slot, minFree, attempt == 0 ? 0 : slot.Start);
+
+                Process proc = null;
+                try
+                {
+                    proc = Zapret.StartIsolatedTestProcess(strategy, slot.Start, slot.End);
+                    if (proc == null)
+                        return new StrategyScanOutcome { Strategy = strategy, TotalCount = keyTargets.Count, FailedState = "не запустился" };
+
+                    await Task.Delay(580, token).ConfigureAwait(false);
+                    if (proc.HasExited)
+                        return new StrategyScanOutcome { Strategy = strategy, TotalCount = keyTargets.Count, FailedState = "ошибка запуска" };
+
+                    List<ProbeResult> res = await NetworkProbe.QuickIsolatedAsync(keyTargets, slot.Start, slot.End, token).ConfigureAwait(false);
+
+                    int ok = 0;
+                    int dcOk = 0, dcTot = 0;
+                    int ytOk = 0, ytTot = 0;
+                    bool ytVidPresent = false, ytVidOk = false;
+                    long sumMs = 0;
+                    int msCount = 0;
+
+                    foreach (ProbeResult r in res)
+                    {
+                        if (r == null || r.Target == null) continue;
+                        bool good = IsReachable(r);
+                        string grp = r.Target.Group ?? "";
+                        if (grp.StartsWith("Discord", StringComparison.OrdinalIgnoreCase))
+                        {
+                            dcTot++;
+                            if (good) dcOk++;
+                        }
+                        else if (grp.StartsWith("YouTube", StringComparison.OrdinalIgnoreCase))
+                        {
+                            ytTot++;
+                            if (good) ytOk++;
+                            if (string.Equals(r.Target.Name, "YouTubeVideoRedirect", StringComparison.OrdinalIgnoreCase))
+                            {
+                                ytVidPresent = true;
+                                ytVidOk = good;
+                            }
+                        }
+                        if (good)
+                        {
+                            ok++;
+                            long m = GetPingMs(r);
+                            if (m >= 0) { sumMs += m; msCount++; }
+                        }
+                    }
+
+                    long avgMs = msCount > 0 ? sumMs / msCount : -1;
+                    bool discordWorking = dcOk > 0;
+                    bool youtubeWorking = ytVidPresent ? ytVidOk : (ytOk > 0);
+
+                    StrategyStats.Record(
+                        strategy,
+                        ytOk,
+                        ytTot,
+                        dcOk,
+                        dcTot,
+                        avgMs,
+                        ytVideoOk: ytVidPresent ? (bool?)ytVidOk : null);
+
+                    return new StrategyScanOutcome
+                    {
+                        Strategy = strategy,
+                        DiscordOk = discordWorking,
+                        YouTubeOk = youtubeWorking,
+                        YouTubeVideoOk = ytVidOk,
+                        OkCount = ok,
+                        TotalCount = keyTargets.Count,
+                        AvgMs = avgMs,
+                        Results = res
+                    };
+                }
+                catch (IsolatedPortExhaustedException)
+                {
+                    if (attempt == MaxAttempts - 1)
+                        return new StrategyScanOutcome { Strategy = strategy, TotalCount = keyTargets.Count, FailedState = "порты заняты" };
+                    EnsurePortSlot(slot, minFree, slot.Start);
+                }
+                finally
+                {
+                    Zapret.UnregisterAndKillIsolatedTestProcess(proc);
+                }
+            }
+
+            return new StrategyScanOutcome { Strategy = strategy, TotalCount = keyTargets.Count, FailedState = "не проверен" };
+        }
+
+        static async Task<ParamTuningDialog.TuningProbeOutcome> RunTuningProbeAsync(
+            string strategy,
+            IList<ProbeTarget> targets,
+            bool testVoiceUdp,
+            DiscordVoiceEndpointInfo voiceEp,
+            OnboardingPortSlot slot,
+            CancellationToken token)
+        {
+            const int MinFree = 24;
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                token.ThrowIfCancellationRequested();
+                EnsurePortSlot(slot, MinFree, attempt == 0 ? 0 : slot.Start);
+
+                Process proc = null;
+                try
+                {
+                    proc = Zapret.StartIsolatedTestProcess(strategy, slot.Start, slot.End);
+                    if (proc == null)
+                        return new ParamTuningDialog.TuningProbeOutcome { TotalCount = targets.Count, AvgMs = -1, VoiceMs = -1, Error = "не запустился" };
+
+                    await Task.Delay(580, token).ConfigureAwait(false);
+                    if (proc.HasExited)
+                        return new ParamTuningDialog.TuningProbeOutcome { TotalCount = targets.Count, AvgMs = -1, VoiceMs = -1, Error = "ошибка запуска" };
+
+                    Task<List<ProbeResult>> httpTask = NetworkProbe.QuickIsolatedAsync(targets, slot.Start, slot.End, token);
+                    bool hasVoiceEp = voiceEp != null && voiceEp.HasVoiceUdp;
+                    Task<(bool Ok, int Replies, int Sent, long AvgMs, bool UsedFallbackStun, string Detail)> voiceTask = testVoiceUdp
+                        ? NetworkProbe.ProbeDiscordVoiceUdpIsolatedAsync(
+                            slot.Start,
+                            slot.End,
+                            hasVoiceEp ? voiceEp.VoiceIp : null,
+                            hasVoiceEp ? voiceEp.VoicePort : 0,
+                            packets: 3,
+                            delayMs: 320,
+                            token: token)
+                        : Task.FromResult((false, 0, 0, -1L, false, ""));
+
+                    await Task.WhenAll(httpTask, voiceTask).ConfigureAwait(false);
+                    List<ProbeResult> res = httpTask.Result;
+                    var voice = voiceTask.Result;
+
+                    int ok = 0;
+                    long sumMs = 0;
+                    int msCnt = 0;
+                    foreach (ProbeResult r in res)
+                    {
+                        bool good = IsReachable(r);
+                        if (good)
+                        {
+                            ok++;
+                            long m = GetPingMs(r);
+                            if (m >= 0) { sumMs += m; msCnt++; }
+                        }
+                    }
+
+                    return new ParamTuningDialog.TuningProbeOutcome
+                    {
+                        OkCount = ok,
+                        TotalCount = targets.Count,
+                        AvgMs = msCnt > 0 ? sumMs / msCnt : -1,
+                        VoiceOk = voice.Ok,
+                        VoiceReplies = voice.Replies,
+                        VoiceSent = voice.Sent,
+                        VoiceMs = voice.AvgMs,
+                        UsedFallbackStun = voice.UsedFallbackStun,
+                        Error = null
+                    };
+                }
+                catch (IsolatedPortExhaustedException)
+                {
+                    if (attempt == 1)
+                        return new ParamTuningDialog.TuningProbeOutcome { TotalCount = targets.Count, AvgMs = -1, VoiceMs = -1, Error = "порты заняты" };
+                    EnsurePortSlot(slot, MinFree, slot.Start);
+                }
+                finally
+                {
+                    Zapret.UnregisterAndKillIsolatedTestProcess(proc);
+                }
+            }
+
+            return new ParamTuningDialog.TuningProbeOutcome { TotalCount = targets.Count, AvgMs = -1, VoiceMs = -1, Error = "порты заняты" };
+        }
+
+        public static async Task<BypassPreset> TuneStrategyToPresetAsync(
+            StrategyScanOutcome scan,
+            IList<ProbeTarget> allTargets,
+            DiscordVoiceEndpointInfo voiceEp,
+            OnboardingPortSlot slot,
+            Action<string> onDetail,
+            CancellationToken token)
+        {
+            string strategy = scan.Strategy;
+            List<ProbeTarget> youtubeTargets = new List<ProbeTarget>();
+            List<ProbeTarget> discordTargets = new List<ProbeTarget>();
+            List<ProbeTarget> combinedTargets = new List<ProbeTarget>();
+            foreach (ProbeTarget t in allTargets)
+            {
+                if (t == null || t.PingOnly) continue;
+                string g = t.Group ?? "";
+                if (g.StartsWith("YouTube", StringComparison.OrdinalIgnoreCase))
+                {
+                    youtubeTargets.Add(t);
+                    if (t.Name == "YouTubeWeb" || t.Name == "YouTubeVideoRedirect")
+                        combinedTargets.Add(t);
+                }
+                else if (g.StartsWith("Discord", StringComparison.OrdinalIgnoreCase))
+                {
+                    discordTargets.Add(t);
+                    if (t.Name == "DiscordMain" || t.Name == "DiscordGateway" || t.Name == "DiscordCDN")
+                        combinedTargets.Add(t);
+                }
+            }
+
+            string origIpset = Zapret.IpsetStatus();
+            string origYtWs = Zapret.IsV2 ? Zapret.LoadYoutubeWsMode() : null;
+            string origDiscordFakePath = string.IsNullOrEmpty(Zapret.Bin) ? null : Path.Combine(Zapret.Bin, "ACTIVE_DISCORD_UDP.bin");
+            byte[] origDiscordFakeBytes = null;
+            try
+            {
+                if (!string.IsNullOrEmpty(origDiscordFakePath) && File.Exists(origDiscordFakePath))
+                    origDiscordFakeBytes = File.ReadAllBytes(origDiscordFakePath);
+            }
+            catch { origDiscordFakeBytes = null; }
+
+            try
+            {
+                bool hasVoiceEp = voiceEp != null && voiceEp.HasVoiceUdp;
+                string[] ipsetModes = new[] { "loaded", "none", "any" };
+                string bestIpset = null;
+                int bestIpsetScore = 0;
+                long bestIpsetMs = long.MaxValue;
+
+                foreach (string mode in ipsetModes)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (onDetail != null) onDetail("IPSet: " + mode + "…");
+                    Zapret.SetIpset(mode);
+
+                    var r = await RunTuningProbeAsync(strategy, combinedTargets, true, voiceEp, slot, token).ConfigureAwait(false);
+                    int score = ParamTuningDialog.ScoreIpsetCandidate(r);
+                    long ms = r.AvgMs >= 0 ? r.AvgMs : long.MaxValue;
+                    if (ParamTuningDialog.IsBetterCandidate(score, ms, bestIpsetScore, bestIpsetMs))
+                    {
+                        bestIpsetScore = score;
+                        bestIpsetMs = ms;
+                        bestIpset = mode;
+                    }
+                }
+                if (!string.IsNullOrEmpty(bestIpset))
+                    Zapret.SetIpset(bestIpset);
+                else if (!string.IsNullOrEmpty(origIpset))
+                    Zapret.SetIpset(origIpset);
+
+                string bestYt = null;
+                if (Zapret.IsV2 && youtubeTargets.Count > 0)
+                {
+                    int bestYtScore = 0;
+                    long bestYtMs = long.MaxValue;
+                    foreach (string mode in Zapret.YoutubeWsModes)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        if (onDetail != null) onDetail("YouTube WS: " + mode + "…");
+                        Zapret.SaveYoutubeWsMode(mode);
+
+                        var r = await RunTuningProbeAsync(strategy, youtubeTargets, false, voiceEp, slot, token).ConfigureAwait(false);
+                        int score = ParamTuningDialog.ScoreYoutubeWsCandidate(r);
+                        long ms = r.AvgMs >= 0 ? r.AvgMs : long.MaxValue;
+                        if (ParamTuningDialog.IsBetterCandidate(score, ms, bestYtScore, bestYtMs))
+                        {
+                            bestYtScore = score;
+                            bestYtMs = ms;
+                            bestYt = mode;
+                        }
+                    }
+                    if (!string.IsNullOrEmpty(bestYt))
+                        Zapret.SaveYoutubeWsMode(bestYt);
+                    else if (!string.IsNullOrEmpty(origYtWs))
+                        Zapret.SaveYoutubeWsMode(origYtWs);
+                }
+
+                string bestFake = null;
+                List<string> fakeCandidates = ParamTuningDialog.FilterUdpFakeCandidates(Zapret.FakeFiles());
+                if (hasVoiceEp && fakeCandidates.Count > 0 && discordTargets.Count > 0)
+                {
+                    int bestFakeScore = 0;
+                    long bestFakeMs = long.MaxValue;
+                    for (int fi = 0; fi < fakeCandidates.Count; fi++)
+                    {
+                        string fake = fakeCandidates[fi];
+                        token.ThrowIfCancellationRequested();
+                        if (onDetail != null) onDetail(string.Format("Fake ({0}/{1}): {2}", fi + 1, fakeCandidates.Count, fake));
+                        Zapret.ApplyFake("ACTIVE_DISCORD_UDP.bin", fake);
+
+                        var r = await RunTuningProbeAsync(strategy, discordTargets, true, voiceEp, slot, token).ConfigureAwait(false);
+                        int score = ParamTuningDialog.ScoreDiscordFakeCandidate(r);
+                        long ms = r.VoiceReplies > 0 && r.VoiceMs >= 0 ? r.VoiceMs : (r.AvgMs >= 0 ? r.AvgMs : long.MaxValue);
+                        if (ParamTuningDialog.IsBetterCandidate(score, ms, bestFakeScore, bestFakeMs))
+                        {
+                            bestFakeScore = score;
+                            bestFakeMs = ms;
+                            bestFake = fake;
+                        }
+                    }
+                    if (!string.IsNullOrEmpty(bestFake))
+                        Zapret.ApplyFake("ACTIVE_DISCORD_UDP.bin", bestFake);
+                }
+
+                token.ThrowIfCancellationRequested();
+                if (onDetail != null) onDetail("Контрольная проверка…");
+                var vr = await RunTuningProbeAsync(strategy, combinedTargets, hasVoiceEp, voiceEp, slot, token).ConfigureAwait(false);
+                bool voiceTested = hasVoiceEp && !vr.UsedFallbackStun && vr.VoiceSent > 0;
+                bool voiceOk = voiceTested && vr.VoiceReplies > 0;
+                bool voicePerfect = voiceTested && vr.VoiceReplies >= vr.VoiceSent;
+                bool verified = vr.Error == null && vr.OkCount > 0 && (!hasVoiceEp || voiceOk);
+
+                if (voiceTested)
+                    StrategyStats.RecordVoice(strategy, vr.VoiceReplies, vr.VoiceSent, vr.VoiceMs, vr.UsedFallbackStun, false, false);
+
+                long finalAvgMs = vr.AvgMs >= 0 ? vr.AvgMs : scan.AvgMs;
+                int tier = StrategyStats.ComputePriorityTier(
+                    scan.DiscordOk,
+                    scan.YouTubeOk,
+                    voiceTested,
+                    voiceOk,
+                    voicePerfect);
+
+                string curGameFake = Zapret.CurrentFake("ACTIVE_GAME_UDP.bin");
+                return new BypassPreset
+                {
+                    Id = Guid.NewGuid().ToString("N"),
+                    Name = strategy,
+                    Strategy = strategy,
+                    IpsetMode = bestIpset ?? origIpset,
+                    YoutubeWsMode = Zapret.IsV2 ? (bestYt ?? origYtWs) : null,
+                    DiscordFake = bestFake,
+                    GameFake = curGameFake,
+                    DiscordOk = scan.DiscordOk,
+                    VoiceOk = voiceOk,
+                    VoiceTested = voiceTested,
+                    YouTubeOk = scan.YouTubeOk,
+                    AvgPingMs = finalAvgMs,
+                    VoicePingMs = voiceOk ? vr.VoiceMs : -1,
+                    PriorityTier = tier,
+                    Verified = verified,
+                    CreatedAt = DateTime.Now
+                };
+            }
+            finally
+            {
+                try
+                {
+                    if (!string.IsNullOrEmpty(origIpset))
+                        Zapret.SetIpset(origIpset);
+                }
+                catch { }
+                try
+                {
+                    if (Zapret.IsV2 && !string.IsNullOrEmpty(origYtWs))
+                        Zapret.SaveYoutubeWsMode(origYtWs);
+                }
+                catch { }
+                try
+                {
+                    if (!string.IsNullOrEmpty(origDiscordFakePath) && origDiscordFakeBytes != null && origDiscordFakeBytes.Length > 0)
+                        Zapret.AtomicWriteBytes(origDiscordFakePath, origDiscordFakeBytes);
+                }
+                catch { }
+            }
+        }
+    }
+}

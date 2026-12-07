@@ -31,6 +31,8 @@ namespace ZapretManager.Tests
             Run("SelfUpdater selects Portable vs Light zip matching installation mode", TestSelfUpdaterPortableVsLightSelection);
             Run("SelfUpdater verifies single-file Portable zip and generates Portable update script", TestSelfUpdaterPortableScriptAndZipVerify);
             Run("Theme.ScaleDpi computes exact PerMonitorV2 factors and rejects invalid DPI", TestDpiScalingMath);
+            Run("Zapret.PathContainsCyrillic detects Russian and non-ASCII paths accurately", TestPathCyrillicDetection);
+            Run("PresetManager persists, sorts, and formats bypass presets accurately", TestPresetManagerPersistenceAndFormatting);
 
             Console.WriteLine();
             Console.WriteLine(string.Format("TOTAL: {0} passed, {1} failed", passed, failed));
@@ -687,6 +689,69 @@ namespace ZapretManager.Tests
             AssertEqual(200, Theme.ScaleDpi(100, 192), "192 DPI scales to 200%");
             AssertEqual(100, Theme.ScaleDpi(100, 0), "zero DPI falls back to 96");
             AssertEqual(100, Theme.ScaleDpi(100, -1), "negative DPI falls back to 96");
+        }
+
+        static void TestPathCyrillicDetection()
+        {
+            AssertEqual(false, Zapret.PathContainsCyrillic(@"C:\ProgramData\ZapretManager"), "ASCII path passes cleanly");
+            AssertEqual(false, Zapret.PathContainsCyrillic(@"C:\Program Files\ZapretManager"), "ASCII path with spaces passes cleanly");
+            AssertEqual(false, Zapret.PathContainsCyrillic(""), "empty string is false");
+            AssertEqual(true, Zapret.PathContainsCyrillic(@"C:\Users\Иван\AppData\Local\ZapretManager"), "Russian username triggers Cyrillic check");
+            AssertEqual(true, Zapret.PathContainsCyrillic(@"D:\Папка\zapret"), "Russian folder triggers Cyrillic check");
+        }
+
+        static void TestPresetManagerPersistenceAndFormatting()
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "zm_preset_test_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            string tempJson = Path.Combine(tempDir, "presets.json");
+            try
+            {
+                BypassPreset slow = new BypassPreset
+                {
+                    Id = "p1",
+                    Name = "general (ALT2)",
+                    Strategy = "general (ALT2)",
+                    IpsetMode = "loaded",
+                    YoutubeWsMode = "ws-disorder",
+                    DiscordOk = true,
+                    YouTubeOk = true,
+                    VoiceTested = true,
+                    VoiceOk = false,
+                    AvgPingMs = 95,
+                    PriorityTier = 3,
+                    Verified = true
+                };
+                BypassPreset best = new BypassPreset
+                {
+                    Id = "p2",
+                    Name = "general (ALT)",
+                    Strategy = "general (ALT)",
+                    IpsetMode = "none",
+                    YoutubeWsMode = "ws-fake",
+                    DiscordFake = "quic_initial_www_google_com",
+                    DiscordOk = true,
+                    YouTubeOk = true,
+                    VoiceTested = true,
+                    VoiceOk = true,
+                    AvgPingMs = 42,
+                    VoicePingMs = 38,
+                    PriorityTier = 6,
+                    Verified = true
+                };
+
+                PresetManager.SaveToFile(tempJson, new[] { slow, best });
+                List<BypassPreset> loaded = PresetManager.LoadFromFile(tempJson);
+                AssertEqual(2, loaded.Count, "saved presets count matches");
+                AssertEqual("general (ALT)", loaded[0].Strategy, "highest PriorityTier preset sorts first");
+                AssertEqual("DS • Голос • YT", loaded[0].ShortBadges(), "ShortBadges formats voice+DS+YT");
+                AssertTrue(loaded[0].FullTooltipBody().Contains("quic_initial_www_google_com"), "tooltip includes tuned fake packet");
+                AssertTrue(loaded[0].WorksSummary().Contains("38 мс"), "WorksSummary includes voice ping");
+            }
+            finally
+            {
+                try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true); } catch { }
+            }
         }
     }
 }

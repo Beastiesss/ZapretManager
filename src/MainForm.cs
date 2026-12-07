@@ -13,7 +13,8 @@ namespace ZapretManager
     public sealed partial class MainForm : Form
     {
         readonly bool startedInTray;
-        readonly bool autoSelectOnStart;
+        readonly StartupBootResult bootResult;
+        bool onboardingActive;
         bool forceClose;
         bool trayHintShown;
         bool busy;
@@ -106,6 +107,13 @@ namespace ZapretManager
         ComboBox cmbDnsPreset;
         Button btnDnsApply, btnDnsReset, btnTuneParamsStub;
         Label lblDnsStatus;
+        Panel presetsStrip;
+        FlowLayoutPanel presetsFlow;
+        Label lblPresetsTitle;
+        Label lblPresetsEmpty;
+        Button btnPresetsWizard;
+        HelpTooltipPopup presetTooltipPopup;
+        string presetTooltipLastId;
         string savedFakeDiscord = "";
         string savedFakeGame = "";
         string savedGameMode = "disabled";
@@ -178,7 +186,7 @@ namespace ZapretManager
         Button btnOpenThemePicker;
         Label lblCurrentThemeName;
         CheckBox chkAutostart, chkSelfAutoUpdate, chkAutoUpdate, chkProbeAuto, chkWatchdog, chkLivePing;
-        Button btnSelfUpdate, btnOpenAppDir, btnOpenDataDir, btnOpenLogsDir, btnAbout;
+        Button btnSelfUpdate, btnOpenAppDir, btnOpenDataDir, btnOpenLogsDir, btnRunOnboardingWizard, btnAbout;
         GitHubReleaseInfo pendingSelfUpdate;
         string currentVersionReleaseNotes;
         System.Windows.Forms.Timer updateBadgeTimer;
@@ -344,11 +352,11 @@ namespace ZapretManager
 
         int S(int px) { return Theme.Scale(this, px); }
 
-        public MainForm(string[] args, bool runAutoSelectOnStart = false)
+        public MainForm(string[] args, StartupBootResult boot = null)
         {
             SuspendLayout();
             startedInTray = Array.IndexOf(args, "--tray") >= 0;
-            autoSelectOnStart = runAutoSelectOnStart;
+            bootResult = boot;
 
             Text = "Zapret Manager";
             StartPosition = FormStartPosition.CenterScreen;
@@ -439,7 +447,8 @@ namespace ZapretManager
             DpiChanged += delegate { ApplyDpiLayoutAdjustments(); };
 
             ApplyTheme();
-            SwitchPage(Zapret.HasActiveVersion ? 0 : 3);
+            bool willShowOnboarding = !startedInTray && !Settings.GetBool("OnboardingV2Completed", false);
+            SwitchPage((Zapret.HasActiveVersion || willShowOnboarding) ? 0 : 3);
 
             AutoScaleDimensions = new SizeF(96f, 96f);
             AutoScaleMode = AutoScaleMode.Dpi;
@@ -500,33 +509,103 @@ namespace ZapretManager
                 }
             }
 
-            if (!startedInTray)
+            if (bootResult != null && !string.IsNullOrWhiteSpace(bootResult.PreloadedCurrentReleaseNotes))
+                currentVersionReleaseNotes = bootResult.PreloadedCurrentReleaseNotes;
+
+            bool needOnboarding = !startedInTray && !Settings.GetBool("OnboardingV2Completed", false);
+
+            if (bootResult != null && bootResult.PreloadedConflicts != null)
+            {
+                ApplyConflictsResult(bootResult.PreloadedConflicts, showToast: !startedInTray && !needOnboarding);
+            }
+            else if (!startedInTray && !needOnboarding)
+            {
+                System.Windows.Forms.Timer tc = new System.Windows.Forms.Timer { Interval = 2200 };
+                tc.Tick += delegate { tc.Stop(); tc.Dispose(); ScanConflictsAsync(showToast: true); };
+                tc.Start();
+            }
+
+            if (needOnboarding)
+            {
+                System.Windows.Forms.Timer tOnb = new System.Windows.Forms.Timer { Interval = 140 };
+                tOnb.Tick += delegate
+                {
+                    tOnb.Stop();
+                    tOnb.Dispose();
+                    if (!IsDisposed && Visible)
+                        ShowOnboardingOverlay(autoRun: true);
+                };
+                tOnb.Start();
+            }
+            else if (!startedInTray)
             {
                 System.Windows.Forms.Timer tWhatsNew = new System.Windows.Forms.Timer { Interval = 350 };
                 tWhatsNew.Tick += delegate { tWhatsNew.Stop(); tWhatsNew.Dispose(); WhatsNewDialog.ShowIfNeeded(this); };
                 tWhatsNew.Start();
 
-                System.Windows.Forms.Timer tc = new System.Windows.Forms.Timer { Interval = 2200 };
-                tc.Tick += delegate { tc.Stop(); tc.Dispose(); ScanConflictsAsync(showToast: true); };
-                tc.Start();
-
-                if (autoSelectOnStart && Zapret.HasActiveVersion)
-                {
-                    System.Windows.Forms.Timer t = new System.Windows.Forms.Timer { Interval = 600 };
-                    t.Tick += delegate { t.Stop(); t.Dispose(); StartSmartAutoSelect(fromWizard: true); };
-                    t.Start();
-                }
-                else
-                {
-                    System.Windows.Forms.Timer t = new System.Windows.Forms.Timer { Interval = 1500 };
-                    t.Tick += delegate { t.Stop(); t.Dispose(); StartProbe(); };
-                    t.Start();
-                }
+                System.Windows.Forms.Timer t = new System.Windows.Forms.Timer { Interval = 1500 };
+                t.Tick += delegate { t.Stop(); t.Dispose(); StartProbe(); };
+                t.Start();
             }
 
-            System.Windows.Forms.Timer tUpd = new System.Windows.Forms.Timer { Interval = 3000 };
-            tUpd.Tick += delegate { tUpd.Stop(); tUpd.Dispose(); CheckSelfUpdateOnStartupAsync(); };
-            tUpd.Start();
+            if (bootResult != null && bootResult.SelfUpdateChecked)
+            {
+                if (bootResult.PreloadedSelfUpdate != null)
+                {
+                    if (needOnboarding)
+                    {
+                        pendingSelfUpdate = bootResult.PreloadedSelfUpdate;
+                        if (btnHeaderUpdate != null && !btnHeaderUpdate.IsDisposed) btnHeaderUpdate.Invalidate();
+                    }
+                    else
+                    {
+                        ProcessFoundSelfUpdate(bootResult.PreloadedSelfUpdate);
+                    }
+                }
+            }
+            else if (Settings.GetBool("SelfAutoUpdate", true))
+            {
+                System.Windows.Forms.Timer tUpd = new System.Windows.Forms.Timer { Interval = 3000 };
+                tUpd.Tick += delegate { tUpd.Stop(); tUpd.Dispose(); CheckSelfUpdateOnStartupAsync(); };
+                tUpd.Start();
+            }
+        }
+
+        void ShowOnboardingOverlay(bool autoRun)
+        {
+            if (IsDisposed || onboardingActive) return;
+            if (ClientSize.Width < 200 || ClientSize.Height < 200) return;
+
+            onboardingActive = true;
+            CloseUpdateDropdown(immediate: true);
+            CloseBypassStrategyPopup();
+            ClosePresetTooltip();
+            try
+            {
+                using (OnboardingOverlay ov = new OnboardingOverlay(this))
+                {
+                    ov.ShowDialog(this);
+                    if (ov.DataDirChanged || ov.PresetsChanged)
+                        LoadAllUiState();
+                    else
+                        RefreshPresetsStrip();
+                    RefreshStatus();
+                    if (ov.AppliedPreset != null)
+                        Notify("Запущен пресет «" + ov.AppliedPreset.Strategy + "».", ToastKind.Success);
+                }
+            }
+            finally
+            {
+                onboardingActive = false;
+            }
+
+            if (autoRun && !IsDisposed)
+            {
+                WhatsNewDialog.ShowIfNeeded(this);
+                StartProbe();
+                if (pendingSelfUpdate != null)
+                    ProcessFoundSelfUpdate(pendingSelfUpdate);
+            }
         }
 
         void BuildLayout()
@@ -819,6 +898,7 @@ namespace ZapretManager
             CloseProbeDetailPopup();
             CloseCompareDetailPopup();
             CloseBypassStrategyPopup();
+            ClosePresetTooltip();
             CloseUpdateDropdown(immediate: true);
             currentPageIndex = index;
             for (int i = 0; i < navEntries.Count; i++)
@@ -1023,6 +1103,7 @@ namespace ZapretManager
             UpdatePingPills();
             if (btnHeaderUpdate != null) btnHeaderUpdate.Invalidate();
             UpdateConflictsUi();
+            RefreshPresetsStrip();
         }
 
         void ApplyNeuralSettingsFromStore()
@@ -1128,6 +1209,9 @@ namespace ZapretManager
                 UpdateLivePingSchedule();
                 ApplyNeuralSettingsFromStore();
                 BuildProbeList();
+                RefreshPresetsStrip();
+                if (sidebarTip != null && btnOpenDataDir != null && !btnOpenDataDir.IsDisposed)
+                    sidebarTip.SetToolTip(btnOpenDataDir, Zapret.ManagerDataDir.TrimEnd('\\'));
             }
             finally
             {
@@ -1494,6 +1578,7 @@ namespace ZapretManager
             CloseProbeDetailPopup();
             CloseCompareDetailPopup();
             CloseBypassStrategyPopup();
+            ClosePresetTooltip();
             CloseUpdateDropdown(immediate: true);
             if (sidebarTip != null) { sidebarTip.Dispose(); sidebarTip = null; }
             if (navAnimTimer != null) navAnimTimer.Dispose();
@@ -1689,6 +1774,59 @@ namespace ZapretManager
                 btnHeaderUpdate.Invalidate();
         }
 
+        void ProcessFoundSelfUpdate(GitHubReleaseInfo rel)
+        {
+            if (rel == null || string.IsNullOrEmpty(rel.CleanVersion)) return;
+            bool newer = VersionManager.IsNewerVersion(rel.CleanVersion, SelfUpdater.CurrentVersion);
+            if (!newer) return;
+
+            bool autoUpd = Settings.GetBool("SelfAutoUpdate", true);
+            if (autoUpd)
+            {
+                Log.Write("Автообновление Zapret Manager: найдена версия " + rel.TagName + " (текущая v" + SelfUpdater.CurrentVersion + ").", LogKind.Info);
+                BeginUi(delegate
+                {
+                    pendingSelfUpdate = rel;
+                    if (btnHeaderUpdate != null && !btnHeaderUpdate.IsDisposed)
+                        btnHeaderUpdate.Invalidate();
+                    string msg = "Найдено обновление Zapret Manager " + rel.TagName + " — программа сейчас обновится и перезапустится…";
+                    SetStatusText("Автообновление до " + rel.TagName + "…");
+                    if (Visible && WindowState != FormWindowState.Minimized && toasts != null)
+                        toasts.Show(msg, ToastKind.Info, durationMs: 6500);
+                    else if (tray != null)
+                        tray.ShowBalloonTip(4000, "Zapret Manager", msg, ToolTipIcon.Info);
+                });
+
+                Task.Run(async delegate
+                {
+                    await Task.Delay(1200).ConfigureAwait(false);
+                    BeginUi(() => RunSelfUpdate(btnSelfUpdate, skipConfirm: true, preloadedRelease: rel, silentErrors: true));
+                });
+            }
+            else
+            {
+                Log.Write("Доступна новая версия Zapret Manager: " + rel.TagName + " (автообновление отключено).", LogKind.Info);
+                BeginUi(delegate
+                {
+                    pendingSelfUpdate = rel;
+                    if (btnSelfUpdate != null && !btnSelfUpdate.IsDisposed)
+                        btnSelfUpdate.Text = "Обновить до " + rel.TagName;
+                    StartUpdateBadgeAnimation();
+
+                    string msg = "Доступна новая версия Zapret Manager: " + rel.TagName + " (текущая v" + SelfUpdater.CurrentVersion + ").";
+                    if (Visible && WindowState != FormWindowState.Minimized && toasts != null)
+                    {
+                        toasts.Show(msg, ToastKind.Info, durationMs: 9000, actionText: "Обновить сейчас",
+                            onAction: delegate { RunSelfUpdate(btnSelfUpdate, skipConfirm: true, preloadedRelease: rel); });
+                    }
+                    else if (tray != null)
+                    {
+                        tray.ShowBalloonTip(4500, "Zapret Manager", msg, ToolTipIcon.Info);
+                    }
+                });
+            }
+        }
+
         void CheckSelfUpdateOnStartupAsync()
         {
             if (selfUpdateRunning) return;
@@ -1700,51 +1838,7 @@ namespace ZapretManager
                     if (rel == null || string.IsNullOrEmpty(rel.CleanVersion)) return;
                     if (VersionManager.CompareVersions(rel.CleanVersion, SelfUpdater.CurrentVersion) == 0 && !string.IsNullOrWhiteSpace(rel.ReleaseNotes))
                         currentVersionReleaseNotes = rel.ReleaseNotes;
-                    bool newer = VersionManager.IsNewerVersion(rel.CleanVersion, SelfUpdater.CurrentVersion);
-                    if (!newer) return;
-
-                    bool autoUpd = Settings.GetBool("SelfAutoUpdate", true);
-                    if (autoUpd)
-                    {
-                        Log.Write("Автообновление Zapret Manager: найдена версия " + rel.TagName + " (текущая v" + SelfUpdater.CurrentVersion + ").", LogKind.Info);
-                        BeginUi(delegate
-                        {
-                            pendingSelfUpdate = rel;
-                            if (btnHeaderUpdate != null && !btnHeaderUpdate.IsDisposed)
-                                btnHeaderUpdate.Invalidate();
-                            string msg = "Найдено обновление Zapret Manager " + rel.TagName + " — программа сейчас обновится и перезапустится…";
-                            SetStatusText("Автообновление до " + rel.TagName + "…");
-                            if (Visible && WindowState != FormWindowState.Minimized && toasts != null)
-                                toasts.Show(msg, ToastKind.Info, durationMs: 6500);
-                            else if (tray != null)
-                                tray.ShowBalloonTip(4000, "Zapret Manager", msg, ToolTipIcon.Info);
-                        });
-
-                        await Task.Delay(1200).ConfigureAwait(false);
-                        BeginUi(() => RunSelfUpdate(btnSelfUpdate, skipConfirm: true, preloadedRelease: rel, silentErrors: true));
-                    }
-                    else
-                    {
-                        Log.Write("Доступна новая версия Zapret Manager: " + rel.TagName + " (автообновление отключено).", LogKind.Info);
-                        BeginUi(delegate
-                        {
-                            pendingSelfUpdate = rel;
-                            if (btnSelfUpdate != null && !btnSelfUpdate.IsDisposed)
-                                btnSelfUpdate.Text = "Обновить до " + rel.TagName;
-                            StartUpdateBadgeAnimation();
-
-                            string msg = "Доступна новая версия Zapret Manager: " + rel.TagName + " (текущая v" + SelfUpdater.CurrentVersion + ").";
-                            if (Visible && WindowState != FormWindowState.Minimized && toasts != null)
-                            {
-                                toasts.Show(msg, ToastKind.Info, durationMs: 9000, actionText: "Обновить сейчас",
-                                    onAction: delegate { RunSelfUpdate(btnSelfUpdate, skipConfirm: true, preloadedRelease: rel); });
-                            }
-                            else if (tray != null)
-                            {
-                                tray.ShowBalloonTip(4500, "Zapret Manager", msg, ToolTipIcon.Info);
-                            }
-                        });
-                    }
+                    ProcessFoundSelfUpdate(rel);
                 }
                 catch (Exception ex)
                 {

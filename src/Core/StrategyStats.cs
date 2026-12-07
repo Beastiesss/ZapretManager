@@ -109,6 +109,14 @@ namespace ZapretManager
             get { return Path.Combine(Zapret.ManagerDataDir, "strategy_stats.json"); }
         }
 
+        public static void Reload()
+        {
+            lock (gate)
+            {
+                cache = null;
+            }
+        }
+
         static Dictionary<string, StrategyStatEntry> EnsureLoaded()
         {
             if (cache != null) return cache;

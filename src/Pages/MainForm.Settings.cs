@@ -131,10 +131,10 @@ namespace ZapretManager
             Panel spacer2 = new Panel { Dock = DockStyle.Top, Height = 12 };
             Panel cardDirs = RegisterCard(Theme.CreateCard(14));
             cardDirs.Dock = DockStyle.Top;
-            cardDirs.Height = 148;
+            cardDirs.Height = 152;
             cardDirs.Controls.Add(RegisterPrimary(new Label { Text = "Служебные папки и обновления Zapret Manager (v" + SelfUpdater.CurrentVersion + ")", Font = new Font("Segoe UI Semibold", 10.2f), Location = new Point(14, 12), AutoSize = true }));
 
-            FlowLayoutPanel dirFlow = new FlowLayoutPanel { Location = new Point(14, 46), Size = new Size(760, 86), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right, WrapContents = true };
+            FlowLayoutPanel dirFlow = new FlowLayoutPanel { Location = new Point(14, 46), Size = new Size(760, 92), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right, WrapContents = true };
             btnSelfUpdate = RegisterButton(Theme.CreateButton("Обновить Zapret Manager", primary: true));
             btnSelfUpdate.Width = 204;
             btnSelfUpdate.Margin = new Padding(0, 0, 8, 8);
@@ -155,6 +155,11 @@ namespace ZapretManager
             btnOpenLogsDir.Margin = new Padding(0, 0, 8, 8);
             btnOpenLogsDir.Click += delegate { Directory.CreateDirectory(Zapret.LogsDir); OpenDir(Zapret.LogsDir); };
 
+            btnRunOnboardingWizard = RegisterButton(Theme.CreateButton("Мастер настройки"));
+            btnRunOnboardingWizard.Width = 152;
+            btnRunOnboardingWizard.Margin = new Padding(0, 0, 8, 8);
+            btnRunOnboardingWizard.Click += delegate { ShowOnboardingOverlay(autoRun: false); };
+
             btnAbout = RegisterButton(Theme.CreateButton("О программе"));
             btnAbout.Width = 118;
             btnAbout.Margin = new Padding(0, 0, 8, 8);
@@ -164,6 +169,7 @@ namespace ZapretManager
             dirFlow.Controls.Add(btnOpenAppDir);
             dirFlow.Controls.Add(btnOpenDataDir);
             dirFlow.Controls.Add(btnOpenLogsDir);
+            dirFlow.Controls.Add(btnRunOnboardingWizard);
             dirFlow.Controls.Add(btnAbout);
             cardDirs.Controls.Add(dirFlow);
 

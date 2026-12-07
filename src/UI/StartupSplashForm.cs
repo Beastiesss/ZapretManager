@@ -1,0 +1,329 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace ZapretManager
+{
+    public sealed class StartupBootResult
+    {
+        public bool SelfUpdateChecked;
+        public GitHubReleaseInfo PreloadedSelfUpdate;
+        public string PreloadedCurrentReleaseNotes;
+        public List<ConflictItem> PreloadedConflicts;
+    }
+
+    public sealed class StartupSplashForm : Form
+    {
+        readonly StartupBootResult result = new StartupBootResult();
+        readonly System.Windows.Forms.Timer animTimer;
+        readonly Stopwatch clock = new Stopwatch();
+        readonly CancellationTokenSource cts = new CancellationTokenSource();
+        readonly Bitmap logoBmp;
+        readonly float dpiScale;
+
+        string targetLine = "init core/";
+        Color lineColor;
+        long lineStartMs;
+        double bootProgress = 0.08;
+        double smoothProgress = 0.08;
+        bool fadingOut;
+        long fadeStartMs;
+        bool bootStarted;
+
+        public StartupBootResult Result { get { return result; } }
+
+        public StartupSplashForm()
+        {
+            ThemePalette p = Theme.Current;
+            lineColor = p.TextSecondary;
+
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.CenterScreen;
+            ShowInTaskbar = false;
+            TopMost = true;
+            DoubleBuffered = true;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
+            try { Icon = AppIcons.GetAppIcon(); } catch { }
+
+            dpiScale = Theme.GetDpiFactor(this);
+            Func<int, int> sc = px => (int)Math.Round(px * dpiScale);
+            ClientSize = new Size(sc(420), sc(268));
+            BackColor = p.BgMain;
+
+            logoBmp = AppIcons.GetBrandBitmap(Math.Max(64, sc(76)));
+
+            animTimer = new System.Windows.Forms.Timer { Interval = 16 };
+            animTimer.Tick += OnAnimTick;
+
+            HandleCreated += delegate { Theme.ApplyTitleBar(this, p); };
+            Shown += delegate
+            {
+                if (bootStarted) return;
+                bootStarted = true;
+                clock.Start();
+                lineStartMs = 0;
+                animTimer.Start();
+                RunBootSequenceAsync();
+            };
+        }
+
+        void SetStep(string text, Color color, double targetProgress)
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            try
+            {
+                BeginInvoke((Action)delegate
+                {
+                    if (IsDisposed) return;
+                    targetLine = text ?? "";
+                    lineColor = color;
+                    lineStartMs = clock.ElapsedMilliseconds;
+                    bootProgress = Math.Max(bootProgress, Math.Min(1.0, targetProgress));
+                    Invalidate();
+                });
+            }
+            catch { }
+        }
+
+        async void RunBootSequenceAsync()
+        {
+            ThemePalette p = Theme.Current;
+            CancellationToken token = cts.Token;
+
+            try
+            {
+                SetStep("init core/", p.TextSecondary, 0.16);
+                await Task.Delay(300, token).ConfigureAwait(false);
+
+                bool autoUpd = Settings.GetBool("SelfAutoUpdate", true);
+                if (autoUpd)
+                {
+                    SetStep("check update zapretmanager/", p.TextSecondary, 0.34);
+                    long t0 = clock.ElapsedMilliseconds;
+                    using (CancellationTokenSource updCts = CancellationTokenSource.CreateLinkedTokenSource(token))
+                    {
+                        updCts.CancelAfter(3500);
+                        try
+                        {
+                            GitHubReleaseInfo rel = await SelfUpdater.CheckLatestAsync(updCts.Token).ConfigureAwait(false);
+                            result.SelfUpdateChecked = true;
+                            if (rel != null && !string.IsNullOrEmpty(rel.CleanVersion))
+                            {
+                                if (VersionManager.CompareVersions(rel.CleanVersion, SelfUpdater.CurrentVersion) == 0 && !string.IsNullOrWhiteSpace(rel.ReleaseNotes))
+                                    result.PreloadedCurrentReleaseNotes = rel.ReleaseNotes;
+                                if (VersionManager.IsNewerVersion(rel.CleanVersion, SelfUpdater.CurrentVersion))
+                                {
+                                    result.PreloadedSelfUpdate = rel;
+                                    long waitRem = Math.Max(0, 320 - (clock.ElapsedMilliseconds - t0));
+                                    if (waitRem > 0) await Task.Delay((int)waitRem, token).ConfigureAwait(false);
+                                    SetStep("update available: " + rel.TagName, p.Accent, 0.50);
+                                }
+                                else
+                                {
+                                    long waitRem = Math.Max(0, 320 - (clock.ElapsedMilliseconds - t0));
+                                    if (waitRem > 0) await Task.Delay((int)waitRem, token).ConfigureAwait(false);
+                                    SetStep("last version installed", p.Success, 0.50);
+                                }
+                            }
+                            else
+                            {
+                                SetStep("last version installed", p.Success, 0.50);
+                            }
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            if (token.IsCancellationRequested) throw;
+                            SetStep("update check skipped", p.TextMuted, 0.50);
+                        }
+                        catch
+                        {
+                            SetStep("update check skipped", p.TextMuted, 0.50);
+                        }
+                    }
+                    await Task.Delay(340, token).ConfigureAwait(false);
+                }
+
+                SetStep("check zapret core/", p.TextSecondary, 0.64);
+                bool hasVer = await Task.Run(() => Zapret.HasActiveVersion, token).ConfigureAwait(false);
+                string verLabel = Zapret.LocalVersion;
+                await Task.Delay(240, token).ConfigureAwait(false);
+                if (hasVer)
+                    SetStep("zapret v" + verLabel + " ready", p.Success, 0.72);
+                else
+                    SetStep("zapret core not configured", p.Warning, 0.72);
+                await Task.Delay(260, token).ConfigureAwait(false);
+
+                SetStep("check VPN", p.TextSecondary, 0.82);
+                List<ConflictItem> conflicts = await Task.Run(() => ConflictDetector.Scan(), token).ConfigureAwait(false);
+                result.PreloadedConflicts = conflicts;
+                await Task.Delay(220, token).ConfigureAwait(false);
+                if (conflicts.Count == 0)
+                    SetStep("no VPN conflicts", p.Success, 0.90);
+                else
+                    SetStep("VPN conflicts: " + conflicts.Count, p.Warning, 0.90);
+                await Task.Delay(260, token).ConfigureAwait(false);
+
+                await Task.Run(delegate
+                {
+                    PresetManager.GetAll();
+                    StrategyStats.Get(Settings.Get("LastStrategy", ""));
+                }, token).ConfigureAwait(false);
+
+                SetStep("Start", p.Accent, 1.0);
+                await Task.Delay(380, token).ConfigureAwait(false);
+
+                BeginCloseFade();
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch
+            {
+                BeginCloseFade();
+            }
+        }
+
+        void BeginCloseFade()
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            try
+            {
+                BeginInvoke((Action)delegate
+                {
+                    if (IsDisposed || fadingOut) return;
+                    fadingOut = true;
+                    fadeStartMs = clock.ElapsedMilliseconds;
+                });
+            }
+            catch { }
+        }
+
+        void OnAnimTick(object sender, EventArgs e)
+        {
+            if (IsDisposed) return;
+
+            smoothProgress += (bootProgress - smoothProgress) * 0.18;
+            if (fadingOut)
+            {
+                double t = Math.Min(1.0, (clock.ElapsedMilliseconds - fadeStartMs) / 220.0);
+                Opacity = Math.Max(0.0, 1.0 - t * t);
+                if (t >= 1.0)
+                {
+                    animTimer.Stop();
+                    DialogResult = DialogResult.OK;
+                    Close();
+                    return;
+                }
+            }
+            Invalidate();
+        }
+
+        static GraphicsPath RoundedRect(RectangleF r, float radius)
+        {
+            GraphicsPath p = new GraphicsPath();
+            float d = radius * 2f;
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            ThemePalette p = Theme.Current;
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.Clear(p.BgMain);
+
+            Func<int, int> sc = px => (int)Math.Round(px * dpiScale);
+            int w = ClientSize.Width;
+            int h = ClientSize.Height;
+            long nowMs = clock.ElapsedMilliseconds;
+
+            int haloSize = sc(128);
+            Rectangle haloRect = new Rectangle((w - haloSize) / 2, sc(24), haloSize, haloSize);
+            using (GraphicsPath gp = new GraphicsPath())
+            {
+                gp.AddEllipse(haloRect);
+                using (PathGradientBrush pgb = new PathGradientBrush(gp))
+                {
+                    double pulse = 0.5 + 0.5 * Math.Sin(nowMs * 0.005);
+                    int alpha = (int)Math.Round((p.IsDark ? 34 : 24) + pulse * 22);
+                    pgb.CenterColor = Color.FromArgb(alpha, p.Accent);
+                    pgb.SurroundColors = new[] { Color.FromArgb(0, p.Accent) };
+                    g.FillEllipse(pgb, haloRect);
+                }
+            }
+
+            if (logoBmp != null)
+            {
+                int logoSz = sc(76);
+                Rectangle logoRect = new Rectangle((w - logoSz) / 2, sc(50), logoSz, logoSz);
+                g.DrawImage(logoBmp, logoRect);
+            }
+
+            using (Font fTitle = new Font("Segoe UI Semibold", 13.5f))
+                TextRenderer.DrawText(g, "Zapret Manager", fTitle,
+                    new Rectangle(sc(20), sc(136), w - sc(40), sc(28)), p.TextPrimary,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+
+            using (Font fVer = new Font("Segoe UI", 8.6f))
+                TextRenderer.DrawText(g, "v" + SelfUpdater.CurrentVersion, fVer,
+                    new Rectangle(sc(20), sc(164), w - sc(40), sc(18)), p.TextMuted,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+
+            long lineElapsed = Math.Max(0, nowMs - lineStartMs);
+            int charsVisible = Math.Min(targetLine.Length, Math.Max(1, (int)(lineElapsed / 18)));
+            string typed = targetLine.Substring(0, charsVisible);
+            bool showCursor = (nowMs / 360) % 2 == 0;
+            string cliDisplay = "> " + typed + (showCursor ? "_" : " ");
+
+            double transitionT = Math.Min(1.0, lineElapsed / 160.0);
+            int slideY = (int)Math.Round((1.0 - transitionT) * sc(6));
+            Color animColor = UiAnim.LerpColor(p.BgMain, lineColor, (float)Math.Max(0.25, transitionT));
+
+            Rectangle cliRect = new Rectangle(sc(24), sc(200) + slideY, w - sc(48), sc(28));
+            using (Font fCli = new Font("Consolas", 9.6f, FontStyle.Bold))
+                TextRenderer.DrawText(g, cliDisplay, fCli, cliRect, animColor,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+
+            int barH = Math.Max(2, sc(3));
+            using (SolidBrush trackBr = new SolidBrush(p.IsDark ? Color.FromArgb(30, 35, 48) : Color.FromArgb(224, 230, 240)))
+                g.FillRectangle(trackBr, 0, h - barH, w, barH);
+            int barW = Math.Max(0, Math.Min(w, (int)Math.Round(w * smoothProgress)));
+            if (barW > 0)
+            {
+                using (SolidBrush barBr = new SolidBrush(p.Accent))
+                    g.FillRectangle(barBr, 0, h - barH, barW, barH);
+            }
+
+            using (GraphicsPath borderPath = RoundedRect(new RectangleF(0.5f, 0.5f, w - 1f, h - 1f), 10f * dpiScale))
+            using (Pen borderPen = new Pen(p.Border, Math.Max(1f, dpiScale)))
+                g.DrawPath(borderPen, borderPath);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                cts.Cancel();
+                cts.Dispose();
+                if (animTimer != null)
+                {
+                    animTimer.Stop();
+                    animTimer.Dispose();
+                }
+                if (logoBmp != null) logoBmp.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+    }
+}
