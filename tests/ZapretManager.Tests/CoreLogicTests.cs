@@ -379,8 +379,8 @@ namespace ZapretManager.Tests
             AssertTrue(formatted.Contains("• Voice UDP test"), "Converts dash bullet to dot bullet");
             AssertTrue(formatted.Contains("• Item 2"), "Converts asterisk bullet to dot bullet");
 
-            AssertTrue(WhatsNewDialog.BuiltInReleaseNotes.Contains("Масштабное обновление"), "BuiltInReleaseNotes contains heading");
-            AssertTrue(WhatsNewDialog.BuiltInReleaseNotes.Contains("DiscordMedia"), "BuiltInReleaseNotes contains DiscordMedia");
+            AssertTrue(WhatsNewDialog.BuiltInReleaseNotes.Contains("Что нового в 2.4.0"), "BuiltInReleaseNotes contains heading");
+            AssertTrue(WhatsNewDialog.BuiltInReleaseNotes.Contains("Portable"), "BuiltInReleaseNotes mentions Portable");
             string formattedBuiltIn = UpdateDropdownPopup.FormatReleaseNotes(WhatsNewDialog.BuiltInReleaseNotes);
             AssertTrue(formattedBuiltIn.Contains("• "), "BuiltInReleaseNotes formats bullets");
             AssertTrue(!formattedBuiltIn.Contains("##"), "BuiltInReleaseNotes strips ##");
