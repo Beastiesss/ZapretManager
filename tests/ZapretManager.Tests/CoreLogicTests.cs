@@ -33,6 +33,7 @@ namespace ZapretManager.Tests
             Run("Theme.ScaleDpi computes exact PerMonitorV2 factors and rejects invalid DPI", TestDpiScalingMath);
             Run("Zapret.PathContainsCyrillic detects Russian and non-ASCII paths accurately", TestPathCyrillicDetection);
             Run("PresetManager persists, sorts, and formats bypass presets accurately", TestPresetManagerPersistenceAndFormatting);
+            Run("OnboardingEngine prefetch alternates disjoint port blocks cleanly", TestOnboardingPrefetchAlternatingSlots);
 
             Console.WriteLine();
             Console.WriteLine(string.Format("TOTAL: {0} passed, {1} failed", passed, failed));
@@ -756,6 +757,17 @@ namespace ZapretManager.Tests
             {
                 try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true); } catch { }
             }
+        }
+
+        static void TestOnboardingPrefetchAlternatingSlots()
+        {
+            AssertEqual(OnboardingEngine.SecondaryPortStart, OnboardingEngine.NextAlternatingPortStart(OnboardingEngine.PrimaryPortStart), "58200 alternates to 58300");
+            AssertEqual(OnboardingEngine.PrimaryPortStart, OnboardingEngine.NextAlternatingPortStart(OnboardingEngine.SecondaryPortStart), "58300 alternates back to 58200");
+
+            var r1 = NetworkProbe.FindFreePortRange(100, OnboardingEngine.PrimaryPortStart, 16, 0);
+            var r2 = NetworkProbe.FindFreePortRange(100, OnboardingEngine.SecondaryPortStart, 16, r1.Start);
+            AssertTrue(r1.Start > 0 && r2.Start > 0, "both allocated ranges are positive");
+            AssertTrue(r1.End < r2.Start || r2.End < r1.Start, "alternating port blocks must be strictly disjoint");
         }
     }
 }

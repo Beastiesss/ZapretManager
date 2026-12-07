@@ -640,11 +640,8 @@ namespace ZapretManager
             if (r.Target.Name == "DiscordVoiceUDP" || r.Target.Name == "DiscordMediaWS")
                 return r.HttpMs >= 0 ? (r.HttpMs + " мс") : "нет";
             if (r.Target.PingOnly)
-                return r.PingOk ? (r.PingMs + " / — мс") : "нет";
-            string icmp = r.PingOk ? r.PingMs.ToString() : "—";
-            string http = r.HttpOk ? r.HttpMs.ToString() : "нет";
-            if (!r.PingOk && !r.HttpOk) return "нет";
-            return icmp + " / " + http + (r.HttpOk ? " мс" : "");
+                return r.PingOk ? (r.PingMs + " мс") : "нет";
+            return r.HttpOk ? (r.HttpMs + " мс") : "нет";
         }
 
         void OnProbeListMouseMove(object sender, MouseEventArgs e)
@@ -702,8 +699,7 @@ namespace ZapretManager
                 }
                 else
                 {
-                    sb.Append("• Ping: ICMP ").Append(pr.PingOk ? (pr.PingMs + " мс") : "нет")
-                      .Append(" / HTTPS ").Append(pr.HttpOk ? (pr.HttpMs + " мс") : "нет");
+                    sb.Append("• HTTPS: ").Append(pr.HttpOk ? (pr.HttpMs + " мс") : "нет ответа");
                 }
 
                 if (!string.IsNullOrEmpty(pr.Detail))

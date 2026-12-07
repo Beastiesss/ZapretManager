@@ -1162,14 +1162,31 @@ namespace ZapretManager
 
             int fullFound = 0;
             int partialFound = 0;
+            PrefetchedStrategyProcess nextPrefetch = null;
 
             try
             {
+                int minFree = Math.Max(16, keyTargets.Count * 2);
+                if (strategies.Count > 0)
+                    nextPrefetch = OnboardingEngine.StartPrefetch(strategies[0], minFree, 0, OnboardingEngine.PrimaryPortStart);
+
                 for (int i = 0; i < strategies.Count; i++)
                 {
                     token.ThrowIfCancellationRequested();
                     string strat = strategies[i];
                     int idx = i;
+
+                    PrefetchedStrategyProcess currentPrefetch = nextPrefetch;
+                    nextPrefetch = null;
+                    int currentPortStart = currentPrefetch != null
+                        ? currentPrefetch.PortStart
+                        : (slot.Start > 0 ? slot.Start : OnboardingEngine.PrimaryPortStart);
+
+                    if (idx + 1 < strategies.Count)
+                    {
+                        int nextPreferred = OnboardingEngine.NextAlternatingPortStart(currentPortStart);
+                        nextPrefetch = OnboardingEngine.StartPrefetch(strategies[idx + 1], minFree, currentPortStart, nextPreferred);
+                    }
 
                     BeginInvoke((Action)delegate
                     {
@@ -1179,7 +1196,22 @@ namespace ZapretManager
                     });
 
                     BeginTerminalBlock(string.Format("[scan {0}/{1}] {2}", idx + 1, strategies.Count, strat), LogKind.Head);
-                    StrategyScanOutcome scan = await OnboardingEngine.ScanSingleStrategyAsync(strat, keyTargets, slot, token, onLog).ConfigureAwait(false);
+                    StrategyScanOutcome scan;
+                    try
+                    {
+                        scan = await OnboardingEngine.ScanSingleStrategyAsync(
+                            strat,
+                            keyTargets,
+                            slot,
+                            token,
+                            onLog,
+                            prefetched: currentPrefetch,
+                            timeoutMs: 3000).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        if (currentPrefetch != null) currentPrefetch.Dispose();
+                    }
                     scans.Add(scan);
 
                     if (scan.IsFullEffective) fullFound++;
@@ -1343,6 +1375,7 @@ namespace ZapretManager
             }
             finally
             {
+                if (nextPrefetch != null) { nextPrefetch.Dispose(); nextPrefetch = null; }
                 Zapret.KillAllIsolatedTestProcesses();
                 if (workCts != null) { workCts.Dispose(); workCts = null; }
             }

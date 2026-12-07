@@ -175,33 +175,33 @@ namespace ZapretManager
                 catch { }
             }
 
-            string pingError = null;
-            using (Ping ping = new Ping())
-            {
-                try
-                {
-                    PingReply reply = resolvedIp != null
-                        ? await ping.SendPingAsync(resolvedIp, 2500).ConfigureAwait(false)
-                        : await ping.SendPingAsync(host, 2500).ConfigureAwait(false);
-                    item.PingOk = reply.Status == IPStatus.Success;
-                    if (item.PingOk)
-                    {
-                        item.PingMs = reply.RoundtripTime;
-                        if (string.IsNullOrEmpty(item.Ip) && reply.Address != null)
-                            item.Ip = reply.Address.ToString();
-                    }
-                    else
-                    {
-                        pingError = reply.Status.ToString();
-                    }
-                }
-                catch (PingException) { pingError = "ICMP недоступен"; }
-                catch (SocketException) { pingError = "ICMP недоступен"; }
-                catch (Exception ex) { pingError = Shortest(ex); }
-            }
-
             if (target.PingOnly)
             {
+                string pingError = null;
+                using (Ping ping = new Ping())
+                {
+                    try
+                    {
+                        PingReply reply = resolvedIp != null
+                            ? await ping.SendPingAsync(resolvedIp, 2500).ConfigureAwait(false)
+                            : await ping.SendPingAsync(host, 2500).ConfigureAwait(false);
+                        item.PingOk = reply.Status == IPStatus.Success;
+                        if (item.PingOk)
+                        {
+                            item.PingMs = reply.RoundtripTime;
+                            if (string.IsNullOrEmpty(item.Ip) && reply.Address != null)
+                                item.Ip = reply.Address.ToString();
+                        }
+                        else
+                        {
+                            pingError = reply.Status.ToString();
+                        }
+                    }
+                    catch (PingException) { pingError = "ICMP недоступен"; }
+                    catch (SocketException) { pingError = "ICMP недоступен"; }
+                    catch (Exception ex) { pingError = Shortest(ex); }
+                }
+
                 if (!item.PingOk && !string.IsNullOrEmpty(pingError))
                     item.Detail = pingError;
                 return item;
@@ -222,9 +222,10 @@ namespace ZapretManager
                     {
                         int totalRead = 0;
                         bool timedOutDuringRead = false;
+                        int readMs = Math.Min(4500, Math.Max(1500, (int)client.Timeout.TotalMilliseconds));
                         using (CancellationTokenSource readCts = CancellationTokenSource.CreateLinkedTokenSource(token))
                         {
-                            readCts.CancelAfter(4500);
+                            readCts.CancelAfter(readMs);
                             try
                             {
                                 using (Stream stream = await resp.Content.ReadAsStreamAsync(readCts.Token).ConfigureAwait(false))
@@ -247,7 +248,7 @@ namespace ZapretManager
                         if (totalRead >= 32768)
                         {
                             item.HttpOk = true;
-                            item.Detail = string.Format("Видео OK ({0} КБ){1}", totalRead / 1024, item.PingOk ? "" : " (ICMP закрыт)");
+                            item.Detail = string.Format("Видео OK ({0} КБ)", totalRead / 1024);
                         }
                         else
                         {
@@ -272,9 +273,7 @@ namespace ZapretManager
                         string baseText = (isTechnical && code >= 400)
                             ? ("Доступен (" + techKind + " " + code + ")")
                             : ("HTTP " + code);
-                        item.Detail = item.PingOk
-                            ? baseText
-                            : baseText + " (ICMP закрыт)";
+                        item.Detail = baseText;
                     }
                     else
                     {
@@ -412,7 +411,12 @@ namespace ZapretManager
         }
 
         public static async Task<List<ProbeResult>> QuickIsolatedAsync(
-            IList<ProbeTarget> targets, int portStart, int portEnd, CancellationToken token)
+            IList<ProbeTarget> targets,
+            int portStart,
+            int portEnd,
+            CancellationToken token,
+            int timeoutMs = 5000,
+            Action<ProbeResult> onTargetDone = null)
         {
             List<ProbeResult> results = new List<ProbeResult>();
             HashSet<int> busySnapshot = GetBusyTcpPorts();
@@ -486,7 +490,7 @@ namespace ZapretManager
 
                 using (HttpClient client = new HttpClient(handler))
                 {
-                    client.Timeout = TimeSpan.FromSeconds(5);
+                    client.Timeout = TimeSpan.FromMilliseconds(Math.Max(1000, timeoutMs));
                     client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) ZapretManager");
                     List<Task<ProbeResult>> tasks = new List<Task<ProbeResult>>(targets.Count);
                     foreach (ProbeTarget t in targets)
@@ -494,9 +498,15 @@ namespace ZapretManager
                         ProbeTarget target = t;
                         tasks.Add(Task.Run(async () =>
                         {
-                            try { return await RunOne(target, client, token).ConfigureAwait(false); }
-                            catch (OperationCanceledException) { return new ProbeResult { Target = target, Detail = "Отменено" }; }
-                            catch (Exception ex) { return new ProbeResult { Target = target, Detail = ex.Message }; }
+                            ProbeResult pr;
+                            try { pr = await RunOne(target, client, token).ConfigureAwait(false); }
+                            catch (OperationCanceledException) { pr = new ProbeResult { Target = target, Detail = "Отменено" }; }
+                            catch (Exception ex) { pr = new ProbeResult { Target = target, Detail = ex.Message }; }
+                            if (onTargetDone != null && !token.IsCancellationRequested)
+                            {
+                                try { onTargetDone(pr); } catch { }
+                            }
+                            return pr;
                         }, token));
                     }
                     try

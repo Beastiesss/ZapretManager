@@ -29,10 +29,74 @@ namespace ZapretManager
         public bool IsPartialEffective { get { return FailedState == null && (DiscordOk || YouTubeOk); } }
     }
 
+    public sealed class PrefetchedStrategyProcess : IDisposable
+    {
+        public string Strategy { get; private set; }
+        public int PortStart { get; private set; }
+        public int PortEnd { get; private set; }
+        public long StartedAtMs { get; private set; }
+        public Process Process { get; private set; }
+        public string LaunchError { get; private set; }
+
+        public PrefetchedStrategyProcess(string strategy, int portStart, int portEnd, Process process, long startedAtMs, string launchError = null)
+        {
+            Strategy = strategy;
+            PortStart = portStart;
+            PortEnd = portEnd;
+            Process = process;
+            StartedAtMs = startedAtMs;
+            LaunchError = launchError;
+        }
+
+        public Process DetachProcess()
+        {
+            Process p = Process;
+            Process = null;
+            return p;
+        }
+
+        public void Dispose()
+        {
+            if (Process != null)
+            {
+                Zapret.UnregisterAndKillIsolatedTestProcess(Process);
+                Process = null;
+            }
+        }
+    }
+
     public static class OnboardingEngine
     {
         const int BlockSize = 100;
         const int DefaultStart = 58200;
+        const int WarmupMs = 580;
+        public const int PrimaryPortStart = 58200;
+        public const int SecondaryPortStart = 58300;
+
+        public static int NextAlternatingPortStart(int currentStart)
+        {
+            return currentStart == PrimaryPortStart ? SecondaryPortStart : PrimaryPortStart;
+        }
+
+        public static PrefetchedStrategyProcess StartPrefetch(string strategy, int minFreePorts, int excludePortStart, int preferredPortStart)
+        {
+            if (string.IsNullOrEmpty(strategy)) return null;
+            try
+            {
+                var range = NetworkProbe.FindFreePortRange(BlockSize, preferredPortStart, minFreePorts, excludeStart: excludePortStart);
+                Process proc = Zapret.StartIsolatedTestProcess(strategy, range.Start, range.End);
+                if (proc == null) return null;
+                return new PrefetchedStrategyProcess(strategy, range.Start, range.End, proc, Environment.TickCount64);
+            }
+            catch (IsolatedPortExhaustedException)
+            {
+                return null;
+            }
+            catch
+            {
+                return null;
+            }
+        }
 
         public static List<ProbeTarget> BuildKeyTargets()
         {
@@ -69,6 +133,23 @@ namespace ZapretManager
         {
             if (onLog != null && !string.IsNullOrEmpty(message))
                 onLog(message, kind);
+        }
+
+        static void EmitTargetProbeLog(Action<string, LogKind> onLog, ProbeResult r)
+        {
+            if (onLog == null || r == null || r.Target == null) return;
+            string kindTag = r.Target.PingOnly ? "PING" : "HTTP";
+            if (IsReachable(r))
+            {
+                long m = GetPingMs(r);
+                string msLabel = m >= 0 ? string.Format("{0} ms", m) : "OK";
+                EmitLog(onLog, string.Format("  [{0}] {1,-22} OK   {2}", kindTag, r.Target.Name, msLabel), LogKind.Ok);
+            }
+            else
+            {
+                string err = string.IsNullOrEmpty(r.Detail) ? "timeout/blocked" : r.Detail;
+                EmitLog(onLog, string.Format("  [{0}] {1,-22} FAIL {2}", kindTag, r.Target.Name, err), LogKind.Warn);
+            }
         }
 
         static List<string> BuildServerPings(IList<ProbeResult> results)
@@ -110,7 +191,9 @@ namespace ZapretManager
             IList<ProbeTarget> keyTargets,
             OnboardingPortSlot slot,
             CancellationToken token,
-            Action<string, LogKind> onLog = null)
+            Action<string, LogKind> onLog = null,
+            PrefetchedStrategyProcess prefetched = null,
+            int timeoutMs = 3000)
         {
             int minFree = Math.Max(16, keyTargets.Count * 2);
             const int MaxAttempts = 3;
@@ -118,27 +201,78 @@ namespace ZapretManager
             for (int attempt = 0; attempt < MaxAttempts; attempt++)
             {
                 token.ThrowIfCancellationRequested();
-                EnsurePortSlot(slot, minFree, attempt == 0 ? 0 : slot.Start);
-                EmitLog(onLog, string.Format("  bind ports {0}-{1} -> start \"{2}\"", slot.Start, slot.End, strategy), LogKind.Info);
 
                 Process proc = null;
                 try
                 {
-                    proc = Zapret.StartIsolatedTestProcess(strategy, slot.Start, slot.End);
+                    if (attempt == 0 && prefetched != null && string.Equals(prefetched.Strategy, strategy, StringComparison.OrdinalIgnoreCase))
+                    {
+                        Process detached = prefetched.DetachProcess();
+                        if (detached != null)
+                        {
+                            if (!detached.HasExited)
+                            {
+                                slot.Start = prefetched.PortStart;
+                                slot.End = prefetched.PortEnd;
+                                long elapsed = Math.Max(0, Environment.TickCount64 - prefetched.StartedAtMs);
+                                int remain = Math.Max(0, WarmupMs - (int)elapsed);
+                                if (remain > 0)
+                                {
+                                    EmitLog(onLog, string.Format("  bind ports {0}-{1} -> warmup \"{2}\" ({3} ms)...", slot.Start, slot.End, strategy, remain), LogKind.Info);
+                                    proc = detached;
+                                    await Task.Delay(remain, token).ConfigureAwait(false);
+                                }
+                                else
+                                {
+                                    proc = detached;
+                                }
+
+                                if (proc.HasExited)
+                                {
+                                    Zapret.UnregisterAndKillIsolatedTestProcess(proc);
+                                    proc = null;
+                                }
+                                else
+                                {
+                                    EmitLog(onLog, string.Format("  prewarmed {0}-{1} -> probing {2} targets...", slot.Start, slot.End, keyTargets.Count), LogKind.Info);
+                                }
+                            }
+                            else
+                            {
+                                Zapret.UnregisterAndKillIsolatedTestProcess(detached);
+                            }
+                        }
+                    }
+
                     if (proc == null)
                     {
-                        EmitLog(onLog, "  winws launch failed (process null)", LogKind.Err);
-                        return new StrategyScanOutcome { Strategy = strategy, TotalCount = keyTargets.Count, FailedState = "не запустился" };
+                        EnsurePortSlot(slot, minFree, attempt == 0 ? 0 : slot.Start);
+                        EmitLog(onLog, string.Format("  bind ports {0}-{1} -> start \"{2}\"", slot.Start, slot.End, strategy), LogKind.Info);
+
+                        proc = Zapret.StartIsolatedTestProcess(strategy, slot.Start, slot.End);
+                        if (proc == null)
+                        {
+                            EmitLog(onLog, "  winws launch failed (process null)", LogKind.Err);
+                            return new StrategyScanOutcome { Strategy = strategy, TotalCount = keyTargets.Count, FailedState = "не запустился" };
+                        }
+
+                        await Task.Delay(WarmupMs, token).ConfigureAwait(false);
+                        if (proc.HasExited)
+                        {
+                            EmitLog(onLog, "  winws exited prematurely during warmup", LogKind.Err);
+                            return new StrategyScanOutcome { Strategy = strategy, TotalCount = keyTargets.Count, FailedState = "ошибка запуска" };
+                        }
+
+                        EmitLog(onLog, string.Format("  winws ready -> probing {0} targets...", keyTargets.Count), LogKind.Info);
                     }
 
-                    await Task.Delay(580, token).ConfigureAwait(false);
-                    if (proc.HasExited)
-                    {
-                        EmitLog(onLog, "  winws exited prematurely during warmup", LogKind.Err);
-                        return new StrategyScanOutcome { Strategy = strategy, TotalCount = keyTargets.Count, FailedState = "ошибка запуска" };
-                    }
-
-                    List<ProbeResult> res = await NetworkProbe.QuickIsolatedAsync(keyTargets, slot.Start, slot.End, token).ConfigureAwait(false);
+                    List<ProbeResult> res = await NetworkProbe.QuickIsolatedAsync(
+                        keyTargets,
+                        slot.Start,
+                        slot.End,
+                        token,
+                        timeoutMs: timeoutMs,
+                        onTargetDone: r => EmitTargetProbeLog(onLog, r)).ConfigureAwait(false);
 
                     int ok = 0;
                     int dcOk = 0, dcTot = 0;
@@ -151,7 +285,6 @@ namespace ZapretManager
                     {
                         if (r == null || r.Target == null) continue;
                         bool good = IsReachable(r);
-                        string kindTag = r.Target.PingOnly ? "PING" : "HTTP";
                         string grp = r.Target.Group ?? "";
                         if (grp.StartsWith("Discord", StringComparison.OrdinalIgnoreCase))
                         {
@@ -173,13 +306,6 @@ namespace ZapretManager
                             ok++;
                             long m = GetPingMs(r);
                             if (m >= 0) { sumMs += m; msCount++; }
-                            string msLabel = m >= 0 ? string.Format("{0} ms", m) : "OK";
-                            EmitLog(onLog, string.Format("  [{0}] {1,-22} OK   {2}", kindTag, r.Target.Name, msLabel), LogKind.Ok);
-                        }
-                        else
-                        {
-                            string err = string.IsNullOrEmpty(r.Detail) ? "timeout/blocked" : r.Detail;
-                            EmitLog(onLog, string.Format("  [{0}] {1,-22} FAIL {2}", kindTag, r.Target.Name, err), LogKind.Warn);
                         }
                     }
 
