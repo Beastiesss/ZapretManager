@@ -1,6 +1,8 @@
 using System;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
@@ -81,6 +83,128 @@ namespace ZapretManager
         {
             int dpi = deviceDpi > 0 ? deviceDpi : 96;
             return (int)Math.Round(logicalPx * (dpi / 96f));
+        }
+
+        public static Bitmap CaptureBlurredClientBackdrop(Form owner)
+        {
+            if (owner == null || owner.IsDisposed || !owner.IsHandleCreated) return null;
+            Size clientSz = owner.ClientSize;
+            if (clientSz.Width < 10 || clientSz.Height < 10) return null;
+
+            try
+            {
+                owner.Update();
+                Rectangle winBounds = owner.Bounds;
+                if (winBounds.Width < 10 || winBounds.Height < 10) return null;
+
+                Point clientOrigin = owner.PointToScreen(Point.Empty);
+                int offsetX = Math.Max(0, clientOrigin.X - winBounds.Left);
+                int offsetY = Math.Max(0, clientOrigin.Y - winBounds.Top);
+
+                using (Bitmap fullWin = new Bitmap(winBounds.Width, winBounds.Height, PixelFormat.Format24bppRgb))
+                {
+                    using (Graphics gf = Graphics.FromImage(fullWin))
+                        gf.Clear(Current.BgMain);
+                    owner.DrawToBitmap(fullWin, new Rectangle(0, 0, winBounds.Width, winBounds.Height));
+
+                    using (Bitmap raw = new Bitmap(clientSz.Width, clientSz.Height, PixelFormat.Format24bppRgb))
+                    {
+                        using (Graphics gr = Graphics.FromImage(raw))
+                        {
+                            gr.Clear(Current.BgMain);
+                            Rectangle srcRect = new Rectangle(offsetX, offsetY, clientSz.Width, clientSz.Height);
+                            gr.DrawImage(fullWin, new Rectangle(0, 0, clientSz.Width, clientSz.Height), srcRect, GraphicsUnit.Pixel);
+                        }
+
+                        int w1 = Math.Max(24, clientSz.Width / 3);
+                        int h1 = Math.Max(24, clientSz.Height / 3);
+                        int w2 = Math.Max(12, clientSz.Width / 7);
+                        int h2 = Math.Max(12, clientSz.Height / 7);
+
+                        using (Bitmap pass1 = new Bitmap(w1, h1, PixelFormat.Format24bppRgb))
+                        using (Bitmap pass2 = new Bitmap(w2, h2, PixelFormat.Format24bppRgb))
+                        using (Bitmap pass3 = new Bitmap(w1, h1, PixelFormat.Format24bppRgb))
+                        {
+                            using (Graphics g1 = Graphics.FromImage(pass1))
+                            {
+                                g1.InterpolationMode = InterpolationMode.HighQualityBilinear;
+                                g1.DrawImage(raw, 0, 0, w1, h1);
+                            }
+                            using (Graphics g2 = Graphics.FromImage(pass2))
+                            {
+                                g2.InterpolationMode = InterpolationMode.HighQualityBilinear;
+                                g2.DrawImage(pass1, 0, 0, w2, h2);
+                            }
+                            using (Graphics g3 = Graphics.FromImage(pass3))
+                            {
+                                g3.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                                g3.DrawImage(pass2, 0, 0, w1, h1);
+                            }
+
+                            Bitmap blurred = new Bitmap(clientSz.Width, clientSz.Height, PixelFormat.Format24bppRgb);
+                            using (Graphics gb = Graphics.FromImage(blurred))
+                            {
+                                gb.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                                gb.DrawImage(pass3, 0, 0, clientSz.Width, clientSz.Height);
+                            }
+                            return blurred;
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        public static void AttachFadeIn(Form form, int durationMs = 170, Action onFinished = null)
+        {
+            if (form == null || form.IsDisposed) return;
+            form.Opacity = 0.0;
+            bool started = false;
+            System.Windows.Forms.Timer t = null;
+            Stopwatch sw = new Stopwatch();
+            double dur = Math.Max(60.0, durationMs);
+
+            form.Shown += delegate
+            {
+                if (started || form.IsDisposed) return;
+                started = true;
+                form.Opacity = 0.0;
+                sw.Restart();
+                t = new System.Windows.Forms.Timer { Interval = 16 };
+                t.Tick += delegate
+                {
+                    if (form.IsDisposed)
+                    {
+                        t.Stop();
+                        t.Dispose();
+                        return;
+                    }
+                    double u = Math.Min(1.0, sw.Elapsed.TotalMilliseconds / dur);
+                    double inv = 1.0 - u;
+                    form.Opacity = 1.0 - inv * inv * inv;
+                    if (u >= 1.0)
+                    {
+                        form.Opacity = 1.0;
+                        t.Stop();
+                        t.Dispose();
+                        t = null;
+                        if (onFinished != null) onFinished();
+                    }
+                };
+                t.Start();
+            };
+
+            form.Disposed += delegate
+            {
+                if (t != null)
+                {
+                    try { t.Stop(); t.Dispose(); } catch { }
+                    t = null;
+                }
+            };
         }
 
         public static readonly ThemePalette Dark = new ThemePalette

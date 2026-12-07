@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -28,18 +29,37 @@ namespace ZapretManager
         bool closing;
         bool closeHovered;
         int currentStep = 1;
+        float stepperVisualPos = 1f;
 
         TextBox txtDataDir;
         Panel pnlCyrillicBox;
         Label lblCyrillicMsg;
         Button btnFixAscii;
-        Label lblZapretState;
-        CheckBox chkDownloadZapret;
-        ProgressBar pbStep1Download;
-        Label lblStep1Progress;
         Button btnStep1Skip;
         Button btnStep1Next;
-        bool step1Busy;
+
+        Label lblStep2Status;
+        ProgressBar pbStep2;
+        Label lblStep2Prog;
+        Button btnStep2Download;
+        Button btnStep2ImportArchive;
+        Button btnStep2ImportFolder;
+        Button btnStep2Back;
+        Button btnStep2Next;
+        Button btnStep2Skip;
+        bool step2Busy;
+
+        Label lblStep3Status;
+        Panel pnlStep3Box;
+        ListBox lstStep3Conflicts;
+        Label lblStep3Clean;
+        Button btnStep3Unload;
+        Button btnStep3Rescan;
+        Button btnStep3Back;
+        Button btnStep3Next;
+        Button btnStep3Skip;
+        bool step3Scanning;
+        readonly List<ConflictItem> step3Conflicts = new List<ConflictItem>();
 
         AnimatedStrategyListPanel liveList;
         Label lblLiveStatus;
@@ -60,6 +80,7 @@ namespace ZapretManager
         public bool PresetsChanged { get; private set; }
         public bool DataDirChanged { get; private set; }
         public BypassPreset AppliedPreset { get; private set; }
+        public List<ConflictItem> ScannedConflicts { get; private set; }
 
         int S(int px) { return (int)Math.Round(px * dpiScale); }
 
@@ -78,8 +99,8 @@ namespace ZapretManager
             Point origin = ownerForm.PointToScreen(Point.Empty);
             Size clientSz = ownerForm.ClientSize;
             Bounds = new Rectangle(origin, clientSz);
-            blurredBackdrop = CaptureBlurredBackdrop(origin, clientSz);
-            logoBmp = AppIcons.GetBrandBitmap(Math.Max(32, S(36)));
+            blurredBackdrop = Theme.CaptureBlurredClientBackdrop(ownerForm);
+            logoBmp = AppIcons.GetBrandBitmap(Math.Max(32, S(34)));
 
             int cw = Math.Min(S(710), Math.Max(S(520), clientSz.Width - S(28)));
             int ch = Math.Min(S(540), Math.Max(S(410), clientSz.Height - S(28)));
@@ -91,8 +112,8 @@ namespace ZapretManager
 
             contentHost = new Panel
             {
-                Location = new Point(cardRect.Left + S(22), cardRect.Top + S(80)),
-                Size = new Size(Math.Max(S(240), cardRect.Width - S(44)), Math.Max(S(160), cardRect.Height - S(96))),
+                Location = new Point(cardRect.Left + S(22), cardRect.Top + S(82)),
+                Size = new Size(Math.Max(S(240), cardRect.Width - S(44)), Math.Max(S(160), cardRect.Height - S(98))),
                 BackColor = Theme.Current.BgMain
             };
             Controls.Add(contentHost);
@@ -102,7 +123,7 @@ namespace ZapretManager
 
             KeyDown += delegate(object s, KeyEventArgs e)
             {
-                if (e.KeyCode == Keys.Escape && currentStep != 3 && !step1Busy && !testRunning && !finishApplying)
+                if (e.KeyCode == Keys.Escape && currentStep != 5 && !step2Busy && !testRunning && !finishApplying)
                     SkipToFinish();
             };
             MouseMove += OnOverlayMouseMove;
@@ -120,54 +141,28 @@ namespace ZapretManager
             };
         }
 
-        static Bitmap CaptureBlurredBackdrop(Point screenOrigin, Size size)
-        {
-            if (size.Width < 10 || size.Height < 10) return null;
-            try
-            {
-                using (Bitmap raw = new Bitmap(size.Width, size.Height, PixelFormat.Format24bppRgb))
-                {
-                    using (Graphics g = Graphics.FromImage(raw))
-                        g.CopyFromScreen(screenOrigin, Point.Empty, size);
-
-                    int smallW = Math.Max(32, (int)(size.Width / 2.6));
-                    int smallH = Math.Max(32, (int)(size.Height / 2.6));
-                    using (Bitmap small = new Bitmap(smallW, smallH, PixelFormat.Format24bppRgb))
-                    {
-                        using (Graphics g1 = Graphics.FromImage(small))
-                        {
-                            g1.InterpolationMode = InterpolationMode.HighQualityBilinear;
-                            g1.DrawImage(raw, 0, 0, smallW, smallH);
-                        }
-
-                        Bitmap blurred = new Bitmap(size.Width, size.Height, PixelFormat.Format24bppRgb);
-                        using (Graphics gb = Graphics.FromImage(blurred))
-                        {
-                            gb.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                            gb.DrawImage(small, 0, 0, size.Width, size.Height);
-                            Color dim = Theme.Current.IsDark
-                                ? Color.FromArgb(84, 7, 10, 18)
-                                : Color.FromArgb(62, 15, 23, 42);
-                            using (SolidBrush br = new SolidBrush(dim))
-                                gb.FillRectangle(br, 0, 0, size.Width, size.Height);
-                        }
-                        return blurred;
-                    }
-                }
-            }
-            catch
-            {
-                return null;
-            }
-        }
-
         void OnOverlayAnimTick(object sender, EventArgs e)
         {
             if (IsDisposed) return;
 
+            bool keepRunning = false;
+
+            float stepDiff = currentStep - stepperVisualPos;
+            if (Math.Abs(stepDiff) > 0.008f)
+            {
+                stepperVisualPos += stepDiff * 0.22f;
+                Invalidate(new Rectangle(cardRect.Left, cardRect.Top, cardRect.Width, S(76)));
+                keepRunning = true;
+            }
+            else if (stepperVisualPos != currentStep)
+            {
+                stepperVisualPos = currentStep;
+                Invalidate(new Rectangle(cardRect.Left, cardRect.Top, cardRect.Width, S(76)));
+            }
+
             if (opening && !closing)
             {
-                double t = Math.Min(1.0, overlayClock.Elapsed.TotalMilliseconds / 240.0);
+                double t = Math.Min(1.0, overlayClock.Elapsed.TotalMilliseconds / 260.0);
                 double inv = 1.0 - t;
                 fadeProgress = (float)(1.0 - inv * inv * inv);
                 Opacity = fadeProgress;
@@ -175,12 +170,15 @@ namespace ZapretManager
                 {
                     opening = false;
                     Opacity = 1.0;
-                    overlayAnimTimer.Stop();
+                }
+                else
+                {
+                    keepRunning = true;
                 }
             }
             else if (closing)
             {
-                double t = Math.Min(1.0, overlayClock.Elapsed.TotalMilliseconds / 360.0);
+                double t = Math.Min(1.0, overlayClock.Elapsed.TotalMilliseconds / 380.0);
                 double inv = 1.0 - t;
                 double ease = inv * inv * inv;
                 Opacity = Math.Max(0.0, ease);
@@ -190,8 +188,19 @@ namespace ZapretManager
                     overlayAnimTimer.Stop();
                     DialogResult = DialogResult.OK;
                     Close();
+                    return;
                 }
+                keepRunning = true;
             }
+
+            if (!keepRunning)
+                overlayAnimTimer.Stop();
+        }
+
+        void EnsureAnimTimerRunning()
+        {
+            if (!IsDisposed && !overlayAnimTimer.Enabled)
+                overlayAnimTimer.Start();
         }
 
         void BeginFadeOutAndClose()
@@ -200,13 +209,13 @@ namespace ZapretManager
             closing = true;
             opening = false;
             overlayClock.Restart();
-            if (!overlayAnimTimer.Enabled) overlayAnimTimer.Start();
+            EnsureAnimTimerRunning();
         }
 
         void OnOverlayMouseMove(object sender, MouseEventArgs e)
         {
-            if (closing || currentStep == 3) return;
-            bool nextClose = closeBtnRect.Contains(e.Location) && !step1Busy && !testRunning && !finishApplying;
+            if (closing || currentStep == 5) return;
+            bool nextClose = closeBtnRect.Contains(e.Location) && !step2Busy && !testRunning && !finishApplying;
             if (nextClose != closeHovered)
             {
                 closeHovered = nextClose;
@@ -217,10 +226,26 @@ namespace ZapretManager
 
         void OnOverlayMouseClick(object sender, MouseEventArgs e)
         {
-            if (e.Button != MouseButtons.Left || closing || currentStep == 3) return;
-            if (step1Busy || testRunning || finishApplying) return;
+            if (e.Button != MouseButtons.Left || closing || currentStep == 5) return;
+            if (step2Busy || testRunning || finishApplying) return;
             if (closeBtnRect.Contains(e.Location))
                 SkipToFinish();
+        }
+
+        Bitmap CaptureContentHostSnapshot()
+        {
+            if (contentHost.Controls.Count == 0 || contentHost.ClientSize.Width < 10 || contentHost.ClientSize.Height < 10)
+                return null;
+            try
+            {
+                Bitmap bmp = new Bitmap(contentHost.ClientSize.Width, contentHost.ClientSize.Height, PixelFormat.Format24bppRgb);
+                contentHost.DrawToBitmap(bmp, new Rectangle(0, 0, bmp.Width, bmp.Height));
+                return bmp;
+            }
+            catch
+            {
+                return null;
+            }
         }
 
         void ClearContentHost()
@@ -233,233 +258,196 @@ namespace ZapretManager
             }
         }
 
-        void SetStep(int step)
+        void TransitionToStep(int step, Action buildContent, bool animateCrossfade = true)
         {
+            Bitmap snap = (animateCrossfade && IsHandleCreated && contentHost.Visible) ? CaptureContentHostSnapshot() : null;
             currentStep = step;
-            Invalidate();
+            EnsureAnimTimerRunning();
+            Invalidate(new Rectangle(cardRect.Left, cardRect.Top, cardRect.Width, S(76)));
+
+            contentHost.SuspendLayout();
+            try
+            {
+                ClearContentHost();
+                buildContent();
+                if (snap != null)
+                {
+                    StepCrossfadePanel fader = new StepCrossfadePanel(snap, S(12));
+                    contentHost.Controls.Add(fader);
+                    fader.BringToFront();
+                    fader.StartFade();
+                }
+            }
+            finally
+            {
+                contentHost.ResumeLayout(true);
+            }
         }
 
-        void ShowStep1Path()
+        void ShowStep1Path(bool animate = false)
         {
-            ClearContentHost();
-            SetStep(1);
-            ThemePalette p = Theme.Current;
-            int w = contentHost.ClientSize.Width;
-            int h = contentHost.ClientSize.Height;
-
-            Label lblHead = new Label
+            TransitionToStep(1, delegate
             {
-                Text = "Папка установки Zapret и хранения настроек",
-                Font = new Font("Segoe UI Semibold", 11.2f),
-                ForeColor = p.TextPrimary,
-                Location = new Point(0, S(2)),
-                Size = new Size(w, S(26))
-            };
+                ThemePalette p = Theme.Current;
+                int w = contentHost.ClientSize.Width;
+                int h = contentHost.ClientSize.Height;
 
-            Label lblDesc = new Label
-            {
-                Text = "Здесь будут храниться скачанные с GitHub сборки Zapret (Flowseal), конфиги, статистика стратегий и готовые пресеты. По умолчанию используется папка пользователя (LocalAppData).",
-                Font = new Font("Segoe UI", 8.8f),
-                ForeColor = p.TextSecondary,
-                Location = new Point(0, S(30)),
-                Size = new Size(w, S(38))
-            };
-
-            Panel pathCard = Theme.CreateCard(12);
-            pathCard.Location = new Point(0, S(76));
-            pathCard.Size = new Size(w, S(72));
-            pathCard.BackColor = p.BgCard;
-
-            Label lblPathCap = new Label
-            {
-                Text = "Активная папка данных:",
-                Font = new Font("Segoe UI Semibold", 8.8f),
-                ForeColor = p.TextPrimary,
-                Location = new Point(S(12), S(10)),
-                AutoSize = true
-            };
-
-            Button btnBrowse = Theme.CreateButton("Обзор…");
-            btnBrowse.Size = new Size(S(96), S(28));
-            btnBrowse.Location = new Point(w - S(108), S(32));
-
-            txtDataDir = new TextBox
-            {
-                Location = new Point(S(12), S(34)),
-                Size = new Size(Math.Max(S(160), btnBrowse.Left - S(22)), S(24)),
-                Font = new Font("Consolas", 9.0f),
-                BackColor = p.BgInput,
-                ForeColor = p.TextPrimary,
-                BorderStyle = BorderStyle.FixedSingle,
-                Text = Zapret.ManagerDataDir.TrimEnd('\\')
-            };
-
-            btnBrowse.Click += delegate
-            {
-                using (FolderBrowserDialog fbd = new FolderBrowserDialog())
+                Label lblHead = new Label
                 {
-                    fbd.Description = "Выберите папку для хранения Zapret и настроек (рекомендуется путь без кириллицы)";
-                    fbd.UseDescriptionForTitle = true;
-                    if (!string.IsNullOrWhiteSpace(txtDataDir.Text) && System.IO.Directory.Exists(txtDataDir.Text.Trim()))
-                        fbd.SelectedPath = txtDataDir.Text.Trim();
-                    if (fbd.ShowDialog(this) == DialogResult.OK && !string.IsNullOrWhiteSpace(fbd.SelectedPath))
-                        txtDataDir.Text = fbd.SelectedPath.Trim();
-                }
-            };
+                    Text = "Папка установки Zapret и хранения настроек",
+                    Font = new Font("Segoe UI Semibold", 11.2f),
+                    ForeColor = p.TextPrimary,
+                    Location = new Point(0, S(4)),
+                    Size = new Size(w, S(26))
+                };
 
-            pathCard.Controls.Add(lblPathCap);
-            pathCard.Controls.Add(txtDataDir);
-            pathCard.Controls.Add(btnBrowse);
-
-            pnlCyrillicBox = new Panel
-            {
-                Location = new Point(0, S(158)),
-                Size = new Size(w, S(84)),
-                BackColor = p.BgCard
-            };
-            pnlCyrillicBox.Paint += delegate(object s, PaintEventArgs e)
-            {
-                bool bad = Zapret.PathContainsCyrillic(txtDataDir.Text);
-                Color barCol = bad ? p.Warning : p.Success;
-                using (SolidBrush br = new SolidBrush(barCol))
-                    e.Graphics.FillRectangle(br, 0, 0, Math.Max(3, S(4)), pnlCyrillicBox.Height);
-                using (Pen pen = new Pen(bad ? Color.FromArgb(140, p.Warning) : p.Border, 1f))
-                    e.Graphics.DrawRectangle(pen, 0, 0, pnlCyrillicBox.Width - 1, pnlCyrillicBox.Height - 1);
-            };
-
-            lblCyrillicMsg = new Label
-            {
-                Location = new Point(S(14), S(10)),
-                Size = new Size(w - S(26), S(36)),
-                Font = new Font("Segoe UI", 8.6f),
-                BackColor = Color.Transparent
-            };
-
-            btnFixAscii = Theme.CreateButton("Выбрать путь без кириллицы (C:\\ProgramData\\ZapretManager)");
-            btnFixAscii.Size = new Size(Math.Min(w - S(28), S(400)), S(28));
-            btnFixAscii.Location = new Point(S(14), S(48));
-            btnFixAscii.Font = new Font("Segoe UI Semibold", 8.4f);
-            btnFixAscii.Click += delegate
-            {
-                txtDataDir.Text = Zapret.RecommendedAsciiDataDir.TrimEnd('\\');
-            };
-
-            pnlCyrillicBox.Controls.Add(lblCyrillicMsg);
-            pnlCyrillicBox.Controls.Add(btnFixAscii);
-
-            Action updatePathWarning = delegate
-            {
-                bool bad = Zapret.PathContainsCyrillic(txtDataDir.Text);
-                if (bad)
+                Label lblDesc = new Label
                 {
-                    lblCyrillicMsg.Text = "В пути найдена кириллица — драйвер WinDivert и служба Windows могут работать нестабильно. Рекомендуется путь без кириллицы (пример: C:\\Program Files\\ZapretManager или C:\\ProgramData\\ZapretManager).";
-                    lblCyrillicMsg.ForeColor = p.Warning;
-                    lblCyrillicMsg.Height = S(36);
-                    pnlCyrillicBox.Height = S(84);
-                    btnFixAscii.Visible = true;
-                }
-                else
+                    Text = "Выберите папку, где будут храниться скачанные сборки Flowseal/zapret, конфиги, статистика стратегий и готовые пресеты. По умолчанию используется LocalAppData.",
+                    Font = new Font("Segoe UI", 8.9f),
+                    ForeColor = p.TextSecondary,
+                    Location = new Point(0, S(34)),
+                    Size = new Size(w, S(40))
+                };
+
+                Panel pathCard = Theme.CreateCard(12);
+                pathCard.Location = new Point(0, S(86));
+                pathCard.Size = new Size(w, S(78));
+                pathCard.BackColor = p.BgCard;
+
+                Label lblPathCap = new Label
                 {
-                    lblCyrillicMsg.Text = "✓ Путь без кириллицы — полностью совместим с WinDivert и службой Windows.";
-                    lblCyrillicMsg.ForeColor = p.Success;
-                    lblCyrillicMsg.Height = S(26);
-                    pnlCyrillicBox.Height = S(46);
-                    btnFixAscii.Visible = false;
-                }
-                pnlCyrillicBox.Invalidate();
-            };
+                    Text = "Активная папка данных:",
+                    Font = new Font("Segoe UI Semibold", 8.9f),
+                    ForeColor = p.TextPrimary,
+                    Location = new Point(S(14), S(12)),
+                    AutoSize = true
+                };
 
-            Panel zapretCard = Theme.CreateCard(12);
-            zapretCard.Location = new Point(0, S(252));
-            zapretCard.Size = new Size(w, S(86));
-            zapretCard.BackColor = p.BgCard;
+                Button btnBrowse = Theme.CreateButton("Обзор…");
+                btnBrowse.Size = new Size(S(102), S(28));
+                btnBrowse.Location = new Point(w - S(116), S(36));
 
-            bool hasZap = Zapret.HasActiveVersion;
-            lblZapretState = new Label
-            {
-                Text = hasZap
-                    ? ("✓ Версия Zapret обнаружена: v" + Zapret.LocalVersion)
-                    : "Версия Flowseal/zapret-discord-youtube пока не установлена в рабочую папку.",
-                Font = new Font("Segoe UI Semibold", 9.0f),
-                ForeColor = hasZap ? p.Success : p.TextPrimary,
-                Location = new Point(S(12), S(10)),
-                Size = new Size(w - S(24), S(22))
-            };
-            zapretCard.Controls.Add(lblZapretState);
+                txtDataDir = new TextBox
+                {
+                    Location = new Point(S(14), S(38)),
+                    Size = new Size(Math.Max(S(160), btnBrowse.Left - S(26)), S(24)),
+                    Font = new Font("Consolas", 9.1f),
+                    BackColor = p.BgInput,
+                    ForeColor = p.TextPrimary,
+                    BorderStyle = BorderStyle.FixedSingle,
+                    Text = Zapret.ManagerDataDir.TrimEnd('\\')
+                };
 
-            chkDownloadZapret = new CheckBox
-            {
-                Text = "Скачать актуальный релиз Flowseal с GitHub в выбранную папку автоматически",
-                Checked = !hasZap,
-                Visible = !hasZap,
-                ForeColor = p.TextSecondary,
-                BackColor = Color.Transparent,
-                Location = new Point(S(12), S(36)),
-                Size = new Size(w - S(24), S(22)),
-                Font = new Font("Segoe UI", 8.6f)
-            };
-            zapretCard.Controls.Add(chkDownloadZapret);
+                btnBrowse.Click += delegate
+                {
+                    using (FolderBrowserDialog fbd = new FolderBrowserDialog())
+                    {
+                        fbd.Description = "Выберите папку для хранения Zapret и настроек (рекомендуется путь без кириллицы)";
+                        fbd.UseDescriptionForTitle = true;
+                        if (!string.IsNullOrWhiteSpace(txtDataDir.Text) && Directory.Exists(txtDataDir.Text.Trim()))
+                            fbd.SelectedPath = txtDataDir.Text.Trim();
+                        if (fbd.ShowDialog(this) == DialogResult.OK && !string.IsNullOrWhiteSpace(fbd.SelectedPath))
+                            txtDataDir.Text = fbd.SelectedPath.Trim();
+                    }
+                };
 
-            pbStep1Download = new ProgressBar
-            {
-                Location = new Point(S(12), S(38)),
-                Size = new Size(w - S(24), S(16)),
-                Style = ProgressBarStyle.Continuous,
-                Visible = false
-            };
-            lblStep1Progress = new Label
-            {
-                Location = new Point(S(12), S(58)),
-                Size = new Size(w - S(24), S(18)),
-                Font = new Font("Segoe UI", 8.2f),
-                ForeColor = p.TextSecondary,
-                Text = "",
-                Visible = false
-            };
-            zapretCard.Controls.Add(pbStep1Download);
-            zapretCard.Controls.Add(lblStep1Progress);
+                pathCard.Controls.Add(lblPathCap);
+                pathCard.Controls.Add(txtDataDir);
+                pathCard.Controls.Add(btnBrowse);
 
-            Action syncLayout = delegate
-            {
+                pnlCyrillicBox = new Panel
+                {
+                    Location = new Point(0, S(178)),
+                    Size = new Size(w, S(94)),
+                    BackColor = p.BgCard
+                };
+                pnlCyrillicBox.Paint += delegate(object s, PaintEventArgs e)
+                {
+                    bool bad = Zapret.PathContainsCyrillic(txtDataDir.Text);
+                    Color barCol = bad ? p.Warning : p.Success;
+                    using (SolidBrush br = new SolidBrush(barCol))
+                        e.Graphics.FillRectangle(br, 0, 0, Math.Max(3, S(4)), pnlCyrillicBox.Height);
+                    using (Pen pen = new Pen(bad ? Color.FromArgb(145, p.Warning) : p.Border, 1f))
+                        e.Graphics.DrawRectangle(pen, 0, 0, pnlCyrillicBox.Width - 1, pnlCyrillicBox.Height - 1);
+                };
+
+                lblCyrillicMsg = new Label
+                {
+                    Location = new Point(S(14), S(12)),
+                    Size = new Size(w - S(28), S(38)),
+                    Font = new Font("Segoe UI", 8.8f),
+                    BackColor = Color.Transparent
+                };
+
+                btnFixAscii = Theme.CreateButton("Выбрать путь без кириллицы (C:\\ProgramData\\ZapretManager)");
+                btnFixAscii.Size = new Size(Math.Min(w - S(28), S(416)), S(28));
+                btnFixAscii.Location = new Point(S(14), S(54));
+                btnFixAscii.Font = new Font("Segoe UI Semibold", 8.4f);
+                btnFixAscii.Click += delegate
+                {
+                    txtDataDir.Text = Zapret.RecommendedAsciiDataDir.TrimEnd('\\');
+                };
+
+                pnlCyrillicBox.Controls.Add(lblCyrillicMsg);
+                pnlCyrillicBox.Controls.Add(btnFixAscii);
+
+                Action updatePathWarning = delegate
+                {
+                    bool bad = Zapret.PathContainsCyrillic(txtDataDir.Text);
+                    if (bad)
+                    {
+                        lblCyrillicMsg.Text = "В пути найдена кириллица — драйвер WinDivert и служба Windows могут работать нестабильно. Рекомендуется выбрать путь без кириллицы (пример: C:\\Program Files\\ZapretManager или C:\\ProgramData\\ZapretManager).";
+                        lblCyrillicMsg.ForeColor = p.Warning;
+                        lblCyrillicMsg.Height = S(38);
+                        pnlCyrillicBox.Height = S(94);
+                        btnFixAscii.Visible = true;
+                    }
+                    else
+                    {
+                        lblCyrillicMsg.Text = "✓ Путь без кириллицы — полностью совместим с WinDivert и службой Windows.";
+                        lblCyrillicMsg.ForeColor = p.Success;
+                        lblCyrillicMsg.Height = S(26);
+                        pnlCyrillicBox.Height = S(50);
+                        btnFixAscii.Visible = false;
+                    }
+                    pnlCyrillicBox.Invalidate();
+                };
+                txtDataDir.TextChanged += delegate { updatePathWarning(); };
                 updatePathWarning();
-                zapretCard.Top = pnlCyrillicBox.Bottom + S(10);
-            };
-            txtDataDir.TextChanged += delegate { syncLayout(); };
-            syncLayout();
 
-            int footY = h - S(60);
-            btnStep1Skip = Theme.CreateButton("Пропустить");
-            btnStep1Skip.Size = new Size(S(126), S(34));
-            btnStep1Skip.Location = new Point(0, footY);
-            btnStep1Skip.Click += delegate { SkipToFinish(); };
+                int footY = h - S(60);
+                btnStep1Skip = Theme.CreateButton("Пропустить");
+                btnStep1Skip.Size = new Size(S(126), S(34));
+                btnStep1Skip.Location = new Point(0, footY);
+                btnStep1Skip.Click += delegate { SkipToFinish(); };
 
-            Label lblSkipHint = new Label
-            {
-                Text = "Можно пропустить, если уже знаете, как работать с программой",
-                Font = new Font("Segoe UI", 8.0f),
-                ForeColor = p.TextMuted,
-                Location = new Point(0, footY + S(38)),
-                Size = new Size(Math.Max(S(240), w - S(160)), S(18))
-            };
+                Label lblSkipHint = new Label
+                {
+                    Text = "Можно пропустить, если уже знаете, как работать с программой",
+                    Font = new Font("Segoe UI", 8.0f),
+                    ForeColor = p.TextMuted,
+                    Location = new Point(0, footY + S(38)),
+                    Size = new Size(Math.Max(S(240), w - S(160)), S(18))
+                };
 
-            btnStep1Next = Theme.CreateButton("Далее  →", primary: true);
-            btnStep1Next.Size = new Size(S(144), S(34));
-            btnStep1Next.Location = new Point(w - S(144), footY);
-            btnStep1Next.Click += delegate { OnStep1NextClickedAsync(); };
+                btnStep1Next = Theme.CreateButton("Далее  →", primary: true);
+                btnStep1Next.Size = new Size(S(144), S(34));
+                btnStep1Next.Location = new Point(w - S(144), footY);
+                btnStep1Next.Click += delegate { OnStep1NextClicked(); };
 
-            contentHost.Controls.Add(lblHead);
-            contentHost.Controls.Add(lblDesc);
-            contentHost.Controls.Add(pathCard);
-            contentHost.Controls.Add(pnlCyrillicBox);
-            contentHost.Controls.Add(zapretCard);
-            contentHost.Controls.Add(btnStep1Skip);
-            contentHost.Controls.Add(lblSkipHint);
-            contentHost.Controls.Add(btnStep1Next);
+                contentHost.Controls.Add(lblHead);
+                contentHost.Controls.Add(lblDesc);
+                contentHost.Controls.Add(pathCard);
+                contentHost.Controls.Add(pnlCyrillicBox);
+                contentHost.Controls.Add(btnStep1Skip);
+                contentHost.Controls.Add(lblSkipHint);
+                contentHost.Controls.Add(btnStep1Next);
+            }, animateCrossfade: animate);
         }
 
-        async void OnStep1NextClickedAsync()
+        void OnStep1NextClicked()
         {
-            if (step1Busy) return;
             string entered = (txtDataDir.Text ?? "").Trim();
             string current = Zapret.ManagerDataDir.TrimEnd('\\');
             if (!string.Equals(entered.TrimEnd('\\'), current, StringComparison.OrdinalIgnoreCase))
@@ -472,234 +460,637 @@ namespace ZapretManager
                 }
                 DataDirChanged = true;
             }
+            ShowStep2InstallZapret();
+        }
 
-            if (!Zapret.HasActiveVersion && chkDownloadZapret != null && chkDownloadZapret.Checked)
+        void RefreshStep2StatusUi()
+        {
+            if (lblStep2Status == null || lblStep2Status.IsDisposed) return;
+            ThemePalette p = Theme.Current;
+            bool hasVer = Zapret.HasActiveVersion;
+            if (hasVer)
             {
-                step1Busy = true;
-                txtDataDir.Enabled = false;
-                btnFixAscii.Enabled = false;
-                btnStep1Skip.Enabled = false;
-                btnStep1Next.Enabled = false;
-                chkDownloadZapret.Visible = false;
-                pbStep1Download.Value = 0;
-                pbStep1Download.Visible = true;
-                lblStep1Progress.Text = "Запрос последнего релиза с GitHub…";
-                lblStep1Progress.Visible = true;
+                lblStep2Status.Text = "✓ Установлена и активна версия: zapret v" + Zapret.LocalVersion + "\r\nПуть: " + Zapret.Root.TrimEnd('\\');
+                lblStep2Status.ForeColor = p.Success;
+                btnStep2Download.Text = "Обновить / скачать последнюю с GitHub";
+            }
+            else
+            {
+                lblStep2Status.Text = "Версия Zapret ещё не установлена в выбранную папку.\r\nСкачайте официальный релиз Flowseal с GitHub или импортируйте готовый архив / папку.";
+                lblStep2Status.ForeColor = p.Warning;
+                btnStep2Download.Text = "Скачать актуальный Flowseal с GitHub";
+            }
+        }
 
-                workCts = new CancellationTokenSource();
+        void SetStep2Busy(bool busy, string initialStatus = "")
+        {
+            step2Busy = busy;
+            btnStep2Download.Enabled = !busy;
+            btnStep2ImportArchive.Enabled = !busy;
+            btnStep2ImportFolder.Enabled = !busy;
+            btnStep2Back.Enabled = !busy;
+            btnStep2Next.Enabled = !busy;
+            btnStep2Skip.Enabled = !busy;
+            pbStep2.Visible = busy;
+            pbStep2.Value = 0;
+            lblStep2Prog.Visible = busy;
+            lblStep2Prog.Text = initialStatus;
+            Invalidate(new Rectangle(cardRect.Left, cardRect.Top, cardRect.Width, S(76)));
+        }
+
+        void ShowStep2InstallZapret()
+        {
+            TransitionToStep(2, delegate
+            {
+                ThemePalette p = Theme.Current;
+                int w = contentHost.ClientSize.Width;
+                int h = contentHost.ClientSize.Height;
+
+                Label lblHead = new Label
+                {
+                    Text = "Установка или импорт Zapret (Flowseal)",
+                    Font = new Font("Segoe UI Semibold", 11.2f),
+                    ForeColor = p.TextPrimary,
+                    Location = new Point(0, S(4)),
+                    Size = new Size(w, S(26))
+                };
+
+                Label lblDesc = new Label
+                {
+                    Text = "Программа не содержит встроенных бинарников zapret. Установите актуальную сборку Flowseal в пару кликов или подключите уже скачанную:",
+                    Font = new Font("Segoe UI", 8.9f),
+                    ForeColor = p.TextSecondary,
+                    Location = new Point(0, S(34)),
+                    Size = new Size(w, S(38))
+                };
+
+                Panel statusCard = Theme.CreateCard(12);
+                statusCard.Location = new Point(0, S(80));
+                statusCard.Size = new Size(w, S(68));
+                statusCard.BackColor = p.BgCard;
+
+                lblStep2Status = new Label
+                {
+                    Location = new Point(S(14), S(10)),
+                    Size = new Size(w - S(28), S(48)),
+                    Font = new Font("Segoe UI Semibold", 8.9f),
+                    AutoEllipsis = true
+                };
+                statusCard.Controls.Add(lblStep2Status);
+
+                Panel actionsCard = Theme.CreateCard(12);
+                actionsCard.Location = new Point(0, S(158));
+                actionsCard.Size = new Size(w, S(148));
+                actionsCard.BackColor = p.BgCard;
+
+                btnStep2Download = Theme.CreateButton("Скачать актуальный Flowseal с GitHub", primary: !Zapret.HasActiveVersion);
+                btnStep2Download.Location = new Point(S(14), S(14));
+                btnStep2Download.Size = new Size(w - S(28), S(36));
+                btnStep2Download.Click += delegate { RunStep2DownloadAsync(); };
+
+                int halfW = (w - S(38)) / 2;
+                btnStep2ImportArchive = Theme.CreateButton("Импорт архива (.zip / .rar / .7z)");
+                btnStep2ImportArchive.Location = new Point(S(14), S(60));
+                btnStep2ImportArchive.Size = new Size(halfW, S(32));
+                btnStep2ImportArchive.Click += delegate { RunStep2ImportArchiveAsync(); };
+
+                btnStep2ImportFolder = Theme.CreateButton("Импорт из распакованной папки");
+                btnStep2ImportFolder.Location = new Point(S(24) + halfW, S(60));
+                btnStep2ImportFolder.Size = new Size(w - S(14) - (S(24) + halfW), S(32));
+                btnStep2ImportFolder.Click += delegate { RunStep2ImportFolderAsync(); };
+
+                pbStep2 = new ProgressBar
+                {
+                    Location = new Point(S(14), S(104)),
+                    Size = new Size(w - S(28), S(14)),
+                    Style = ProgressBarStyle.Continuous,
+                    Visible = false
+                };
+                lblStep2Prog = new Label
+                {
+                    Location = new Point(S(14), S(122)),
+                    Size = new Size(w - S(28), S(18)),
+                    Font = new Font("Segoe UI", 8.2f),
+                    ForeColor = p.TextSecondary,
+                    Visible = false
+                };
+
+                actionsCard.Controls.Add(btnStep2Download);
+                actionsCard.Controls.Add(btnStep2ImportArchive);
+                actionsCard.Controls.Add(btnStep2ImportFolder);
+                actionsCard.Controls.Add(pbStep2);
+                actionsCard.Controls.Add(lblStep2Prog);
+
+                RefreshStep2StatusUi();
+
+                int footY = h - S(60);
+                btnStep2Skip = Theme.CreateButton("Пропустить");
+                btnStep2Skip.Size = new Size(S(126), S(34));
+                btnStep2Skip.Location = new Point(0, footY);
+                btnStep2Skip.Click += delegate { SkipToFinish(); };
+
+                Label lblSkipHint = new Label
+                {
+                    Text = "Можно пропустить, если уже знаете, как работать с программой",
+                    Font = new Font("Segoe UI", 8.0f),
+                    ForeColor = p.TextMuted,
+                    Location = new Point(0, footY + S(38)),
+                    Size = new Size(Math.Max(S(240), w - S(270)), S(18))
+                };
+
+                btnStep2Back = Theme.CreateButton("← Назад");
+                btnStep2Back.Size = new Size(S(104), S(34));
+                btnStep2Back.Location = new Point(w - S(258), footY);
+                btnStep2Back.Click += delegate { ShowStep1Path(animate: true); };
+
+                btnStep2Next = Theme.CreateButton("Далее  →", primary: true);
+                btnStep2Next.Size = new Size(S(144), S(34));
+                btnStep2Next.Location = new Point(w - S(144), footY);
+                btnStep2Next.Click += delegate { ShowStep3Conflicts(); };
+
+                contentHost.Controls.Add(lblHead);
+                contentHost.Controls.Add(lblDesc);
+                contentHost.Controls.Add(statusCard);
+                contentHost.Controls.Add(actionsCard);
+                contentHost.Controls.Add(btnStep2Skip);
+                contentHost.Controls.Add(lblSkipHint);
+                contentHost.Controls.Add(btnStep2Back);
+                contentHost.Controls.Add(btnStep2Next);
+            });
+        }
+
+        async void RunStep2DownloadAsync()
+        {
+            if (step2Busy) return;
+            SetStep2Busy(true, "Запрос последнего релиза с GitHub…");
+            workCts = new CancellationTokenSource();
+            try
+            {
+                Progress<int> prog = new Progress<int>(pct =>
+                {
+                    if (!IsDisposed && !pbStep2.IsDisposed)
+                        pbStep2.Value = Math.Max(0, Math.Min(100, pct));
+                });
+                Action<string> statusCb = txt =>
+                {
+                    if (IsDisposed || !IsHandleCreated) return;
+                    BeginInvoke((Action)delegate
+                    {
+                        if (!IsDisposed && !lblStep2Prog.IsDisposed)
+                            lblStep2Prog.Text = txt;
+                    });
+                };
+                await VersionManager.DownloadAndInstallLatestAsync(prog, statusCb, workCts.Token);
+                DataDirChanged = true;
+                SetStep2Busy(false);
+                RefreshStep2StatusUi();
+            }
+            catch (Exception ex)
+            {
+                if (!IsDisposed)
+                {
+                    SetStep2Busy(false);
+                    lblStep2Status.Text = "Ошибка загрузки с GitHub: " + ex.Message;
+                    lblStep2Status.ForeColor = Theme.Current.Danger;
+                }
+            }
+            finally
+            {
+                if (workCts != null) { workCts.Dispose(); workCts = null; }
+            }
+        }
+
+        async void RunStep2ImportArchiveAsync()
+        {
+            if (step2Busy) return;
+            using (OpenFileDialog d = new OpenFileDialog
+            {
+                Title = "Выберите архив Flowseal/zapret-discord-youtube",
+                Filter = "Архивы (*.zip;*.rar;*.7z)|*.zip;*.rar;*.7z|Все файлы (*.*)|*.*"
+            })
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                string file = d.FileName;
+                SetStep2Busy(true, "Распаковка архива…");
+                pbStep2.Style = ProgressBarStyle.Marquee;
                 try
                 {
-                    Progress<int> prog = new Progress<int>(pct =>
+                    await Task.Run(delegate
                     {
-                        if (!IsDisposed && !pbStep1Download.IsDisposed)
-                            pbStep1Download.Value = Math.Max(0, Math.Min(100, pct));
-                    });
-                    Action<string> statusCb = txt =>
-                    {
-                        if (IsDisposed || !IsHandleCreated) return;
-                        BeginInvoke((Action)delegate
+                        ZapretVersionInfo v = VersionManager.ImportFromArchive(file, s =>
                         {
-                            if (!IsDisposed && !lblStep1Progress.IsDisposed)
-                                lblStep1Progress.Text = txt;
+                            if (!IsDisposed && IsHandleCreated)
+                                BeginInvoke((Action)delegate { if (!lblStep2Prog.IsDisposed) lblStep2Prog.Text = s; });
                         });
-                    };
-                    await VersionManager.DownloadAndInstallLatestAsync(prog, statusCb, workCts.Token);
+                        VersionManager.SelectVersion(v);
+                    });
                     DataDirChanged = true;
+                    pbStep2.Style = ProgressBarStyle.Continuous;
+                    SetStep2Busy(false);
+                    RefreshStep2StatusUi();
                 }
                 catch (Exception ex)
                 {
                     if (!IsDisposed)
                     {
-                        step1Busy = false;
-                        txtDataDir.Enabled = true;
-                        btnFixAscii.Enabled = true;
-                        btnStep1Skip.Enabled = true;
-                        btnStep1Next.Enabled = true;
-                        pbStep1Download.Visible = false;
-                        lblStep1Progress.Visible = false;
-                        chkDownloadZapret.Visible = true;
-                        lblZapretState.Text = "Ошибка загрузки Zapret: " + ex.Message;
-                        lblZapretState.ForeColor = Theme.Current.Warning;
+                        pbStep2.Style = ProgressBarStyle.Continuous;
+                        SetStep2Busy(false);
+                        lblStep2Status.Text = "Ошибка импорта архива: " + ex.Message;
+                        lblStep2Status.ForeColor = Theme.Current.Danger;
                     }
-                    return;
                 }
-                finally
-                {
-                    if (workCts != null) { workCts.Dispose(); workCts = null; }
-                }
-                step1Busy = false;
             }
-
-            if (!IsDisposed) ShowStep2Offer();
         }
 
-        void ShowStep2Offer()
+        async void RunStep2ImportFolderAsync()
         {
-            ClearContentHost();
-            SetStep(2);
-            ThemePalette p = Theme.Current;
-            int w = contentHost.ClientSize.Width;
-            int h = contentHost.ClientSize.Height;
-
-            Label lblHead = new Label
+            if (step2Busy) return;
+            using (FolderBrowserDialog d = new FolderBrowserDialog
             {
-                Text = "Автоматическая настройка стратегий и пресетов",
-                Font = new Font("Segoe UI Semibold", 11.2f),
-                ForeColor = p.TextPrimary,
-                Location = new Point(0, S(2)),
-                Size = new Size(w, S(26))
-            };
-
-            Label lblDesc = new Label
+                Description = "Выберите распакованную папку zapret-discord-youtube",
+                UseDescriptionForTitle = true
+            })
             {
-                Text = "Мастер может проверить все доступные конфиги и сразу подобрать рабочие пресеты для вашего провайдера без разрыва текущей сети:",
-                Font = new Font("Segoe UI", 8.9f),
-                ForeColor = p.TextSecondary,
-                Location = new Point(0, S(30)),
-                Size = new Size(w, S(36))
-            };
-
-            Panel infoCard = Theme.CreateCard(14);
-            infoCard.Location = new Point(0, S(76));
-            infoCard.Size = new Size(w, S(214));
-            infoCard.BackColor = p.BgCard;
-
-            Label lblBullets = new Label
-            {
-                Text =
-                    "1. Проверка стратегий на изолированных портах (Discord и загрузка видео YouTube).\r\n" +
-                    "    Неэффективные конфиги плавно скроются, останутся только рабочие.\r\n\r\n" +
-                    "2. Подбор параметров для каждой рабочей стратегии: IPSet-режим, YouTube WS\r\n" +
-                    "    и UDP Fake-пакеты с итоговой контрольной проверкой.\r\n\r\n" +
-                    "3. Готовые пресеты с отчётом «что с чем работает» появятся прямо в главном меню.\r\n\r\n" +
-                    "Совет: если сейчас зайти в любой голосовой канал Discord, программа проверит ещё и голос.",
-                Font = new Font("Segoe UI", 8.9f),
-                ForeColor = p.TextPrimary,
-                Location = new Point(S(14), S(12)),
-                Size = new Size(w - S(28), S(190))
-            };
-            infoCard.Controls.Add(lblBullets);
-
-            bool hasZap = Zapret.HasActiveVersion;
-            Label lblNoZap = new Label
-            {
-                Text = hasZap ? "" : "Версия Zapret не установлена — вернитесь на шаг 1 или настройте её позже во вкладке «Версии Zapret».",
-                Font = new Font("Segoe UI Semibold", 8.6f),
-                ForeColor = p.Warning,
-                Location = new Point(0, S(300)),
-                Size = new Size(w, S(34)),
-                Visible = !hasZap
-            };
-
-            int footY = h - S(60);
-            Button btnSkip = Theme.CreateButton("Пропустить");
-            btnSkip.Size = new Size(S(126), S(34));
-            btnSkip.Location = new Point(0, footY);
-            btnSkip.Click += delegate { SkipToFinish(); };
-
-            Label lblSkipHint = new Label
-            {
-                Text = "Можно пропустить, если уже знаете, как работать с программой",
-                Font = new Font("Segoe UI", 8.0f),
-                ForeColor = p.TextMuted,
-                Location = new Point(0, footY + S(38)),
-                Size = new Size(Math.Max(S(240), w - S(320)), S(18))
-            };
-
-            Button btnBack = Theme.CreateButton("← Назад");
-            btnBack.Size = new Size(S(102), S(34));
-            btnBack.Location = new Point(w - S(296), footY);
-            btnBack.Click += delegate { ShowStep1Path(); };
-
-            Button btnStartTest = Theme.CreateButton("Начать тестирование", primary: true);
-            btnStartTest.Size = new Size(S(184), S(34));
-            btnStartTest.Location = new Point(w - S(184), footY);
-            btnStartTest.Enabled = hasZap;
-            btnStartTest.Click += delegate { StartLiveOnboardingTest(); };
-
-            contentHost.Controls.Add(lblHead);
-            contentHost.Controls.Add(lblDesc);
-            contentHost.Controls.Add(infoCard);
-            contentHost.Controls.Add(lblNoZap);
-            contentHost.Controls.Add(btnSkip);
-            contentHost.Controls.Add(lblSkipHint);
-            contentHost.Controls.Add(btnBack);
-            contentHost.Controls.Add(btnStartTest);
+                if (d.ShowDialog(this) != DialogResult.OK || string.IsNullOrWhiteSpace(d.SelectedPath)) return;
+                string dir = d.SelectedPath;
+                SetStep2Busy(true, "Копирование и проверка папки Zapret…");
+                pbStep2.Style = ProgressBarStyle.Marquee;
+                try
+                {
+                    await Task.Run(delegate
+                    {
+                        ZapretVersionInfo v = VersionManager.ImportFromFolder(dir, copyToManaged: true);
+                        VersionManager.SelectVersion(v);
+                    });
+                    DataDirChanged = true;
+                    pbStep2.Style = ProgressBarStyle.Continuous;
+                    SetStep2Busy(false);
+                    RefreshStep2StatusUi();
+                }
+                catch (Exception ex)
+                {
+                    if (!IsDisposed)
+                    {
+                        pbStep2.Style = ProgressBarStyle.Continuous;
+                        SetStep2Busy(false);
+                        lblStep2Status.Text = "Ошибка импорта папки: " + ex.Message;
+                        lblStep2Status.ForeColor = Theme.Current.Danger;
+                    }
+                }
+            }
         }
 
-        void StartLiveOnboardingTest()
+        void ShowStep3Conflicts()
         {
-            ClearContentHost();
-            SetStep(2);
-            ThemePalette p = Theme.Current;
-            int w = contentHost.ClientSize.Width;
-            int h = contentHost.ClientSize.Height;
-
-            lblLiveStatus = new Label
+            TransitionToStep(3, delegate
             {
-                Text = "Подготовка к проверке стратегий…",
-                Font = new Font("Segoe UI Semibold", 9.6f),
-                ForeColor = p.TextPrimary,
-                Location = new Point(0, S(2)),
-                Size = new Size(w, S(24))
-            };
+                ThemePalette p = Theme.Current;
+                int w = contentHost.ClientSize.Width;
+                int h = contentHost.ClientSize.Height;
 
-            pbLive = new ProgressBar
+                Label lblHead = new Label
+                {
+                    Text = "Проверка конфликтов (VPN, прокси и другие обходы)",
+                    Font = new Font("Segoe UI Semibold", 11.2f),
+                    ForeColor = p.TextPrimary,
+                    Location = new Point(0, S(4)),
+                    Size = new Size(w, S(26))
+                };
+
+                Label lblDesc = new Label
+                {
+                    Text = "Перед проверкой стратегий важно убедиться, что сторонние VPN, прокси-клиенты или старые драйверы WinDivert не мешают тесту и не искажают результаты:",
+                    Font = new Font("Segoe UI", 8.9f),
+                    ForeColor = p.TextSecondary,
+                    Location = new Point(0, S(34)),
+                    Size = new Size(w, S(38))
+                };
+
+                lblStep3Status = new Label
+                {
+                    Text = "Сканирование процессов, служб и системного прокси…",
+                    Font = new Font("Segoe UI Semibold", 9.2f),
+                    ForeColor = p.TextSecondary,
+                    Location = new Point(0, S(80)),
+                    Size = new Size(w, S(22))
+                };
+
+                pnlStep3Box = Theme.CreateCard(12);
+                pnlStep3Box.Location = new Point(0, S(108));
+                pnlStep3Box.Size = new Size(w, Math.Max(S(120), h - S(218)));
+                pnlStep3Box.BackColor = p.BgCard;
+
+                lstStep3Conflicts = new ListBox
+                {
+                    Location = new Point(S(12), S(12)),
+                    Size = new Size(w - S(24), Math.Max(S(80), pnlStep3Box.Height - S(24))),
+                    BorderStyle = BorderStyle.FixedSingle,
+                    BackColor = p.BgInput,
+                    ForeColor = p.TextPrimary,
+                    Font = new Font("Segoe UI", 9.0f),
+                    Visible = false
+                };
+
+                lblStep3Clean = new Label
+                {
+                    Location = new Point(S(16), S(16)),
+                    Size = new Size(w - S(32), pnlStep3Box.Height - S(32)),
+                    Font = new Font("Segoe UI Semibold", 9.6f),
+                    ForeColor = p.TextMuted,
+                    Text = "Идёт проверка…",
+                    TextAlign = ContentAlignment.MiddleCenter
+                };
+
+                pnlStep3Box.Controls.Add(lstStep3Conflicts);
+                pnlStep3Box.Controls.Add(lblStep3Clean);
+
+                int actionY = pnlStep3Box.Bottom + S(8);
+                btnStep3Unload = Theme.CreateButton("Выгрузить конфликты", customAccent: Color.FromArgb(220, 38, 38));
+                btnStep3Unload.Size = new Size(S(184), S(30));
+                btnStep3Unload.Location = new Point(0, actionY);
+                btnStep3Unload.Visible = false;
+                btnStep3Unload.Click += delegate { RunStep3UnloadConflictsAsync(); };
+
+                btnStep3Rescan = Theme.CreateButton("Проверить снова");
+                btnStep3Rescan.Size = new Size(S(150), S(30));
+                btnStep3Rescan.Location = new Point(S(194), actionY);
+                btnStep3Rescan.Enabled = false;
+                btnStep3Rescan.Click += delegate { RunStep3ScanAsync(); };
+
+                int footY = h - S(60);
+                btnStep3Skip = Theme.CreateButton("Пропустить");
+                btnStep3Skip.Size = new Size(S(126), S(34));
+                btnStep3Skip.Location = new Point(0, footY);
+                btnStep3Skip.Click += delegate { SkipToFinish(); };
+
+                Label lblSkipHint = new Label
+                {
+                    Text = "Можно пропустить, если уже знаете, как работать с программой",
+                    Font = new Font("Segoe UI", 8.0f),
+                    ForeColor = p.TextMuted,
+                    Location = new Point(0, footY + S(38)),
+                    Size = new Size(Math.Max(S(240), w - S(270)), S(18))
+                };
+
+                btnStep3Back = Theme.CreateButton("← Назад");
+                btnStep3Back.Size = new Size(S(104), S(34));
+                btnStep3Back.Location = new Point(w - S(258), footY);
+                btnStep3Back.Click += delegate { ShowStep2InstallZapret(); };
+
+                btnStep3Next = Theme.CreateButton("Далее  →", primary: true);
+                btnStep3Next.Size = new Size(S(144), S(34));
+                btnStep3Next.Location = new Point(w - S(144), footY);
+                btnStep3Next.Click += delegate { ShowStep4Offer(); };
+
+                contentHost.Controls.Add(lblHead);
+                contentHost.Controls.Add(lblDesc);
+                contentHost.Controls.Add(lblStep3Status);
+                contentHost.Controls.Add(pnlStep3Box);
+                contentHost.Controls.Add(btnStep3Unload);
+                contentHost.Controls.Add(btnStep3Rescan);
+                contentHost.Controls.Add(btnStep3Skip);
+                contentHost.Controls.Add(lblSkipHint);
+                contentHost.Controls.Add(btnStep3Back);
+                contentHost.Controls.Add(btnStep3Next);
+
+                RunStep3ScanAsync();
+            });
+        }
+
+        async void RunStep3ScanAsync()
+        {
+            if (step3Scanning) return;
+            step3Scanning = true;
+            btnStep3Rescan.Enabled = false;
+            btnStep3Unload.Enabled = false;
+            lblStep3Status.Text = "Сканирование активных процессов, служб и прокси…";
+            lblStep3Status.ForeColor = Theme.Current.TextSecondary;
+
+            List<ConflictItem> found = new List<ConflictItem>();
+            try
             {
-                Location = new Point(0, S(30)),
-                Size = new Size(w, S(16)),
-                Style = ProgressBarStyle.Continuous
-            };
+                found = await Task.Run(() => ConflictDetector.Scan()).ConfigureAwait(false);
+            }
+            catch { }
 
-            liveList = new AnimatedStrategyListPanel(dpiScale)
+            if (IsDisposed || !IsHandleCreated) return;
+            BeginInvoke((Action)delegate
             {
-                Location = new Point(0, S(54)),
-                Size = new Size(w, Math.Max(S(140), h - S(122)))
-            };
+                step3Scanning = false;
+                if (IsDisposed || currentStep != 3) return;
+                step3Conflicts.Clear();
+                step3Conflicts.AddRange(found);
+                ScannedConflicts = new List<ConflictItem>(found);
 
-            int footY = h - S(58);
-            btnLiveSkip = Theme.CreateButton("Пропустить");
-            btnLiveSkip.Size = new Size(S(120), S(34));
-            btnLiveSkip.Location = new Point(0, footY);
-            btnLiveSkip.Visible = false;
-            btnLiveSkip.Click += delegate { SkipToFinish(); };
+                lstStep3Conflicts.Items.Clear();
+                if (found.Count == 0)
+                {
+                    lblStep3Status.Text = "✓ Конфликтов не обнаружено";
+                    lblStep3Status.ForeColor = Theme.Current.Success;
+                    lstStep3Conflicts.Visible = false;
+                    lblStep3Clean.Visible = true;
+                    lblStep3Clean.Text = "✓ Конфликтующие VPN, прокси и сторонние службы DPI-обхода не найдены.\r\nМожно спокойно переходить к тестированию стратегий.";
+                    lblStep3Clean.ForeColor = Theme.Current.Success;
+                    btnStep3Unload.Visible = false;
+                    btnStep3Rescan.Location = new Point(0, btnStep3Unload.Top);
+                }
+                else
+                {
+                    lblStep3Status.Text = "Обнаружены возможные конфликты: " + found.Count;
+                    lblStep3Status.ForeColor = Theme.Current.Warning;
+                    foreach (ConflictItem c in found)
+                        lstStep3Conflicts.Items.Add(c.DisplayLabel());
+                    lblStep3Clean.Visible = false;
+                    lstStep3Conflicts.Visible = true;
+                    btnStep3Unload.Visible = true;
+                    btnStep3Unload.Enabled = true;
+                    btnStep3Rescan.Location = new Point(S(194), btnStep3Unload.Top);
+                }
+                btnStep3Rescan.Enabled = true;
+            });
+        }
 
-            Label lblLiveHint = new Label
+        async void RunStep3UnloadConflictsAsync()
+        {
+            if (step3Scanning || step3Conflicts.Count == 0) return;
+            btnStep3Unload.Enabled = false;
+            btnStep3Rescan.Enabled = false;
+            lblStep3Status.Text = "Выгрузка конфликтующих процессов, служб и прокси…";
+            List<ConflictItem> copy = new List<ConflictItem>(step3Conflicts);
+            await Task.Run(() => ConflictDetector.UnloadAll(copy)).ConfigureAwait(false);
+            if (!IsDisposed && IsHandleCreated)
+                BeginInvoke((Action)delegate { if (!IsDisposed && currentStep == 3) RunStep3ScanAsync(); });
+        }
+
+        void ShowStep4Offer()
+        {
+            TransitionToStep(4, delegate
             {
-                Text = "Неэффективные конфигурации автоматически скроются из списка",
-                Font = new Font("Segoe UI", 8.0f),
-                ForeColor = p.TextMuted,
-                Location = new Point(0, footY + S(38)),
-                Size = new Size(Math.Max(S(240), w - S(320)), S(18))
-            };
+                ThemePalette p = Theme.Current;
+                int w = contentHost.ClientSize.Width;
+                int h = contentHost.ClientSize.Height;
 
-            btnLiveStop = Theme.CreateButton("Остановить");
-            btnLiveStop.Size = new Size(S(124), S(34));
-            btnLiveStop.Location = new Point(w - S(124), footY);
+                Label lblHead = new Label
+                {
+                    Text = "Тестирование стратегий и создание пресетов",
+                    Font = new Font("Segoe UI Semibold", 11.2f),
+                    ForeColor = p.TextPrimary,
+                    Location = new Point(0, S(4)),
+                    Size = new Size(w, S(26))
+                };
 
-            btnLiveToPresets = Theme.CreateButton("Готовые пресеты", primary: true);
-            btnLiveToPresets.Size = new Size(S(186), S(34));
-            btnLiveToPresets.Location = new Point(w - S(318), footY);
-            btnLiveToPresets.Visible = false;
-            btnLiveToPresets.Click += delegate
+                Label lblDesc = new Label
+                {
+                    Text = "Мастер проверит все конфигурации активной сборки без разрыва текущего подключения и соберёт готовые пресеты:",
+                    Font = new Font("Segoe UI", 8.9f),
+                    ForeColor = p.TextSecondary,
+                    Location = new Point(0, S(34)),
+                    Size = new Size(w, S(36))
+                };
+
+                Panel infoCard = Theme.CreateCard(14);
+                infoCard.Location = new Point(0, S(78));
+                infoCard.Size = new Size(w, S(210));
+                infoCard.BackColor = p.BgCard;
+
+                Label lblBullets = new Label
+                {
+                    Text =
+                        "1. Изолированный тест стратегий (Discord и загрузка видео YouTube).\r\n" +
+                        "    Нерабочие конфигурации плавно исчезнут — останутся только эффективные.\r\n\r\n" +
+                        "2. Автоподбор параметров для каждой рабочей стратегии: режим IPSet,\r\n" +
+                        "    YouTube WS и UDP Fake-пакеты с итоговой проверкой.\r\n\r\n" +
+                        "3. Сохранение пресетов с отчётом «что с чем работает» прямо в главное меню.\r\n\r\n" +
+                        "Совет: если зайти в любой голосовой канал Discord, подбор проверит ещё и голос.",
+                    Font = new Font("Segoe UI", 8.9f),
+                    ForeColor = p.TextPrimary,
+                    Location = new Point(S(14), S(12)),
+                    Size = new Size(w - S(28), S(186))
+                };
+                infoCard.Controls.Add(lblBullets);
+
+                bool hasZap = Zapret.HasActiveVersion;
+                Label lblNoZap = new Label
+                {
+                    Text = hasZap ? "" : "Версия Zapret ещё не установлена — вернитесь на шаг 2 или пропустите мастер.",
+                    Font = new Font("Segoe UI Semibold", 8.7f),
+                    ForeColor = p.Warning,
+                    Location = new Point(0, S(298)),
+                    Size = new Size(w, S(30)),
+                    Visible = !hasZap
+                };
+
+                int footY = h - S(60);
+                Button btnSkip = Theme.CreateButton("Пропустить");
+                btnSkip.Size = new Size(S(126), S(34));
+                btnSkip.Location = new Point(0, footY);
+                btnSkip.Click += delegate { SkipToFinish(); };
+
+                Label lblSkipHint = new Label
+                {
+                    Text = "Можно пропустить, если уже знаете, как работать с программой",
+                    Font = new Font("Segoe UI", 8.0f),
+                    ForeColor = p.TextMuted,
+                    Location = new Point(0, footY + S(38)),
+                    Size = new Size(Math.Max(S(240), w - S(320)), S(18))
+                };
+
+                Button btnBack = Theme.CreateButton("← Назад");
+                btnBack.Size = new Size(S(102), S(34));
+                btnBack.Location = new Point(w - S(296), footY);
+                btnBack.Click += delegate { ShowStep3Conflicts(); };
+
+                Button btnStartTest = Theme.CreateButton("Начать тестирование", primary: true);
+                btnStartTest.Size = new Size(S(184), S(34));
+                btnStartTest.Location = new Point(w - S(184), footY);
+                btnStartTest.Enabled = hasZap;
+                btnStartTest.Click += delegate { StartStep4LiveTest(); };
+
+                contentHost.Controls.Add(lblHead);
+                contentHost.Controls.Add(lblDesc);
+                contentHost.Controls.Add(infoCard);
+                contentHost.Controls.Add(lblNoZap);
+                contentHost.Controls.Add(btnSkip);
+                contentHost.Controls.Add(lblSkipHint);
+                contentHost.Controls.Add(btnBack);
+                contentHost.Controls.Add(btnStartTest);
+            });
+        }
+
+        void StartStep4LiveTest()
+        {
+            TransitionToStep(4, delegate
             {
-                if (workCts != null) workCts.Cancel();
-                ShowStep2Presets();
-            };
+                ThemePalette p = Theme.Current;
+                int w = contentHost.ClientSize.Width;
+                int h = contentHost.ClientSize.Height;
 
-            btnLiveStop.Click += delegate
-            {
-                btnLiveStop.Enabled = false;
-                if (workCts != null) workCts.Cancel();
-            };
+                lblLiveStatus = new Label
+                {
+                    Text = "Подготовка к проверке стратегий…",
+                    Font = new Font("Segoe UI Semibold", 9.6f),
+                    ForeColor = p.TextPrimary,
+                    Location = new Point(0, S(2)),
+                    Size = new Size(w, S(24))
+                };
 
-            contentHost.Controls.Add(lblLiveStatus);
-            contentHost.Controls.Add(pbLive);
-            contentHost.Controls.Add(liveList);
-            contentHost.Controls.Add(btnLiveSkip);
-            contentHost.Controls.Add(lblLiveHint);
-            contentHost.Controls.Add(btnLiveToPresets);
-            contentHost.Controls.Add(btnLiveStop);
+                pbLive = new ProgressBar
+                {
+                    Location = new Point(0, S(30)),
+                    Size = new Size(w, S(16)),
+                    Style = ProgressBarStyle.Continuous
+                };
+
+                liveList = new AnimatedStrategyListPanel(dpiScale)
+                {
+                    Location = new Point(0, S(54)),
+                    Size = new Size(w, Math.Max(S(140), h - S(122)))
+                };
+
+                int footY = h - S(58);
+                btnLiveSkip = Theme.CreateButton("Пропустить");
+                btnLiveSkip.Size = new Size(S(120), S(34));
+                btnLiveSkip.Location = new Point(0, footY);
+                btnLiveSkip.Visible = false;
+                btnLiveSkip.Click += delegate { SkipToFinish(); };
+
+                Label lblLiveHint = new Label
+                {
+                    Text = "Неэффективные конфигурации плавно скрываются из списка",
+                    Font = new Font("Segoe UI", 8.0f),
+                    ForeColor = p.TextMuted,
+                    Location = new Point(0, footY + S(38)),
+                    Size = new Size(Math.Max(S(240), w - S(320)), S(18))
+                };
+
+                btnLiveStop = Theme.CreateButton("Остановить");
+                btnLiveStop.Size = new Size(S(124), S(34));
+                btnLiveStop.Location = new Point(w - S(124), footY);
+
+                btnLiveToPresets = Theme.CreateButton("Готовые пресеты", primary: true);
+                btnLiveToPresets.Size = new Size(S(186), S(34));
+                btnLiveToPresets.Location = new Point(w - S(318), footY);
+                btnLiveToPresets.Visible = false;
+                btnLiveToPresets.Click += delegate
+                {
+                    if (workCts != null) workCts.Cancel();
+                    ShowStep4Presets();
+                };
+
+                btnLiveStop.Click += delegate
+                {
+                    btnLiveStop.Enabled = false;
+                    if (workCts != null) workCts.Cancel();
+                };
+
+                contentHost.Controls.Add(lblLiveStatus);
+                contentHost.Controls.Add(pbLive);
+                contentHost.Controls.Add(liveList);
+                contentHost.Controls.Add(btnLiveSkip);
+                contentHost.Controls.Add(lblLiveHint);
+                contentHost.Controls.Add(btnLiveToPresets);
+                contentHost.Controls.Add(btnLiveStop);
+            });
 
             RunLiveTestSequenceAsync();
         }
@@ -871,7 +1262,7 @@ namespace ZapretManager
                     if (!IsDisposed)
                     {
                         testRunning = false;
-                        ShowStep2Presets();
+                        ShowStep4Presets();
                     }
                 });
             }
@@ -882,7 +1273,7 @@ namespace ZapretManager
                     if (IsDisposed) return;
                     testRunning = false;
                     if (builtPresets.Count > 0)
-                        ShowStep2Presets();
+                        ShowStep4Presets();
                     else
                     {
                         lblLiveStatus.Text = "Тестирование остановлено.";
@@ -910,130 +1301,131 @@ namespace ZapretManager
             }
         }
 
-        void ShowStep2Presets()
+        void ShowStep4Presets()
         {
-            ClearContentHost();
-            SetStep(2);
-            ThemePalette p = Theme.Current;
-            int w = contentHost.ClientSize.Width;
-            int h = contentHost.ClientSize.Height;
-
-            List<BypassPreset> sorted = PresetManager.SortPresets(builtPresets);
-            builtPresets.Clear();
-            builtPresets.AddRange(sorted);
-            selectedPresetIndex = 0;
-            presetCardPanels.Clear();
-
-            Label lblHead = new Label
+            TransitionToStep(4, delegate
             {
-                Text = "Готовые пресеты (" + builtPresets.Count + ") — что с чем работает",
-                Font = new Font("Segoe UI Semibold", 11.0f),
-                ForeColor = p.TextPrimary,
-                Location = new Point(0, S(2)),
-                Size = new Size(w, S(24))
-            };
+                ThemePalette p = Theme.Current;
+                int w = contentHost.ClientSize.Width;
+                int h = contentHost.ClientSize.Height;
 
-            Label lblSub = new Label
-            {
-                Text = "Все рабочие связки сохранены в меню «Обход». Выберите основной пресет для запуска:",
-                Font = new Font("Segoe UI", 8.7f),
-                ForeColor = p.TextSecondary,
-                Location = new Point(0, S(28)),
-                Size = new Size(w, S(20))
-            };
+                List<BypassPreset> sorted = PresetManager.SortPresets(builtPresets);
+                builtPresets.Clear();
+                builtPresets.AddRange(sorted);
+                selectedPresetIndex = 0;
+                presetCardPanels.Clear();
 
-            presetsFlowPanel = new FlowLayoutPanel
-            {
-                Location = new Point(0, S(54)),
-                Size = new Size(w, Math.Max(S(140), h - S(116))),
-                FlowDirection = FlowDirection.TopDown,
-                WrapContents = false,
-                AutoScroll = true,
-                BackColor = p.BgMain
-            };
-
-            int cardW = Math.Max(S(240), w - SystemInformation.VerticalScrollBarWidth - S(8));
-            int cardH = S(74);
-            for (int i = 0; i < builtPresets.Count; i++)
-            {
-                int idx = i;
-                BypassPreset pr = builtPresets[i];
-                Panel card = new Panel
+                Label lblHead = new Label
                 {
-                    Size = new Size(cardW, cardH),
-                    Margin = new Padding(0, 0, 0, S(8)),
-                    BackColor = p.BgCard,
-                    Cursor = Cursors.Hand
+                    Text = "Готовые пресеты (" + builtPresets.Count + ") — что с чем работает",
+                    Font = new Font("Segoe UI Semibold", 11.0f),
+                    ForeColor = p.TextPrimary,
+                    Location = new Point(0, S(2)),
+                    Size = new Size(w, S(24))
                 };
-                card.Paint += delegate(object s, PaintEventArgs e)
-                {
-                    bool sel = selectedPresetIndex == idx;
-                    Graphics g = e.Graphics;
-                    g.SmoothingMode = SmoothingMode.AntiAlias;
-                    Rectangle r = new Rectangle(0, 0, card.Width - 1, card.Height - 1);
-                    using (SolidBrush bg = new SolidBrush(sel ? p.BgSelected : p.BgCard))
-                        g.FillRectangle(bg, r);
-                    using (Pen pen = new Pen(sel ? p.Accent : p.Border, sel ? 1.8f : 1f))
-                        g.DrawRectangle(pen, r);
 
-                    if (idx == 0)
+                Label lblSub = new Label
+                {
+                    Text = "Все рабочие связки сохранены в меню «Обход». Выберите основной пресет для запуска:",
+                    Font = new Font("Segoe UI", 8.7f),
+                    ForeColor = p.TextSecondary,
+                    Location = new Point(0, S(28)),
+                    Size = new Size(w, S(20))
+                };
+
+                presetsFlowPanel = new FlowLayoutPanel
+                {
+                    Location = new Point(0, S(54)),
+                    Size = new Size(w, Math.Max(S(140), h - S(116))),
+                    FlowDirection = FlowDirection.TopDown,
+                    WrapContents = false,
+                    AutoScroll = true,
+                    BackColor = p.BgMain
+                };
+
+                int cardW = Math.Max(S(240), w - SystemInformation.VerticalScrollBarWidth - S(8));
+                int cardH = S(74);
+                for (int i = 0; i < builtPresets.Count; i++)
+                {
+                    int idx = i;
+                    BypassPreset pr = builtPresets[i];
+                    Panel card = new Panel
                     {
-                        using (SolidBrush bar = new SolidBrush(p.Success))
-                            g.FillRectangle(bar, 0, 0, Math.Max(3, S(4)), card.Height);
-                    }
+                        Size = new Size(cardW, cardH),
+                        Margin = new Padding(0, 0, 0, S(8)),
+                        BackColor = p.BgCard,
+                        Cursor = Cursors.Hand
+                    };
+                    card.Paint += delegate(object s, PaintEventArgs e)
+                    {
+                        bool sel = selectedPresetIndex == idx;
+                        Graphics g = e.Graphics;
+                        g.SmoothingMode = SmoothingMode.AntiAlias;
+                        Rectangle r = new Rectangle(0, 0, card.Width - 1, card.Height - 1);
+                        using (SolidBrush bg = new SolidBrush(sel ? p.BgSelected : p.BgCard))
+                            g.FillRectangle(bg, r);
+                        using (Pen pen = new Pen(sel ? p.Accent : p.Border, sel ? 1.8f : 1f))
+                            g.DrawRectangle(pen, r);
 
-                    string rank = idx == 0 ? "★ Лучший  •  " : ("#" + (idx + 1) + "  •  ");
-                    using (Font ft = new Font("Segoe UI Semibold", 9.6f))
-                        TextRenderer.DrawText(g, rank + pr.Strategy, ft,
-                            new Rectangle(S(12), S(8), Math.Max(S(80), card.Width - S(210)), S(22)),
-                            sel ? p.Accent : p.TextPrimary,
-                            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+                        if (idx == 0)
+                        {
+                            using (SolidBrush bar = new SolidBrush(p.Success))
+                                g.FillRectangle(bar, 0, 0, Math.Max(3, S(4)), card.Height);
+                        }
 
-                    Color badgeCol = pr.Verified ? p.Success : p.Warning;
-                    using (Font fb = new Font("Segoe UI Semibold", 8.6f))
-                        TextRenderer.DrawText(g, pr.WorksSummary(), fb,
-                            new Rectangle(Math.Max(S(120), card.Width - S(260)), S(8), S(246), S(22)),
-                            badgeCol,
-                            TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+                        string rank = idx == 0 ? "★ Лучший  •  " : ("#" + (idx + 1) + "  •  ");
+                        using (Font ft = new Font("Segoe UI Semibold", 9.6f))
+                            TextRenderer.DrawText(g, rank + pr.Strategy, ft,
+                                new Rectangle(S(12), S(8), Math.Max(S(80), card.Width - S(210)), S(22)),
+                                sel ? p.Accent : p.TextPrimary,
+                                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
 
-                    using (Font fp = new Font("Segoe UI", 8.4f))
-                        TextRenderer.DrawText(g, pr.ParamsSummary(), fp,
-                            new Rectangle(S(12), S(38), Math.Max(S(120), card.Width - S(24)), S(24)),
-                            p.TextSecondary,
-                            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
-                };
-                card.Click += delegate
-                {
-                    selectedPresetIndex = idx;
-                    foreach (Panel cp in presetCardPanels) cp.Invalidate();
-                };
-                presetCardPanels.Add(card);
-                presetsFlowPanel.Controls.Add(card);
-            }
+                        Color badgeCol = pr.Verified ? p.Success : p.Warning;
+                        using (Font fb = new Font("Segoe UI Semibold", 8.6f))
+                            TextRenderer.DrawText(g, pr.WorksSummary(), fb,
+                                new Rectangle(Math.Max(S(120), card.Width - S(260)), S(8), S(246), S(22)),
+                                badgeCol,
+                                TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
 
-            int footY = h - S(52);
-            Button btnRetest = Theme.CreateButton("Повторить");
-            btnRetest.Size = new Size(S(112), S(34));
-            btnRetest.Location = new Point(0, footY);
-            btnRetest.Click += delegate { ShowStep2Offer(); };
+                        using (Font fp = new Font("Segoe UI", 8.4f))
+                            TextRenderer.DrawText(g, pr.ParamsSummary(), fp,
+                                new Rectangle(S(12), S(38), Math.Max(S(120), card.Width - S(24)), S(24)),
+                                p.TextSecondary,
+                                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+                    };
+                    card.Click += delegate
+                    {
+                        selectedPresetIndex = idx;
+                        foreach (Panel cp in presetCardPanels) cp.Invalidate();
+                    };
+                    presetCardPanels.Add(card);
+                    presetsFlowPanel.Controls.Add(card);
+                }
 
-            btnSaveWithoutApply = Theme.CreateButton("Сохранить без запуска");
-            btnSaveWithoutApply.Size = new Size(S(178), S(34));
-            btnSaveWithoutApply.Location = new Point(Math.Max(S(120), w - S(424)), footY);
-            btnSaveWithoutApply.Click += delegate { ShowStep3Finish(); };
+                int footY = h - S(52);
+                Button btnRetest = Theme.CreateButton("Повторить");
+                btnRetest.Size = new Size(S(112), S(34));
+                btnRetest.Location = new Point(0, footY);
+                btnRetest.Click += delegate { ShowStep4Offer(); };
 
-            btnApplySelectedPreset = Theme.CreateButton("Применить пресет и продолжить", primary: true);
-            btnApplySelectedPreset.Size = new Size(S(236), S(34));
-            btnApplySelectedPreset.Location = new Point(w - S(236), footY);
-            btnApplySelectedPreset.Enabled = builtPresets.Count > 0;
-            btnApplySelectedPreset.Click += delegate { ApplySelectedPresetAndFinishAsync(); };
+                btnSaveWithoutApply = Theme.CreateButton("Сохранить без запуска");
+                btnSaveWithoutApply.Size = new Size(S(178), S(34));
+                btnSaveWithoutApply.Location = new Point(Math.Max(S(120), w - S(424)), footY);
+                btnSaveWithoutApply.Click += delegate { ShowStep5Finish(); };
 
-            contentHost.Controls.Add(lblHead);
-            contentHost.Controls.Add(lblSub);
-            contentHost.Controls.Add(presetsFlowPanel);
-            contentHost.Controls.Add(btnRetest);
-            contentHost.Controls.Add(btnSaveWithoutApply);
-            contentHost.Controls.Add(btnApplySelectedPreset);
+                btnApplySelectedPreset = Theme.CreateButton("Применить пресет и продолжить", primary: true);
+                btnApplySelectedPreset.Size = new Size(S(236), S(34));
+                btnApplySelectedPreset.Location = new Point(w - S(236), footY);
+                btnApplySelectedPreset.Enabled = builtPresets.Count > 0;
+                btnApplySelectedPreset.Click += delegate { ApplySelectedPresetAndFinishAsync(); };
+
+                contentHost.Controls.Add(lblHead);
+                contentHost.Controls.Add(lblSub);
+                contentHost.Controls.Add(presetsFlowPanel);
+                contentHost.Controls.Add(btnRetest);
+                contentHost.Controls.Add(btnSaveWithoutApply);
+                contentHost.Controls.Add(btnApplySelectedPreset);
+            });
         }
 
         async void ApplySelectedPresetAndFinishAsync()
@@ -1060,20 +1452,18 @@ namespace ZapretManager
                 if (ok)
                     AppliedPreset = chosen;
                 PresetsChanged = true;
-                ShowStep3Finish();
+                ShowStep5Finish();
             });
         }
 
         void SkipToFinish()
         {
-            if (step1Busy || testRunning || finishApplying) return;
-            ShowStep3Finish();
+            if (step2Busy || testRunning || finishApplying) return;
+            ShowStep5Finish();
         }
 
-        void ShowStep3Finish()
+        void ShowStep5Finish()
         {
-            ClearContentHost();
-            SetStep(3);
             Settings.SetBool("OnboardingV2Completed", true);
             Theme.MarkFirstRunCompleted();
 
@@ -1083,12 +1473,15 @@ namespace ZapretManager
                     ? ("Сохранено пресетов: " + builtPresets.Count + " — доступны на главной странице «Обход»")
                     : "Всё готово — настройки можно изменить в любой момент");
 
-            FinishAnimationPanel animPanel = new FinishAnimationPanel(dpiScale, "Приятного пользования!", sub)
+            TransitionToStep(5, delegate
             {
-                Dock = DockStyle.Fill
-            };
-            animPanel.CompletedAndHeld += delegate { BeginFadeOutAndClose(); };
-            contentHost.Controls.Add(animPanel);
+                FinishAnimationPanel animPanel = new FinishAnimationPanel(dpiScale, "Приятного пользования!", sub)
+                {
+                    Dock = DockStyle.Fill
+                };
+                animPanel.CompletedAndHeld += delegate { BeginFadeOutAndClose(); };
+                contentHost.Controls.Add(animPanel);
+            });
         }
 
         static GraphicsPath RoundedRect(RectangleF r, float radius)
@@ -1103,6 +1496,78 @@ namespace ZapretManager
             return p;
         }
 
+        void DrawProgressStepper(Graphics g, ThemePalette p)
+        {
+            const int TotalSteps = 5;
+            int nodeRadius = Math.Max(5, S(6));
+            int gap = S(52);
+            int startX = cardRect.Left + S(66) + nodeRadius;
+            int cy = cardRect.Top + S(53);
+
+            for (int i = 0; i < TotalSteps - 1; i++)
+            {
+                int x1 = startX + i * gap + nodeRadius;
+                int x2 = startX + (i + 1) * gap - nodeRadius;
+                using (Pen basePen = new Pen(p.Border, Math.Max(1.6f, 2.2f * dpiScale)))
+                    g.DrawLine(basePen, x1, cy, x2, cy);
+
+                float segFill = Math.Max(0f, Math.Min(1f, stepperVisualPos - (i + 1)));
+                if (segFill > 0.01f)
+                {
+                    float fillEnd = x1 + (x2 - x1) * segFill;
+                    using (Pen greenPen = new Pen(p.Success, Math.Max(1.8f, 2.4f * dpiScale)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                        g.DrawLine(greenPen, x1, cy, fillEnd, cy);
+                }
+            }
+
+            for (int i = 0; i < TotalSteps; i++)
+            {
+                int stepNum = i + 1;
+                int cx = startX + i * gap;
+                RectangleF nr = new RectangleF(cx - nodeRadius, cy - nodeRadius, nodeRadius * 2, nodeRadius * 2);
+
+                bool isCompleted = stepNum < currentStep || currentStep == TotalSteps;
+                bool isActive = stepNum == currentStep && currentStep < TotalSteps;
+
+                if (isCompleted)
+                {
+                    using (SolidBrush br = new SolidBrush(p.Success))
+                        g.FillEllipse(br, nr);
+                    using (Pen wp = new Pen(Color.White, Math.Max(1.4f, 1.8f * dpiScale))
+                    {
+                        StartCap = LineCap.Round,
+                        EndCap = LineCap.Round,
+                        LineJoin = LineJoin.Round
+                    })
+                    {
+                        g.DrawLines(wp, new[]
+                        {
+                            new PointF(cx - 3.0f * dpiScale, cy + 0.2f * dpiScale),
+                            new PointF(cx - 0.6f * dpiScale, cy + 2.6f * dpiScale),
+                            new PointF(cx + 3.4f * dpiScale, cy - 2.4f * dpiScale)
+                        });
+                    }
+                }
+                else if (isActive)
+                {
+                    using (SolidBrush bg = new SolidBrush(p.BgMain))
+                        g.FillEllipse(bg, nr);
+                    using (Pen ap = new Pen(p.Accent, Math.Max(1.6f, 2.0f * dpiScale)))
+                        g.DrawEllipse(ap, nr);
+                    float dotR = Math.Max(2.2f, 2.6f * dpiScale);
+                    using (SolidBrush abr = new SolidBrush(p.Accent))
+                        g.FillEllipse(abr, cx - dotR, cy - dotR, dotR * 2f, dotR * 2f);
+                }
+                else
+                {
+                    using (SolidBrush bg = new SolidBrush(p.BgMain))
+                        g.FillEllipse(bg, nr);
+                    using (Pen bp = new Pen(p.Border, Math.Max(1.3f, 1.6f * dpiScale)))
+                        g.DrawEllipse(bp, nr);
+                }
+            }
+        }
+
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
@@ -1113,11 +1578,11 @@ namespace ZapretManager
             if (blurredBackdrop != null)
                 g.DrawImage(blurredBackdrop, ClientRectangle);
             else
-                g.Clear(Color.FromArgb(14, 18, 28));
+                g.Clear(p.BgMain);
 
             int sh = S(6);
             using (GraphicsPath sp = RoundedRect(new RectangleF(cardRect.X - sh, cardRect.Y + sh, cardRect.Width + sh * 2, cardRect.Height + sh * 2), 14f * dpiScale))
-            using (SolidBrush sb = new SolidBrush(Color.FromArgb(78, 0, 0, 0)))
+            using (SolidBrush sb = new SolidBrush(Color.FromArgb(88, 0, 0, 0)))
                 g.FillPath(sb, sp);
 
             using (GraphicsPath cp = RoundedRect(cardRect, 12f * dpiScale))
@@ -1135,29 +1600,12 @@ namespace ZapretManager
             }
 
             using (Font fHead = new Font("Segoe UI Semibold", 12.2f))
-                TextRenderer.DrawText(g, "Мастер настройки Zapret Manager", fHead,
-                    new Point(cardRect.Left + S(66), cardRect.Top + S(16)), p.TextPrimary);
+                TextRenderer.DrawText(g, "Мастер настройки", fHead,
+                    new Point(cardRect.Left + S(66), cardRect.Top + S(14)), p.TextPrimary);
 
-            string[] steps = new[] { "1. Папка", "2. Тест и пресеты", "3. Готово" };
-            int sx = cardRect.Left + S(66);
-            int sy = cardRect.Top + S(44);
-            using (Font fs = new Font("Segoe UI Semibold", 8.2f))
-            {
-                for (int i = 0; i < steps.Length; i++)
-                {
-                    int stNum = i + 1;
-                    bool active = currentStep == stNum;
-                    bool done = currentStep > stNum;
-                    Color fg = active ? p.Accent : (done ? p.Success : p.TextMuted);
-                    Size tSz = TextRenderer.MeasureText(steps[i], fs);
-                    Rectangle rStep = new Rectangle(sx, sy, tSz.Width + S(8), S(18));
-                    TextRenderer.DrawText(g, steps[i], fs, rStep, fg,
-                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-                    sx += rStep.Width + S(14);
-                }
-            }
+            DrawProgressStepper(g, p);
 
-            if (currentStep != 3 && !step1Busy && !testRunning && !finishApplying)
+            if (currentStep != 5 && !step2Busy && !testRunning && !finishApplying)
             {
                 if (closeHovered)
                 {
@@ -1178,7 +1626,7 @@ namespace ZapretManager
                 }
             }
 
-            int sepY = cardRect.Top + S(70);
+            int sepY = cardRect.Top + S(72);
             using (Pen sp = new Pen(p.Border, 1f))
                 g.DrawLine(sp, cardRect.Left + S(20), sepY, cardRect.Right - S(20), sepY);
         }
@@ -1203,6 +1651,78 @@ namespace ZapretManager
                 if (logoBmp != null) logoBmp.Dispose();
             }
             base.Dispose(disposing);
+        }
+
+        sealed class StepCrossfadePanel : Panel
+        {
+            readonly Bitmap snapshot;
+            readonly int slidePx;
+            readonly System.Windows.Forms.Timer timer;
+            readonly Stopwatch clock = new Stopwatch();
+            float alpha = 1f;
+            float slideOffset;
+
+            public StepCrossfadePanel(Bitmap snap, int slideAmountPx)
+            {
+                snapshot = snap;
+                slidePx = slideAmountPx;
+                Dock = DockStyle.Fill;
+                DoubleBuffered = true;
+                BackColor = Color.Transparent;
+                SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.SupportsTransparentBackColor, true);
+
+                timer = new System.Windows.Forms.Timer { Interval = 16 };
+                timer.Tick += delegate
+                {
+                    if (IsDisposed)
+                    {
+                        timer.Stop();
+                        return;
+                    }
+                    double t = Math.Min(1.0, clock.Elapsed.TotalMilliseconds / 180.0);
+                    double inv = 1.0 - t;
+                    alpha = (float)(inv * inv * inv);
+                    slideOffset = (float)(-slidePx * (1.0 - inv * inv));
+                    if (t >= 1.0)
+                    {
+                        timer.Stop();
+                        if (Parent != null) Parent.Controls.Remove(this);
+                        Dispose();
+                        return;
+                    }
+                    Invalidate();
+                };
+            }
+
+            public void StartFade()
+            {
+                clock.Restart();
+                timer.Start();
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                if (snapshot == null || alpha <= 0.01f) return;
+                Graphics g = e.Graphics;
+                g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+                using (ImageAttributes ia = new ImageAttributes())
+                {
+                    ColorMatrix cm = new ColorMatrix { Matrix33 = alpha };
+                    ia.SetColorMatrix(cm, ColorMatrixFlag.Default, ColorAdjustType.Bitmap);
+                    Rectangle dst = new Rectangle((int)Math.Round(slideOffset), 0, ClientSize.Width, ClientSize.Height);
+                    g.DrawImage(snapshot, dst, 0, 0, snapshot.Width, snapshot.Height, GraphicsUnit.Pixel, ia);
+                }
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing)
+                {
+                    if (timer != null) { timer.Stop(); timer.Dispose(); }
+                    if (snapshot != null) snapshot.Dispose();
+                }
+                base.Dispose(disposing);
+            }
         }
 
         sealed class AnimatedStrategyListPanel : Panel

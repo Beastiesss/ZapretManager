@@ -47,6 +47,7 @@ namespace ZapretManager
             ShowInTaskbar = false;
             TopMost = true;
             DoubleBuffered = true;
+            Opacity = 0.0;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
             try { Icon = AppIcons.GetAppIcon(); } catch { }
 
@@ -219,6 +220,12 @@ namespace ZapretManager
                     Close();
                     return;
                 }
+            }
+            else if (Opacity < 1.0)
+            {
+                double u = Math.Min(1.0, clock.ElapsedMilliseconds / 180.0);
+                double inv = 1.0 - u;
+                Opacity = Math.Min(1.0, 1.0 - inv * inv * inv);
             }
             Invalidate();
         }

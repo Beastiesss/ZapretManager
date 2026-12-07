@@ -527,26 +527,22 @@ namespace ZapretManager
 
             if (needOnboarding)
             {
-                System.Windows.Forms.Timer tOnb = new System.Windows.Forms.Timer { Interval = 140 };
-                tOnb.Tick += delegate
+                Theme.AttachFadeIn(this, 200, delegate
                 {
-                    tOnb.Stop();
-                    tOnb.Dispose();
                     if (!IsDisposed && Visible)
                         ShowOnboardingOverlay(autoRun: true);
-                };
-                tOnb.Start();
+                });
             }
             else if (!startedInTray)
             {
-                System.Windows.Forms.Timer tWhatsNew = new System.Windows.Forms.Timer { Interval = 350 };
-                tWhatsNew.Tick += delegate { tWhatsNew.Stop(); tWhatsNew.Dispose(); WhatsNewDialog.ShowIfNeeded(this); };
-                tWhatsNew.Start();
-
+                Theme.AttachFadeIn(this, 190);
                 System.Windows.Forms.Timer t = new System.Windows.Forms.Timer { Interval = 1500 };
                 t.Tick += delegate { t.Stop(); t.Dispose(); StartProbe(); };
                 t.Start();
             }
+
+            if (WhatsNewDialog.HasUnseen())
+                StartUpdateBadgeAnimation();
 
             if (bootResult != null && bootResult.SelfUpdateChecked)
             {
@@ -555,7 +551,7 @@ namespace ZapretManager
                     if (needOnboarding)
                     {
                         pendingSelfUpdate = bootResult.PreloadedSelfUpdate;
-                        if (btnHeaderUpdate != null && !btnHeaderUpdate.IsDisposed) btnHeaderUpdate.Invalidate();
+                        StartUpdateBadgeAnimation();
                     }
                     else
                     {
@@ -585,6 +581,8 @@ namespace ZapretManager
                 using (OnboardingOverlay ov = new OnboardingOverlay(this))
                 {
                     ov.ShowDialog(this);
+                    if (ov.ScannedConflicts != null)
+                        ApplyConflictsResult(ov.ScannedConflicts, showToast: false);
                     if (ov.DataDirChanged || ov.PresetsChanged)
                         LoadAllUiState();
                     else
@@ -601,7 +599,6 @@ namespace ZapretManager
 
             if (autoRun && !IsDisposed)
             {
-                WhatsNewDialog.ShowIfNeeded(this);
                 StartProbe();
                 if (pendingSelfUpdate != null)
                     ProcessFoundSelfUpdate(pendingSelfUpdate);
@@ -611,6 +608,11 @@ namespace ZapretManager
         void BuildLayout()
         {
             statusBar = new StatusStrip { SizingGrip = false };
+            statusBar.Paint += delegate(object s, PaintEventArgs e)
+            {
+                using (Pen pen = new Pen(Theme.Current.Border, 1f))
+                    e.Graphics.DrawLine(pen, 0, 0, statusBar.Width, 0);
+            };
             statusLeft = new ToolStripStatusLabel("Готово") { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
             statusRight = new ToolStripStatusLabel("Zapret: " + Zapret.LocalVersion);
             statusBar.Items.Add(statusLeft);
@@ -759,10 +761,10 @@ namespace ZapretManager
 
             rightWrap.Controls.Add(contentHost);
             rightWrap.Controls.Add(headerPanel);
+            rightWrap.Controls.Add(statusBar);
 
             Controls.Add(rightWrap);
             Controls.Add(sidebarPanel);
-            Controls.Add(statusBar);
         }
 
         void PositionHeaderPills()
@@ -1018,8 +1020,9 @@ namespace ZapretManager
             headerPanel.BackColor = p.BgMain;
             contentHost.BackColor = p.BgMain;
 
-            statusBar.BackColor = p.BgSidebar;
+            statusBar.BackColor = p.BgMain;
             statusBar.ForeColor = p.TextSecondary;
+            statusBar.Invalidate();
             statusLeft.ForeColor = p.TextSecondary;
             statusRight.ForeColor = p.TextMuted;
 
@@ -1558,7 +1561,8 @@ namespace ZapretManager
                 particles.Start();
                 if (particleOverlay != null) particleOverlay.SyncVisibility();
             }
-            WhatsNewDialog.ShowIfNeeded(this);
+            if (WhatsNewDialog.HasUnseen() || pendingSelfUpdate != null)
+                StartUpdateBadgeAnimation();
         }
 
         void OnFormClosing(object sender, FormClosingEventArgs e)
@@ -1640,12 +1644,14 @@ namespace ZapretManager
 
             bool isOpen = updateDropdown != null && !updateDropdown.IsDisposed;
             bool hasUpd = pendingSelfUpdate != null;
+            bool hasUnseen = WhatsNewDialog.HasUnseen();
 
             Color fill;
             Color border;
             Color dotCol;
             Color txtCol;
             string txt;
+            float pulse = (float)(0.5 + 0.5 * Math.Sin(updateBadgePhase * 2.0));
 
             if (hasUpd)
             {
@@ -1653,11 +1659,20 @@ namespace ZapretManager
                 if (headerUpdateHovered || isOpen)
                     fill = UiAnim.LerpColor(fill, p.Success, 0.10f);
                 border = UiAnim.LerpColor(p.Border, p.Success, 0.70f);
-                float pulse = (float)(0.5 + 0.5 * Math.Sin(updateBadgePhase * 2.0));
                 dotCol = UiAnim.LerpColor(p.Success, Color.White, p.IsDark ? pulse * 0.45f : pulse * 0.25f);
                 txtCol = p.Success;
                 string tag = string.IsNullOrEmpty(pendingSelfUpdate.TagName) ? "Обновление" : pendingSelfUpdate.TagName;
                 txt = tag + (isOpen ? " ▴" : " ▾");
+            }
+            else if (hasUnseen)
+            {
+                fill = UiAnim.LerpColor(p.BgCard, p.Accent, (p.IsDark ? 0.22f : 0.16f) + pulse * 0.12f);
+                if (headerUpdateHovered || isOpen)
+                    fill = UiAnim.LerpColor(fill, p.Accent, 0.10f);
+                border = UiAnim.LerpColor(p.Border, p.Accent, 0.72f + pulse * 0.28f);
+                dotCol = UiAnim.LerpColor(p.Accent, Color.White, p.IsDark ? pulse * 0.45f : pulse * 0.25f);
+                txtCol = p.Accent;
+                txt = "v" + SelfUpdater.CurrentVersion + (isOpen ? " ▴" : " ▾");
             }
             else
             {
@@ -1677,6 +1692,13 @@ namespace ZapretManager
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             int dotSz = S(7);
             int dotY = (h - dotSz) / 2;
+            if (hasUpd || hasUnseen)
+            {
+                int glowPad = S(3);
+                Color glowCol = Color.FromArgb(40 + (int)(pulse * 60), hasUpd ? p.Success : p.Accent);
+                using (SolidBrush gbr = new SolidBrush(glowCol))
+                    g.FillEllipse(gbr, S(10) - glowPad, dotY - glowPad, dotSz + glowPad * 2, dotSz + glowPad * 2);
+            }
             using (SolidBrush dbr = new SolidBrush(dotCol))
                 g.FillEllipse(dbr, S(10), dotY, dotSz, dotSz);
             g.SmoothingMode = prevSmooth;
@@ -1698,6 +1720,13 @@ namespace ZapretManager
             }
             if (Environment.TickCount64 - updateDropdownClosedAt < 250)
                 return;
+
+            if (WhatsNewDialog.HasUnseen())
+            {
+                WhatsNewDialog.MarkSeen();
+                if (pendingSelfUpdate == null && updateBadgeTimer != null)
+                    updateBadgeTimer.Stop();
+            }
 
             GitHubReleaseInfo snap = pendingSelfUpdate;
             UpdateDropdownPopup dlg = new UpdateDropdownPopup(
@@ -1744,21 +1773,21 @@ namespace ZapretManager
                 updateBadgeTimer = new System.Windows.Forms.Timer { Interval = 25 };
                 updateBadgeTimer.Tick += delegate
                 {
-                    if (pendingSelfUpdate == null || IsDisposed)
+                    if ((pendingSelfUpdate == null && !WhatsNewDialog.HasUnseen()) || IsDisposed)
                     {
                         updateBadgeTimer.Stop();
                         return;
                     }
                     updateBadgePhase += 0.16;
                     if (updateBadgePhase > Math.PI * 200.0) updateBadgePhase = 0.0;
-                    if (navEntries.Count > 5 && navEntries[5].Button != null && !navEntries[5].Button.IsDisposed)
+                    if (pendingSelfUpdate != null && navEntries.Count > 5 && navEntries[5].Button != null && !navEntries[5].Button.IsDisposed)
                         navEntries[5].Button.Invalidate();
                     if (btnHeaderUpdate != null && !btnHeaderUpdate.IsDisposed)
                         btnHeaderUpdate.Invalidate();
                 };
             }
             if (!updateBadgeTimer.Enabled) updateBadgeTimer.Start();
-            if (navEntries.Count > 5 && navEntries[5].Button != null)
+            if (pendingSelfUpdate != null && navEntries.Count > 5 && navEntries[5].Button != null)
                 navEntries[5].Button.Invalidate();
             if (btnHeaderUpdate != null && !btnHeaderUpdate.IsDisposed)
                 btnHeaderUpdate.Invalidate();

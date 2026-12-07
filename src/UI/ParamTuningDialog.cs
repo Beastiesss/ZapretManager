@@ -134,6 +134,7 @@ namespace ZapretManager
             Font = new Font("Segoe UI", 9.2f);
             DoubleBuffered = true;
             HandleCreated += delegate { Theme.ApplyTitleBar(this, Theme.Current); };
+            Theme.AttachFadeIn(this, 150);
 
             Label lblTitle = new Label
             {

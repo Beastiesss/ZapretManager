@@ -90,6 +90,7 @@ namespace ZapretManager
             AcceptButton = btnYes;
             CancelButton = btnNo;
             HandleCreated += delegate { Theme.ApplyTitleBar(this, p); };
+            Theme.AttachFadeIn(this, 140);
         }
 
         public static bool Show(IWin32Window owner, string message, string title = "Zapret Manager")
@@ -385,14 +386,24 @@ namespace ZapretManager
             HandleCreated += delegate { Theme.ApplyTitleBar(this, p); };
         }
 
-        public static void ShowIfNeeded(Form owner, string releaseNotesOverride = null)
+        public static bool HasUnseen()
         {
             string curVer = SelfUpdater.CurrentVersion;
             string seenVer = Settings.Get("LastSeenWhatsNewVersion", "");
-            if (string.Equals(seenVer, curVer, StringComparison.OrdinalIgnoreCase))
+            return !string.Equals(seenVer, curVer, StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static void MarkSeen()
+        {
+            Settings.Set("LastSeenWhatsNewVersion", SelfUpdater.CurrentVersion);
+        }
+
+        public static void ShowIfNeeded(Form owner, string releaseNotesOverride = null)
+        {
+            if (!HasUnseen())
                 return;
 
-            Settings.Set("LastSeenWhatsNewVersion", curVer);
+            MarkSeen();
             using (WhatsNewDialog dlg = new WhatsNewDialog(releaseNotesOverride))
             {
                 dlg.ShowDialog(owner);
@@ -704,6 +715,8 @@ namespace ZapretManager
 
         readonly string titleText;
         readonly string bodyText;
+        readonly Stopwatch fadeClock = new Stopwatch();
+        System.Windows.Forms.Timer fadeTimer;
 
         protected override CreateParams CreateParams
         {
@@ -737,6 +750,7 @@ namespace ZapretManager
             StartPosition = FormStartPosition.Manual;
             DoubleBuffered = true;
             BackColor = Theme.Current.BgCard;
+            Opacity = 0.0;
 
             Func<int, int> sc = px => Theme.Scale(this, px);
             int w = sc(340);
@@ -753,10 +767,45 @@ namespace ZapretManager
         public void ShowNoActivateAt(Point screenLocation)
         {
             Location = screenLocation;
+            Opacity = 0.0;
             if (!IsHandleCreated) CreateHandle();
             SetWindowPos(Handle, HWND_TOPMOST, screenLocation.X, screenLocation.Y, Width, Height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
             ShowWindow(Handle, SW_SHOWNOACTIVATE);
             Invalidate();
+
+            if (fadeTimer == null)
+            {
+                fadeTimer = new System.Windows.Forms.Timer { Interval = 16 };
+                fadeTimer.Tick += delegate
+                {
+                    if (IsDisposed)
+                    {
+                        fadeTimer.Stop();
+                        return;
+                    }
+                    double u = Math.Min(1.0, fadeClock.Elapsed.TotalMilliseconds / 110.0);
+                    double inv = 1.0 - u;
+                    Opacity = 1.0 - inv * inv * inv;
+                    if (u >= 1.0)
+                    {
+                        Opacity = 1.0;
+                        fadeTimer.Stop();
+                    }
+                };
+            }
+            fadeClock.Restart();
+            fadeTimer.Start();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && fadeTimer != null)
+            {
+                fadeTimer.Stop();
+                fadeTimer.Dispose();
+                fadeTimer = null;
+            }
+            base.Dispose(disposing);
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -978,7 +1027,7 @@ namespace ZapretManager
             Size clientSz = ownerForm.ClientSize;
             Bounds = new Rectangle(origin, clientSz);
 
-            blurredBackdrop = CaptureBlurredBackdrop(origin, clientSz);
+            blurredBackdrop = Theme.CaptureBlurredClientBackdrop(ownerForm);
 
             int dw = Math.Min(sc(792), Math.Max(sc(560), clientSz.Width - sc(36)));
             int dh = Math.Min(sc(508), Math.Max(sc(380), clientSz.Height - sc(32)));
@@ -1047,47 +1096,6 @@ namespace ZapretManager
                 lastTicks = 0;
                 animTimer.Start();
             };
-        }
-
-        static Bitmap CaptureBlurredBackdrop(Point screenOrigin, Size size)
-        {
-            if (size.Width < 10 || size.Height < 10) return null;
-            try
-            {
-                using (Bitmap raw = new Bitmap(size.Width, size.Height, PixelFormat.Format24bppRgb))
-                {
-                    using (Graphics g = Graphics.FromImage(raw))
-                        g.CopyFromScreen(screenOrigin, Point.Empty, size);
-
-                    int smallW = Math.Max(32, (int)(size.Width / 2.3));
-                    int smallH = Math.Max(32, (int)(size.Height / 2.3));
-                    using (Bitmap small = new Bitmap(smallW, smallH, PixelFormat.Format24bppRgb))
-                    {
-                        using (Graphics g1 = Graphics.FromImage(small))
-                        {
-                            g1.InterpolationMode = InterpolationMode.HighQualityBilinear;
-                            g1.DrawImage(raw, 0, 0, smallW, smallH);
-                        }
-
-                        Bitmap blurred = new Bitmap(size.Width, size.Height, PixelFormat.Format24bppRgb);
-                        using (Graphics gb = Graphics.FromImage(blurred))
-                        {
-                            gb.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                            gb.DrawImage(small, 0, 0, size.Width, size.Height);
-                            Color dim = Theme.Current.IsDark
-                                ? Color.FromArgb(62, 8, 11, 18)
-                                : Color.FromArgb(48, 15, 23, 42);
-                            using (SolidBrush br = new SolidBrush(dim))
-                                gb.FillRectangle(br, 0, 0, size.Width, size.Height);
-                        }
-                        return blurred;
-                    }
-                }
-            }
-            catch
-            {
-                return null;
-            }
         }
 
         static bool ColorsEqual(Color? a, Color? b)
@@ -2276,6 +2284,7 @@ namespace ZapretManager
             AutoScaleMode = AutoScaleMode.Dpi;
             ResumeLayout(false);
             PerformLayout();
+            Theme.AttachFadeIn(this, 140);
         }
     }
 }

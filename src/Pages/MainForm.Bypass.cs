@@ -19,36 +19,36 @@ namespace ZapretManager
 
             Panel heroCard = RegisterCard(Theme.CreateCard(14));
             heroCard.Dock = DockStyle.Top;
-            heroCard.Height = 132;
+            heroCard.Height = 122;
 
             btnHeroPower = new AnimatedPowerButton
             {
-                Location = new Point(14, 16),
-                Size = new Size(52, 52)
+                Location = new Point(14, 12),
+                Size = new Size(50, 50)
             };
             btnHeroPower.Click += delegate { ToggleBypassQuick(); };
             lblHeroStatus = RegisterPrimary(new Label
             {
                 Text = "Обход выключен",
                 Font = new Font("Segoe UI Semibold", 13f),
-                Location = new Point(76, 14),
+                Location = new Point(74, 10),
                 Size = new Size(340, 26)
             });
             lblHeroDetail = RegisterSecondary(new Label
             {
                 Text = "Выберите стратегию или запустите автоподбор.",
                 Font = new Font("Segoe UI", 8.8f),
-                Location = new Point(76, 42),
-                Size = new Size(420, 34)
+                Location = new Point(74, 36),
+                Size = new Size(420, 32)
             });
 
             btnSmartSelect = RegisterButton(Theme.CreateButton("Автоподбор лучшей стратегии", primary: true));
-            btnSmartSelect.Size = new Size(246, 36);
+            btnSmartSelect.Size = new Size(246, 34);
             btnSmartSelect.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnSmartSelect.Click += delegate { StartSmartAutoSelect(fromWizard: false); };
 
             btnTuneParamsStub = RegisterButton(Theme.CreateButton("Подбор параметров"));
-            btnTuneParamsStub.Size = new Size(246, 28);
+            btnTuneParamsStub.Size = new Size(246, 26);
             btnTuneParamsStub.Font = new Font("Segoe UI Semibold", 8.6f);
             btnTuneParamsStub.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnTuneParamsStub.Click += delegate { StartParameterTuning(); };
@@ -57,8 +57,8 @@ namespace ZapretManager
 
             FlowLayoutPanel actionRow = new FlowLayoutPanel
             {
-                Location = new Point(14, 86),
-                Height = 40,
+                Location = new Point(14, 76),
+                Height = 38,
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 WrapContents = false,
                 FlowDirection = FlowDirection.LeftToRight
@@ -109,8 +109,8 @@ namespace ZapretManager
             heroCard.Resize += delegate
             {
                 int rx = heroCard.ClientSize.Width - btnSmartSelect.Width - S(16);
-                btnSmartSelect.Location = new Point(rx, S(12));
-                btnTuneParamsStub.Location = new Point(rx, S(52));
+                btnSmartSelect.Location = new Point(rx, S(10));
+                btnTuneParamsStub.Location = new Point(rx, S(48));
                 actionRow.Width = Math.Max(S(240), heroCard.ClientSize.Width - S(28));
             };
 
@@ -119,7 +119,8 @@ namespace ZapretManager
                 Dock = DockStyle.Fill,
                 ColumnCount = 2,
                 RowCount = 1,
-                Padding = new Padding(0, 10, 0, 0)
+                Padding = new Padding(0, 6, 0, 0),
+                MinimumSize = new Size(0, 470)
             };
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 46f));
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 54f));
@@ -189,72 +190,72 @@ namespace ZapretManager
                 Margin = new Padding(0)
             };
             rightCol.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            rightCol.RowStyles.Add(new RowStyle(SizeType.Absolute, 110f));
-            rightCol.RowStyles.Add(new RowStyle(SizeType.Absolute, 110f));
-            rightCol.RowStyles.Add(new RowStyle(SizeType.Absolute, 110f));
-            rightCol.RowStyles.Add(new RowStyle(SizeType.Absolute, 110f));
+            rightCol.RowStyles.Add(new RowStyle(SizeType.Absolute, 92f));
+            rightCol.RowStyles.Add(new RowStyle(SizeType.Absolute, 92f));
+            rightCol.RowStyles.Add(new RowStyle(SizeType.Absolute, 92f));
+            rightCol.RowStyles.Add(new RowStyle(SizeType.Absolute, 92f));
             rightCol.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
-            Panel fakeCard = RegisterCard(Theme.CreateCard(12));
+            Panel fakeCard = RegisterCard(Theme.CreateCard(10));
             fakeCard.Dock = DockStyle.Fill;
-            fakeCard.Margin = new Padding(0, 0, 0, 8);
-            Label lblFakeTitle = RegisterPrimary(new Label { Text = "Активные fake-пакеты (ACTIVE_*.bin)", Font = new Font("Segoe UI Semibold", 9.8f), Location = new Point(12, 8), AutoSize = true });
+            fakeCard.Margin = new Padding(0, 0, 0, 6);
+            Label lblFakeTitle = RegisterPrimary(new Label { Text = "Активные fake-пакеты (ACTIVE_*.bin)", Font = new Font("Segoe UI Semibold", 9.6f), Location = new Point(12, 6), AutoSize = true });
             fakeCard.Controls.Add(lblFakeTitle);
             HelpBadgeControl badgeFake = new HelpBadgeControl(
                 "Активные fake-пакеты",
                 "Фейковые QUIC/UDP-пакеты, которые отправляются перед реальным трафиком, чтобы сбить DPI провайдера с толку при установке голосового соединения в Discord и онлайн-играх.\n\nЕсли голос в Discord или игры не подключаются — попробуйте выбрать другой пакет и нажать «Применить».")
             {
-                Location = new Point(280, 7)
+                Location = new Point(280, 5)
             };
             fakeCard.Controls.Add(badgeFake);
-            fakeCard.Controls.Add(RegisterSecondary(new Label { Text = "Discord UDP:", Location = new Point(12, 37), AutoSize = true }));
-            cmbFakeDiscord = new ComboBox { Location = new Point(108, 34), Width = 190, DropDownStyle = ComboBoxStyle.DropDownList };
+            fakeCard.Controls.Add(RegisterSecondary(new Label { Text = "Discord UDP:", Location = new Point(12, 30), AutoSize = true }));
+            cmbFakeDiscord = new ComboBox { Location = new Point(108, 27), Width = 190, DropDownStyle = ComboBoxStyle.DropDownList };
             cmbFakeDiscord.SelectedIndexChanged += delegate { if (!suppressSettingEvents) UpdateFilterApplyButtons(); };
             inputControls.Add(cmbFakeDiscord);
             fakeCard.Controls.Add(cmbFakeDiscord);
-            fakeCard.Controls.Add(RegisterSecondary(new Label { Text = "Game UDP:", Location = new Point(12, 70), AutoSize = true }));
-            cmbFakeGame = new ComboBox { Location = new Point(108, 67), Width = 190, DropDownStyle = ComboBoxStyle.DropDownList };
+            fakeCard.Controls.Add(RegisterSecondary(new Label { Text = "Game UDP:", Location = new Point(12, 60), AutoSize = true }));
+            cmbFakeGame = new ComboBox { Location = new Point(108, 57), Width = 190, DropDownStyle = ComboBoxStyle.DropDownList };
             cmbFakeGame.SelectedIndexChanged += delegate { if (!suppressSettingEvents) UpdateFilterApplyButtons(); };
             inputControls.Add(cmbFakeGame);
             fakeCard.Controls.Add(cmbFakeGame);
             btnApplyFakes = RegisterButton(Theme.CreateButton("Применить", primary: true));
-            btnApplyFakes.Location = new Point(310, 34);
-            btnApplyFakes.Size = new Size(106, 28);
+            btnApplyFakes.Location = new Point(310, 26);
+            btnApplyFakes.Size = new Size(106, 26);
             btnApplyFakes.Enabled = false;
             btnApplyFakes.Click += delegate { ApplyFakes(); };
             fakeCard.Controls.Add(btnApplyFakes);
             btnResetFakes = RegisterButton(Theme.CreateButton("Сбросить"));
-            btnResetFakes.Location = new Point(310, 66);
-            btnResetFakes.Size = new Size(106, 28);
+            btnResetFakes.Location = new Point(310, 56);
+            btnResetFakes.Size = new Size(106, 26);
             btnResetFakes.Click += delegate { ResetFakes(); };
             fakeCard.Controls.Add(btnResetFakes);
             fakeCard.Resize += delegate
             {
                 badgeFake.Location = new Point(lblFakeTitle.Right + S(8), Math.Max(0, lblFakeTitle.Top - S(1)));
                 int btnX = Math.Max(S(290), fakeCard.ClientSize.Width - btnApplyFakes.Width - S(14));
-                btnApplyFakes.Location = new Point(btnX, S(34));
-                btnResetFakes.Location = new Point(btnX, S(66));
+                btnApplyFakes.Location = new Point(btnX, S(26));
+                btnResetFakes.Location = new Point(btnX, S(56));
                 int cbX = cmbFakeDiscord.Left;
                 int cbW = Math.Max(S(140), btnX - cbX - S(12));
                 cmbFakeDiscord.Width = cbW;
                 cmbFakeGame.Width = cbW;
             };
 
-            Panel gameCard = RegisterCard(Theme.CreateCard(12));
+            Panel gameCard = RegisterCard(Theme.CreateCard(10));
             gameCard.Dock = DockStyle.Fill;
-            gameCard.Margin = new Padding(0, 0, 0, 8);
-            Label lblGameTitle = RegisterPrimary(new Label { Text = "Игровой фильтр портов", Font = new Font("Segoe UI Semibold", 9.8f), Location = new Point(12, 8), AutoSize = true });
+            gameCard.Margin = new Padding(0, 0, 0, 6);
+            Label lblGameTitle = RegisterPrimary(new Label { Text = "Игровой фильтр портов", Font = new Font("Segoe UI Semibold", 9.6f), Location = new Point(12, 6), AutoSize = true });
             gameCard.Controls.Add(lblGameTitle);
             HelpBadgeControl badgeGame = new HelpBadgeControl(
                 "Игровой фильтр портов",
                 "Расширяет обход DPI на дополнительные диапазоны TCP и UDP портов (по умолчанию 1024–65535), используемые в онлайн-играх и лаунчерах.\n\nВключайте фильтр, если не заходит в матч, лобби или голосовой чат игры.")
             {
-                Location = new Point(200, 7)
+                Location = new Point(200, 5)
             };
             gameCard.Controls.Add(badgeGame);
-            chkGameAll = RegisterCheck(new CheckBox { Text = "TCP + UDP", Location = new Point(12, 34), AutoSize = true });
-            chkGameTcp = RegisterCheck(new CheckBox { Text = "TCP", Location = new Point(110, 34), AutoSize = true });
-            chkGameUdp = RegisterCheck(new CheckBox { Text = "UDP", Location = new Point(170, 34), AutoSize = true });
+            chkGameAll = RegisterCheck(new CheckBox { Text = "TCP + UDP", Location = new Point(12, 28), AutoSize = true });
+            chkGameTcp = RegisterCheck(new CheckBox { Text = "TCP", Location = new Point(110, 28), AutoSize = true });
+            chkGameUdp = RegisterCheck(new CheckBox { Text = "UDP", Location = new Point(170, 28), AutoSize = true });
             bool syncingGameChecks = false;
             chkGameAll.CheckedChanged += delegate
             {
@@ -284,25 +285,25 @@ namespace ZapretManager
             gameCard.Controls.Add(chkGameAll);
             gameCard.Controls.Add(chkGameTcp);
             gameCard.Controls.Add(chkGameUdp);
-            gameCard.Controls.Add(RegisterSecondary(new Label { Text = "TCP:", Location = new Point(12, 68), AutoSize = true }));
-            txtTcp = new TextBox { Location = new Point(48, 65), Width = 104, Text = "1024-65535", BorderStyle = BorderStyle.FixedSingle };
+            gameCard.Controls.Add(RegisterSecondary(new Label { Text = "TCP:", Location = new Point(12, 58), AutoSize = true }));
+            txtTcp = new TextBox { Location = new Point(48, 55), Width = 104, Text = "1024-65535", BorderStyle = BorderStyle.FixedSingle };
             txtTcp.TextChanged += delegate { if (!suppressSettingEvents) UpdateFilterApplyButtons(); };
             inputControls.Add(txtTcp);
             gameCard.Controls.Add(txtTcp);
-            gameCard.Controls.Add(RegisterSecondary(new Label { Text = "UDP:", Location = new Point(164, 68), AutoSize = true }));
-            txtUdp = new TextBox { Location = new Point(202, 65), Width = 104, Text = "1024-65535", BorderStyle = BorderStyle.FixedSingle };
+            gameCard.Controls.Add(RegisterSecondary(new Label { Text = "UDP:", Location = new Point(164, 58), AutoSize = true }));
+            txtUdp = new TextBox { Location = new Point(202, 55), Width = 104, Text = "1024-65535", BorderStyle = BorderStyle.FixedSingle };
             txtUdp.TextChanged += delegate { if (!suppressSettingEvents) UpdateFilterApplyButtons(); };
             inputControls.Add(txtUdp);
             gameCard.Controls.Add(txtUdp);
             btnGameApply = RegisterButton(Theme.CreateButton("Применить", primary: true));
-            btnGameApply.Location = new Point(314, 34);
-            btnGameApply.Size = new Size(106, 28);
+            btnGameApply.Location = new Point(314, 26);
+            btnGameApply.Size = new Size(106, 26);
             btnGameApply.Enabled = false;
             btnGameApply.Click += delegate { ApplyGameFilter(); };
             gameCard.Controls.Add(btnGameApply);
             btnGameReset = RegisterButton(Theme.CreateButton("Сбросить"));
-            btnGameReset.Location = new Point(314, 66);
-            btnGameReset.Size = new Size(106, 28);
+            btnGameReset.Location = new Point(314, 56);
+            btnGameReset.Size = new Size(106, 26);
             btnGameReset.Click += delegate { ResetGameFilter(); };
             gameCard.Controls.Add(btnGameReset);
             gameCard.Resize += delegate
@@ -310,56 +311,56 @@ namespace ZapretManager
                 badgeGame.Location = new Point(lblGameTitle.Right + S(8), Math.Max(0, lblGameTitle.Top - S(1)));
                 int minBtnX = Math.Max(S(314), txtUdp.Right + S(8));
                 int btnX = Math.Max(minBtnX, gameCard.ClientSize.Width - btnGameApply.Width - S(14));
-                btnGameApply.Location = new Point(btnX, S(34));
-                btnGameReset.Location = new Point(btnX, S(66));
+                btnGameApply.Location = new Point(btnX, S(26));
+                btnGameReset.Location = new Point(btnX, S(56));
             };
 
-            Panel ipsetCard = RegisterCard(Theme.CreateCard(12));
+            Panel ipsetCard = RegisterCard(Theme.CreateCard(10));
             ipsetCard.Dock = DockStyle.Fill;
-            ipsetCard.Margin = new Padding(0, 0, 0, 8);
-            Label lblIpsetTitle = RegisterPrimary(new Label { Text = "IPSet-фильтр", Font = new Font("Segoe UI Semibold", 9.8f), Location = new Point(12, 8), AutoSize = true });
+            ipsetCard.Margin = new Padding(0, 0, 0, 6);
+            Label lblIpsetTitle = RegisterPrimary(new Label { Text = "IPSet-фильтр", Font = new Font("Segoe UI Semibold", 9.6f), Location = new Point(12, 6), AutoSize = true });
             ipsetCard.Controls.Add(lblIpsetTitle);
             HelpBadgeControl badgeIpset = new HelpBadgeControl(
                 "IPSet-фильтр",
                 "Управляет фильтрацией трафика по спискам IP-адресов:\n• loaded — обход применяется только к IP из списка ipset-all.txt;\n• none — фильтрация по IP отключена (работает только по доменам);\n• any — обход применяется ко всем IP-адресам.")
             {
-                Location = new Point(140, 7)
+                Location = new Point(140, 5)
             };
             ipsetCard.Controls.Add(badgeIpset);
-            cmbIpset = new ComboBox { Location = new Point(12, 34), Width = 230, DropDownStyle = ComboBoxStyle.DropDownList };
+            cmbIpset = new ComboBox { Location = new Point(12, 27), Width = 230, DropDownStyle = ComboBoxStyle.DropDownList };
             cmbIpset.Items.AddRange(new object[] { "loaded — только из списка", "none — не фильтровать", "any — фильтровать всё" });
             cmbIpset.SelectedIndexChanged += delegate { if (!suppressSettingEvents) UpdateFilterApplyButtons(); };
             inputControls.Add(cmbIpset);
             ipsetCard.Controls.Add(cmbIpset);
             btnIpsetApply = RegisterButton(Theme.CreateButton("Применить", primary: true));
-            btnIpsetApply.Location = new Point(252, 34);
-            btnIpsetApply.Size = new Size(106, 28);
+            btnIpsetApply.Location = new Point(252, 26);
+            btnIpsetApply.Size = new Size(106, 26);
             btnIpsetApply.Enabled = false;
             btnIpsetApply.Click += delegate { ApplyIpset(); };
             ipsetCard.Controls.Add(btnIpsetApply);
             btnIpsetReset = RegisterButton(Theme.CreateButton("Сбросить"));
-            btnIpsetReset.Location = new Point(252, 66);
-            btnIpsetReset.Size = new Size(106, 28);
+            btnIpsetReset.Location = new Point(252, 56);
+            btnIpsetReset.Size = new Size(106, 26);
             btnIpsetReset.Click += delegate { ResetIpset(); };
             ipsetCard.Controls.Add(btnIpsetReset);
             btnIpsetUpdate = RegisterButton(Theme.CreateButton("Обновить IPSet с GitHub"));
-            btnIpsetUpdate.Location = new Point(12, 66);
-            btnIpsetUpdate.Size = new Size(200, 28);
+            btnIpsetUpdate.Location = new Point(12, 56);
+            btnIpsetUpdate.Size = new Size(200, 26);
             btnIpsetUpdate.Click += delegate { RunTask(Zapret.UpdateIpset, "Обновление IPSet"); };
             ipsetCard.Controls.Add(btnIpsetUpdate);
             ipsetCard.Resize += delegate
             {
                 badgeIpset.Location = new Point(lblIpsetTitle.Right + S(8), Math.Max(0, lblIpsetTitle.Top - S(1)));
                 int btnX = Math.Max(S(252), ipsetCard.ClientSize.Width - btnIpsetApply.Width - S(14));
-                btnIpsetApply.Location = new Point(btnX, S(34));
-                btnIpsetReset.Location = new Point(btnX, S(66));
+                btnIpsetApply.Location = new Point(btnX, S(26));
+                btnIpsetReset.Location = new Point(btnX, S(56));
                 cmbIpset.Width = Math.Max(S(180), btnX - cmbIpset.Left - S(12));
             };
 
-            Panel ytWsCard = RegisterCard(Theme.CreateCard(12));
+            Panel ytWsCard = RegisterCard(Theme.CreateCard(10));
             ytWsCard.Dock = DockStyle.Fill;
-            ytWsCard.Margin = new Padding(0, 0, 0, 8);
-            Label lblYtWsTitle = RegisterPrimary(new Label { Text = "YouTube WS", Font = new Font("Segoe UI Semibold", 9.8f), Location = new Point(12, 8), AutoSize = true });
+            ytWsCard.Margin = new Padding(0, 0, 0, 6);
+            Label lblYtWsTitle = RegisterPrimary(new Label { Text = "YouTube WS", Font = new Font("Segoe UI Semibold", 9.6f), Location = new Point(12, 6), AutoSize = true });
             ytWsCard.Controls.Add(lblYtWsTitle);
             HelpBadgeControl badgeYtWs = new HelpBadgeControl(
                 "YouTube WS (Window Size для googlevideo.com)",
@@ -370,10 +371,10 @@ namespace ZapretManager
                 "• 4. ws-disorder2 — альтернативное разбиение ClientHello (pos=1,sld+2,midsld+2,endhost-3) без fake.\n\n" +
                 "Если видео на YouTube не грузятся на одном режиме — переключите режим, нажмите «Применить» и перезапустите обход.")
             {
-                Location = new Point(120, 7)
+                Location = new Point(120, 5)
             };
             ytWsCard.Controls.Add(badgeYtWs);
-            cmbYoutubeWs = new ComboBox { Location = new Point(12, 34), Width = 230, DropDownStyle = ComboBoxStyle.DropDownList };
+            cmbYoutubeWs = new ComboBox { Location = new Point(12, 27), Width = 230, DropDownStyle = ComboBoxStyle.DropDownList };
             cmbYoutubeWs.Items.AddRange(new object[]
             {
                 "1. disabled — отключён",
@@ -387,46 +388,47 @@ namespace ZapretManager
             lblYoutubeWsStatus = RegisterSecondary(new Label
             {
                 Text = "Текущий режим: [ws-disorder]",
-                Location = new Point(12, 70),
-                Size = new Size(240, 20),
-                Font = new Font("Segoe UI", 8.5f)
+                Location = new Point(12, 59),
+                Size = new Size(240, 18),
+                Font = new Font("Segoe UI", 8.4f)
             });
             ytWsCard.Controls.Add(lblYoutubeWsStatus);
             btnYoutubeWsApply = RegisterButton(Theme.CreateButton("Применить", primary: true));
-            btnYoutubeWsApply.Location = new Point(252, 34);
-            btnYoutubeWsApply.Size = new Size(106, 28);
+            btnYoutubeWsApply.Location = new Point(252, 26);
+            btnYoutubeWsApply.Size = new Size(106, 26);
             btnYoutubeWsApply.Enabled = false;
             btnYoutubeWsApply.Click += delegate { ApplyYoutubeWs(); };
             ytWsCard.Controls.Add(btnYoutubeWsApply);
             btnYoutubeWsReset = RegisterButton(Theme.CreateButton("Сбросить"));
-            btnYoutubeWsReset.Location = new Point(252, 66);
-            btnYoutubeWsReset.Size = new Size(106, 28);
+            btnYoutubeWsReset.Location = new Point(252, 56);
+            btnYoutubeWsReset.Size = new Size(106, 26);
             btnYoutubeWsReset.Click += delegate { ResetYoutubeWs(); };
             ytWsCard.Controls.Add(btnYoutubeWsReset);
             ytWsCard.Resize += delegate
             {
                 badgeYtWs.Location = new Point(lblYtWsTitle.Right + S(8), Math.Max(0, lblYtWsTitle.Top - S(1)));
                 int btnX = Math.Max(S(252), ytWsCard.ClientSize.Width - btnYoutubeWsApply.Width - S(14));
-                btnYoutubeWsApply.Location = new Point(btnX, S(34));
-                btnYoutubeWsReset.Location = new Point(btnX, S(66));
+                btnYoutubeWsApply.Location = new Point(btnX, S(26));
+                btnYoutubeWsReset.Location = new Point(btnX, S(56));
                 int cw = Math.Max(S(180), btnX - cmbYoutubeWs.Left - S(12));
                 cmbYoutubeWs.Width = cw;
                 lblYoutubeWsStatus.Width = cw;
             };
 
-            Panel dnsCard = RegisterCard(Theme.CreateCard(12));
+            Panel dnsCard = RegisterCard(Theme.CreateCard(10));
             dnsCard.Dock = DockStyle.Fill;
             dnsCard.Margin = new Padding(0);
-            Label lblDnsTitle = RegisterPrimary(new Label { Text = "DNS-сервер", Font = new Font("Segoe UI Semibold", 9.8f), Location = new Point(12, 8), AutoSize = true });
+            dnsCard.MinimumSize = new Size(0, 90);
+            Label lblDnsTitle = RegisterPrimary(new Label { Text = "DNS-сервер", Font = new Font("Segoe UI Semibold", 9.6f), Location = new Point(12, 6), AutoSize = true });
             dnsCard.Controls.Add(lblDnsTitle);
             HelpBadgeControl badgeDns = new HelpBadgeControl(
                 "DNS-сервер",
                 "Переключает DNS-сервер активного сетевого адаптера Windows (Ethernet / Wi-Fi) и очищает кэш DNS.\n\nПомогает, если провайдер блокирует разрешение доменов (ошибка «Этот хост неизвестен»). Выберите провайдера и нажмите «Применить», а «Сбросить» вернёт режим «Авто (DHCP)».")
             {
-                Location = new Point(120, 7)
+                Location = new Point(120, 5)
             };
             dnsCard.Controls.Add(badgeDns);
-            cmbDnsPreset = new ComboBox { Location = new Point(12, 34), Width = 230, DropDownStyle = ComboBoxStyle.DropDownList };
+            cmbDnsPreset = new ComboBox { Location = new Point(12, 27), Width = 230, DropDownStyle = ComboBoxStyle.DropDownList };
             foreach (DnsPreset pr in DnsManager.Presets)
                 cmbDnsPreset.Items.Add(pr.IsAuto ? pr.Name : (pr.Name + " (" + pr.Primary + ")"));
             if (cmbDnsPreset.Items.Count > 0) cmbDnsPreset.SelectedIndex = 0;
@@ -436,29 +438,29 @@ namespace ZapretManager
             lblDnsStatus = RegisterSecondary(new Label
             {
                 Text = "Текущий DNS: …",
-                Location = new Point(12, 70),
-                Size = new Size(240, 20),
-                Font = new Font("Segoe UI", 8.5f),
+                Location = new Point(12, 59),
+                Size = new Size(240, 18),
+                Font = new Font("Segoe UI", 8.4f),
                 AutoEllipsis = true
             });
             dnsCard.Controls.Add(lblDnsStatus);
             btnDnsApply = RegisterButton(Theme.CreateButton("Применить", primary: true));
-            btnDnsApply.Location = new Point(252, 34);
-            btnDnsApply.Size = new Size(106, 28);
+            btnDnsApply.Location = new Point(252, 26);
+            btnDnsApply.Size = new Size(106, 26);
             btnDnsApply.Enabled = false;
             btnDnsApply.Click += delegate { ApplyDnsFromCard(); };
             dnsCard.Controls.Add(btnDnsApply);
             btnDnsReset = RegisterButton(Theme.CreateButton("Сбросить"));
-            btnDnsReset.Location = new Point(252, 66);
-            btnDnsReset.Size = new Size(106, 28);
+            btnDnsReset.Location = new Point(252, 56);
+            btnDnsReset.Size = new Size(106, 26);
             btnDnsReset.Click += delegate { ResetDnsFromCard(); };
             dnsCard.Controls.Add(btnDnsReset);
             dnsCard.Resize += delegate
             {
                 badgeDns.Location = new Point(lblDnsTitle.Right + S(8), Math.Max(0, lblDnsTitle.Top - S(1)));
                 int btnX = Math.Max(S(252), dnsCard.ClientSize.Width - btnDnsApply.Width - S(14));
-                btnDnsApply.Location = new Point(btnX, S(34));
-                btnDnsReset.Location = new Point(btnX, S(66));
+                btnDnsApply.Location = new Point(btnX, S(26));
+                btnDnsReset.Location = new Point(btnX, S(56));
                 int cw = Math.Max(S(180), btnX - cmbDnsPreset.Left - S(12));
                 cmbDnsPreset.Width = cw;
                 lblDnsStatus.Width = cw;
@@ -526,7 +528,7 @@ namespace ZapretManager
                     presetsFlow.Bounds = new Rectangle(S(12), S(31), Math.Max(S(160), presetsStrip.ClientSize.Width - S(24)), S(42));
             };
 
-            Panel spacerPresets = new Panel { Dock = DockStyle.Top, Height = 8, BackColor = Color.Transparent };
+            Panel spacerPresets = new Panel { Dock = DockStyle.Top, Height = 6, BackColor = Color.Transparent };
 
             page.Controls.Add(grid);
             page.Controls.Add(presetsStrip);
