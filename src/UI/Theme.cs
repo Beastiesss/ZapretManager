@@ -475,12 +475,13 @@ namespace ZapretManager
             if (root == null || root.IsDisposed) return;
             try
             {
-                if (root is ComboBox cb)
+                if (root is ThemedComboBox tcb)
                 {
-                    if (cb.FlatStyle != FlatStyle.Flat)
-                        cb.FlatStyle = FlatStyle.Flat;
-                    if (cb.IsHandleCreated)
-                        SetWindowTheme(cb.Handle, p.IsDark ? "DarkMode_CFD" : "Explorer", null);
+                    tcb.RefreshTheme();
+                }
+                else if (root is ComboBox cb && cb.IsHandleCreated)
+                {
+                    SetWindowTheme(cb.Handle, p.IsDark ? "DarkMode_CFD" : "Explorer", null);
                 }
                 else if (root.IsHandleCreated && (root is ScrollableControl || root is ListView || root is ListBox || root is TextBoxBase))
                 {
@@ -491,6 +492,31 @@ namespace ZapretManager
 
             foreach (Control child in root.Controls)
                 ApplyNativeScrollbars(child, p);
+        }
+
+        public static Color SecondaryButtonFill(ThemePalette p)
+        {
+            return p.IsDark ? Color.FromArgb(50, 50, 55) : Color.FromArgb(236, 236, 240);
+        }
+
+        public static Color SecondaryButtonBorder(ThemePalette p)
+        {
+            return p.IsDark ? Color.FromArgb(74, 74, 81) : Color.FromArgb(196, 196, 204);
+        }
+
+        public static Color SecondaryButtonHover(ThemePalette p)
+        {
+            return p.IsDark ? Color.FromArgb(62, 62, 68) : Color.FromArgb(224, 224, 230);
+        }
+
+        public static Color DisabledButtonFill(ThemePalette p)
+        {
+            return p.IsDark ? Color.FromArgb(32, 32, 35) : Color.FromArgb(245, 245, 247);
+        }
+
+        public static Color DisabledButtonBorder(ThemePalette p)
+        {
+            return p.IsDark ? Color.FromArgb(46, 46, 51) : Color.FromArgb(226, 226, 230);
         }
 
         public static Button CreateButton(string text, bool primary = false, Color? customAccent = null)
@@ -531,13 +557,15 @@ namespace ZapretManager
             }
             else
             {
-                btn.BackColor = p.BgCard;
+                btn.BackColor = SecondaryButtonFill(p);
                 btn.ForeColor = p.TextPrimary;
                 btn.FlatAppearance.BorderSize = 1;
-                btn.FlatAppearance.BorderColor = p.Border;
-                btn.FlatAppearance.MouseOverBackColor = p.BgHover;
+                btn.FlatAppearance.BorderColor = SecondaryButtonBorder(p);
+                btn.FlatAppearance.MouseOverBackColor = SecondaryButtonHover(p);
                 btn.FlatAppearance.MouseDownBackColor = p.BgSelected;
             }
+            if (btn is ModernButton mb)
+                mb.SyncVisualState();
             btn.Invalidate();
         }
 
@@ -550,7 +578,7 @@ namespace ZapretManager
             };
         }
 
-        public static void ConfigureThemedListView(ListView lv)
+        public static void ConfigureThemedListView(ListView lv, int[] statusDotColumns = null)
         {
             lv.OwnerDraw = true;
             int[] baseWidths = new int[lv.Columns.Count];
@@ -590,10 +618,14 @@ namespace ZapretManager
                     e.Graphics.DrawLine(sep, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
                     e.Graphics.DrawLine(sep, e.Bounds.Right - 1, e.Bounds.Top + sepPad, e.Bounds.Right - 1, e.Bounds.Bottom - sepPad);
                 }
-                Rectangle textRect = new Rectangle(e.Bounds.X + Scale(lv, 8), e.Bounds.Y, Math.Max(0, e.Bounds.Width - Scale(lv, 12)), e.Bounds.Height);
+                bool isCenterDotCol = statusDotColumns != null && Array.IndexOf(statusDotColumns, e.ColumnIndex) >= 0;
+                Rectangle textRect = isCenterDotCol
+                    ? e.Bounds
+                    : new Rectangle(e.Bounds.X + Scale(lv, 8), e.Bounds.Y, Math.Max(0, e.Bounds.Width - Scale(lv, 12)), e.Bounds.Height);
+                TextFormatFlags flags = (isCenterDotCol ? TextFormatFlags.HorizontalCenter : TextFormatFlags.Left)
+                    | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis;
                 using (Font hf = new Font("Segoe UI Semibold", 8.6f))
-                    TextRenderer.DrawText(e.Graphics, e.Header.Text, hf, textRect, p.TextSecondary,
-                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+                    TextRenderer.DrawText(e.Graphics, e.Header.Text, hf, textRect, p.TextSecondary, flags);
             };
             lv.DrawItem += delegate(object s, DrawListViewItemEventArgs e)
             {
@@ -627,6 +659,28 @@ namespace ZapretManager
                 using (SolidBrush bg = new SolidBrush(bgColor))
                     e.Graphics.FillRectangle(bg, e.Bounds);
 
+                if (statusDotColumns != null && Array.IndexOf(statusDotColumns, e.ColumnIndex) >= 0)
+                {
+                    string sub = (e.SubItem.Text ?? "").Trim();
+                    if (string.Equals(sub, "OK", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(sub, "нет", StringComparison.OrdinalIgnoreCase))
+                    {
+                        bool isOk = string.Equals(sub, "OK", StringComparison.OrdinalIgnoreCase);
+                        int dotSz = Scale(lv, 8);
+                        float dx = e.Bounds.X + (e.Bounds.Width - dotSz) / 2f;
+                        float dy = e.Bounds.Y + (e.Bounds.Height - dotSz) / 2f;
+                        SmoothingMode prev = e.Graphics.SmoothingMode;
+                        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                        using (SolidBrush db = new SolidBrush(isOk ? p.Success : p.Danger))
+                            e.Graphics.FillEllipse(db, dx, dy, dotSz, dotSz);
+                        e.Graphics.SmoothingMode = prev;
+                        return;
+                    }
+                    TextRenderer.DrawText(e.Graphics, sub, lv.Font, e.Bounds, p.TextMuted,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                    return;
+                }
+
                 Color fg = e.Item.ForeColor;
                 if (fg == Color.Empty || fg == SystemColors.WindowText || fg == Color.Black)
                     fg = p.TextPrimary;
@@ -640,6 +694,9 @@ namespace ZapretManager
 
     public sealed class ModernButton : Button
     {
+        const int WM_CAPTURECHANGED = 0x0215;
+        const int WM_MOUSELEAVE = 0x02A3;
+
         readonly System.Windows.Forms.Timer animTimer;
         bool hovered;
         bool pressed;
@@ -653,7 +710,10 @@ namespace ZapretManager
         {
             FlatStyle = FlatStyle.Flat;
             DoubleBuffered = true;
-            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+            SetStyle(ControlStyles.UserPaint
+                | ControlStyles.AllPaintingInWmPaint
+                | ControlStyles.OptimizedDoubleBuffer
+                | ControlStyles.ResizeRedraw, true);
 
             animTimer = new System.Windows.Forms.Timer { Interval = 16 };
             animTimer.Tick += delegate { StepAnim(); };
@@ -662,6 +722,7 @@ namespace ZapretManager
             MouseLeave += delegate { hovered = false; pressed = false; EnsureAnim(); };
             MouseDown += delegate(object s, MouseEventArgs e)
             {
+                if (e.Button != MouseButtons.Left) return;
                 pressed = true;
                 rippleOrigin = e.Location;
                 rippleT = 0f;
@@ -671,14 +732,105 @@ namespace ZapretManager
             MouseUp += delegate { pressed = false; EnsureAnim(); Invalidate(); };
         }
 
+        protected override bool ShowFocusCues { get { return false; } }
+
+        public override void NotifyDefault(bool value) { }
+
+        protected override void OnPaintBackground(PaintEventArgs pevent) { }
+
+        bool IsPointerInside()
+        {
+            if (IsDisposed || !IsHandleCreated || !Visible || !Enabled) return false;
+            return ClientRectangle.Contains(PointToClient(Control.MousePosition));
+        }
+
+        void ResetVisualState(bool repaint)
+        {
+            hovered = false;
+            pressed = false;
+            hoverT = 0f;
+            rippleT = 1f;
+            animTimer.Stop();
+            if (repaint && !IsDisposed && IsHandleCreated)
+                Invalidate();
+        }
+
+        public void SyncVisualState()
+        {
+            if (!IsPointerInside())
+            {
+                hovered = false;
+                pressed = false;
+                if (hoverT > 0.01f && IsHandleCreated && Visible && Enabled)
+                    EnsureAnim();
+                else
+                    ResetVisualState(repaint: false);
+            }
+        }
+
+        protected override void OnEnabledChanged(EventArgs e)
+        {
+            base.OnEnabledChanged(e);
+            if (!Enabled)
+                ResetVisualState(repaint: true);
+            else
+                SyncVisualState();
+        }
+
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            if (!Visible)
+                ResetVisualState(repaint: false);
+            else
+                SyncVisualState();
+        }
+
+        protected override void OnLostFocus(EventArgs e)
+        {
+            base.OnLostFocus(e);
+            SyncVisualState();
+            Invalidate();
+        }
+
+        protected override void OnParentChanged(EventArgs e)
+        {
+            base.OnParentChanged(e);
+            SyncVisualState();
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            if (m.Msg == WM_CAPTURECHANGED || m.Msg == WM_MOUSELEAVE)
+            {
+                if (!IsPointerInside() && (hovered || pressed))
+                {
+                    hovered = false;
+                    pressed = false;
+                    EnsureAnim();
+                }
+            }
+        }
+
         void EnsureAnim()
         {
-            if (!animTimer.Enabled) animTimer.Start();
+            if (!IsDisposed && IsHandleCreated && !animTimer.Enabled)
+                animTimer.Start();
         }
 
         void StepAnim()
         {
-            if (IsDisposed) { animTimer.Stop(); return; }
+            if (IsDisposed || !Enabled || !Visible)
+            {
+                ResetVisualState(repaint: false);
+                return;
+            }
+            if (hovered && !IsPointerInside())
+            {
+                hovered = false;
+                pressed = false;
+            }
             bool active = false;
 
             float targetH = hovered ? 1f : 0f;
@@ -702,8 +854,14 @@ namespace ZapretManager
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
             ThemePalette p = Theme.Current;
+
+            if (hovered && !IsPointerInside())
+            {
+                hovered = false;
+                pressed = false;
+                hoverT = 0f;
+            }
 
             Color parentBg = Parent != null ? Parent.BackColor : p.BgMain;
             using (SolidBrush clear = new SolidBrush(parentBg))
@@ -715,7 +873,7 @@ namespace ZapretManager
 
             if (!Enabled)
             {
-                fill = p.IsDark ? Color.FromArgb(38, 38, 41) : Color.FromArgb(236, 236, 239);
+                fill = Theme.DisabledButtonFill(p);
                 textCol = p.TextMuted;
                 drawBorder = true;
             }
@@ -728,32 +886,48 @@ namespace ZapretManager
                 fill = UiAnim.LerpColor(BackColor, FlatAppearance.MouseOverBackColor, hoverT);
             }
 
-            RectangleF rect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            float r = Math.Min(CornerRadius, Math.Min(rect.Width, rect.Height) / 2f);
-            using (GraphicsPath path = RoundedPath(rect, r))
+            if (Width > 2 && Height > 2)
             {
-                using (SolidBrush b = new SolidBrush(fill))
-                    g.FillPath(b, path);
+                SmoothingMode prevSmooth = g.SmoothingMode;
+                PixelOffsetMode prevOffset = g.PixelOffsetMode;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
 
-                if (Enabled && rippleT < 1f)
+                RectangleF rect = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
+                float r = Math.Min(CornerRadius, Math.Min(rect.Width, rect.Height) / 2f);
+                using (GraphicsPath path = RoundedPath(rect, r))
                 {
-                    Region prevClip = g.Clip;
-                    g.SetClip(path, CombineMode.Intersect);
-                    float maxR = (float)Math.Sqrt(Width * Width + Height * Height);
-                    float curR = maxR * (0.15f + rippleT * 0.85f);
-                    int alpha = (int)((1f - rippleT) * (p.IsDark ? 55f : 42f));
-                    Color ripCol = ForeColor == Color.White ? Color.White : p.Accent;
-                    using (SolidBrush rb = new SolidBrush(Color.FromArgb(alpha, ripCol)))
-                        g.FillEllipse(rb, rippleOrigin.X - curR, rippleOrigin.Y - curR, curR * 2f, curR * 2f);
-                    g.Clip = prevClip;
+                    using (SolidBrush b = new SolidBrush(fill))
+                        g.FillPath(b, path);
+
+                    if (Enabled && rippleT < 1f)
+                    {
+                        GraphicsState gs = g.Save();
+                        g.SetClip(path, CombineMode.Intersect);
+                        float maxR = (float)Math.Sqrt(Width * Width + Height * Height);
+                        float curR = maxR * (0.15f + rippleT * 0.85f);
+                        int alpha = (int)((1f - rippleT) * (p.IsDark ? 55f : 42f));
+                        Color ripCol = ForeColor == Color.White ? Color.White : p.Accent;
+                        using (SolidBrush rb = new SolidBrush(Color.FromArgb(alpha, ripCol)))
+                            g.FillEllipse(rb, rippleOrigin.X - curR, rippleOrigin.Y - curR, curR * 2f, curR * 2f);
+                        g.Restore(gs);
+                    }
+
+                    if (drawBorder)
+                    {
+                        Color baseBorder = !Enabled
+                            ? Theme.DisabledButtonBorder(p)
+                            : (FlatAppearance.BorderColor != Color.Empty ? FlatAppearance.BorderColor : Theme.SecondaryButtonBorder(p));
+                        Color borderCol = hovered && Enabled && hoverT > 0.01f
+                            ? UiAnim.LerpColor(baseBorder, p.Accent, hoverT * 0.65f)
+                            : baseBorder;
+                        using (Pen pen = new Pen(borderCol, 1f))
+                            g.DrawPath(pen, path);
+                    }
                 }
 
-                if (drawBorder)
-                {
-                    Color borderCol = hovered && Enabled ? UiAnim.LerpColor(p.Border, p.Accent, hoverT * 0.65f) : p.Border;
-                    using (Pen pen = new Pen(borderCol, 1f))
-                        g.DrawPath(pen, path);
-                }
+                g.SmoothingMode = prevSmooth;
+                g.PixelOffsetMode = prevOffset;
             }
 
             if (Image != null && string.IsNullOrEmpty(Text))
@@ -786,6 +960,322 @@ namespace ZapretManager
             p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
             p.CloseFigure();
             return p;
+        }
+    }
+
+    public sealed class ThemedComboBox : ComboBox
+    {
+        const int WM_PAINT = 0x000F;
+        const int WM_ERASEBKGND = 0x0014;
+        const int WM_CAPTURECHANGED = 0x0215;
+
+        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
+        static extern int SetWindowTheme(IntPtr hWnd, string pszSubAppName, string pszSubIdList);
+
+        [DllImport("user32.dll")]
+        static extern IntPtr BeginPaint(IntPtr hWnd, out PAINTSTRUCT lpPaint);
+
+        [DllImport("user32.dll")]
+        static extern bool EndPaint(IntPtr hWnd, ref PAINTSTRUCT lpPaint);
+
+        [DllImport("user32.dll")]
+        static extern bool GetComboBoxInfo(IntPtr hwndCombo, ref COMBOBOXINFO pcbi);
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct RECT
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct PAINTSTRUCT
+        {
+            public IntPtr hdc;
+            public bool fErase;
+            public RECT rcPaint;
+            public bool fRestore;
+            public bool fIncUpdate;
+            public int r0, r1, r2, r3, r4, r5, r6, r7;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct COMBOBOXINFO
+        {
+            public int cbSize;
+            public RECT rcItem;
+            public RECT rcButton;
+            public int stateButton;
+            public IntPtr hwndCombo;
+            public IntPtr hwndItem;
+            public IntPtr hwndList;
+        }
+
+        bool hovered;
+        bool dropOpen;
+
+        public ThemedComboBox()
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList;
+            DrawMode = DrawMode.OwnerDrawVariable;
+            FlatStyle = FlatStyle.Flat;
+            IntegralHeight = false;
+            MaxDropDownItems = 10;
+            Cursor = Cursors.Hand;
+            BackColor = Theme.Current.BgInput;
+            ForeColor = Theme.Current.TextPrimary;
+
+            MouseEnter += delegate { hovered = true; Invalidate(); };
+            MouseLeave += delegate { hovered = false; Invalidate(); };
+            DropDown += delegate { dropOpen = true; Invalidate(); };
+            DropDownClosed += delegate { dropOpen = false; hovered = IsPointerInside(); Invalidate(); };
+            EnabledChanged += delegate { if (!Enabled) hovered = false; Invalidate(); };
+            VisibleChanged += delegate { if (!Visible) { hovered = false; dropOpen = false; } else Invalidate(); };
+            SelectedIndexChanged += delegate { Invalidate(); };
+            TextChanged += delegate { Invalidate(); };
+        }
+
+        bool IsPointerInside()
+        {
+            if (IsDisposed || !IsHandleCreated || !Visible || !Enabled) return false;
+            return ClientRectangle.Contains(PointToClient(Control.MousePosition));
+        }
+
+        void SyncMetrics()
+        {
+            int target = Theme.Scale(this, 18);
+            if (ItemHeight != target)
+                ItemHeight = target;
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            SyncMetrics();
+            RefreshTheme();
+        }
+
+        protected override void OnDpiChangedAfterParent(EventArgs e)
+        {
+            base.OnDpiChangedAfterParent(e);
+            SyncMetrics();
+            Invalidate();
+        }
+
+        protected override void OnMeasureItem(MeasureItemEventArgs e)
+        {
+            base.OnMeasureItem(e);
+            e.ItemHeight = Theme.Scale(this, 24);
+        }
+
+        public void RefreshTheme()
+        {
+            ThemePalette p = Theme.Current;
+            BackColor = p.BgInput;
+            ForeColor = p.TextPrimary;
+            if (hovered && !IsPointerInside()) hovered = false;
+            if (IsHandleCreated)
+            {
+                try
+                {
+                    SetWindowTheme(Handle, p.IsDark ? "DarkMode_CFD" : "Explorer", null);
+                    COMBOBOXINFO info = new COMBOBOXINFO { cbSize = Marshal.SizeOf(typeof(COMBOBOXINFO)) };
+                    if (GetComboBoxInfo(Handle, ref info) && info.hwndList != IntPtr.Zero)
+                        SetWindowTheme(info.hwndList, p.IsDark ? "DarkMode_Explorer" : "Explorer", null);
+                }
+                catch { }
+            }
+            Invalidate();
+        }
+
+        protected override void OnGotFocus(EventArgs e)
+        {
+            base.OnGotFocus(e);
+            Invalidate();
+        }
+
+        protected override void OnLostFocus(EventArgs e)
+        {
+            base.OnLostFocus(e);
+            if (!IsPointerInside()) hovered = false;
+            Invalidate();
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            Invalidate();
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            Invalidate();
+        }
+
+        protected override void OnDrawItem(DrawItemEventArgs e)
+        {
+            ThemePalette p = Theme.Current;
+            bool isEdit = (e.State & DrawItemState.ComboBoxEdit) != 0;
+            bool sel = !isEdit && (e.State & DrawItemState.Selected) != 0;
+            Color bg = isEdit
+                ? (Enabled ? p.BgInput : Theme.DisabledButtonFill(p))
+                : (sel ? p.BgSelected : p.BgInput);
+
+            using (SolidBrush br = new SolidBrush(bg))
+                e.Graphics.FillRectangle(br, e.Bounds);
+
+            if (sel)
+            {
+                int barW = Math.Max(2, Theme.Scale(this, 2));
+                using (SolidBrush ab = new SolidBrush(p.Accent))
+                    e.Graphics.FillRectangle(ab, e.Bounds.Left, e.Bounds.Top + 2, barW, Math.Max(4, e.Bounds.Height - 4));
+            }
+
+            if (e.Index >= 0 && e.Index < Items.Count)
+            {
+                string txt = GetItemText(Items[e.Index]);
+                int padL = Theme.Scale(this, 8);
+                Rectangle tr = new Rectangle(e.Bounds.Left + padL, e.Bounds.Top, Math.Max(8, e.Bounds.Width - padL - Theme.Scale(this, 6)), e.Bounds.Height);
+                TextRenderer.DrawText(e.Graphics, txt, Font, tr, Enabled ? p.TextPrimary : p.TextMuted,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            }
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == WM_ERASEBKGND)
+            {
+                m.Result = (IntPtr)1;
+                return;
+            }
+            if (m.Msg == WM_PAINT && IsHandleCreated && ClientSize.Width > 2 && ClientSize.Height > 2)
+            {
+                PAINTSTRUCT ps;
+                IntPtr hdc = BeginPaint(Handle, out ps);
+                try
+                {
+                    if (hdc != IntPtr.Zero)
+                    {
+                        using (Graphics target = Graphics.FromHdc(hdc))
+                            PaintComboSurface(target);
+                    }
+                }
+                finally
+                {
+                    EndPaint(Handle, ref ps);
+                }
+                m.Result = IntPtr.Zero;
+                return;
+            }
+            base.WndProc(ref m);
+            if (m.Msg == WM_CAPTURECHANGED)
+            {
+                bool inside = IsPointerInside();
+                if (hovered != inside)
+                {
+                    hovered = inside;
+                    Invalidate();
+                }
+            }
+        }
+
+        void PaintComboSurface(Graphics target)
+        {
+            int w = ClientSize.Width;
+            int h = ClientSize.Height;
+            if (w <= 2 || h <= 2) return;
+
+            using (Bitmap bmp = new Bitmap(w, h, PixelFormat.Format24bppRgb))
+            using (Graphics g = Graphics.FromImage(bmp))
+            {
+                ThemePalette p = Theme.Current;
+                Color parentBg = Parent != null ? Parent.BackColor : p.BgCard;
+                g.Clear(parentBg);
+
+                if (hovered && !IsPointerInside()) hovered = false;
+                bool isHov = hovered && Enabled && Visible;
+
+                Color fill = !Enabled
+                    ? Theme.DisabledButtonFill(p)
+                    : (dropOpen || isHov ? Theme.SecondaryButtonFill(p) : p.BgInput);
+                Color border = !Enabled
+                    ? Theme.DisabledButtonBorder(p)
+                    : (dropOpen ? p.Accent : (isHov ? UiAnim.LerpColor(Theme.SecondaryButtonBorder(p), p.Accent, 0.65f) : Theme.SecondaryButtonBorder(p)));
+
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+
+                RectangleF rect = new RectangleF(0.5f, 0.5f, w - 1f, h - 1f);
+                float rad = Math.Min(Theme.Scale(this, 5), Math.Min(rect.Width, rect.Height) / 2f);
+                using (GraphicsPath gp = BuildRoundedRect(rect, rad))
+                {
+                    using (SolidBrush br = new SolidBrush(fill))
+                        g.FillPath(br, gp);
+                    using (Pen pen = new Pen(border, 1f))
+                        g.DrawPath(pen, gp);
+                }
+
+                int arrowW = Theme.Scale(this, 24);
+                float dpiF = Theme.GetDpiFactor(this);
+                float cx = w - arrowW / 2f;
+                float cy = h / 2f;
+                float arm = Math.Max(3f, 3.5f * dpiF);
+                float dy = arm * 0.5f;
+                Color arrowCol = !Enabled ? p.TextMuted : (dropOpen || isHov ? p.Accent : p.TextSecondary);
+                using (Pen ap = new Pen(arrowCol, Math.Max(1.3f, 1.5f * dpiF))
+                {
+                    StartCap = LineCap.Round,
+                    EndCap = LineCap.Round,
+                    LineJoin = LineJoin.Round
+                })
+                {
+                    if (dropOpen)
+                    {
+                        g.DrawLines(ap, new[]
+                        {
+                            new PointF(cx - arm, cy + dy * 0.7f),
+                            new PointF(cx, cy - dy),
+                            new PointF(cx + arm, cy + dy * 0.7f)
+                        });
+                    }
+                    else
+                    {
+                        g.DrawLines(ap, new[]
+                        {
+                            new PointF(cx - arm, cy - dy * 0.7f),
+                            new PointF(cx, cy + dy),
+                            new PointF(cx + arm, cy - dy * 0.7f)
+                        });
+                    }
+                }
+
+                g.SmoothingMode = SmoothingMode.Default;
+                g.PixelOffsetMode = PixelOffsetMode.Default;
+
+                string text = (SelectedIndex >= 0 && SelectedIndex < Items.Count) ? GetItemText(Items[SelectedIndex]) : Text;
+                int padL = Theme.Scale(this, 8);
+                Rectangle tr = new Rectangle(padL, 0, Math.Max(8, w - arrowW - Theme.Scale(this, 10)), h);
+                TextRenderer.DrawText(g, text ?? "", Font, tr, Enabled ? p.TextPrimary : p.TextMuted, fill,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+
+                target.DrawImageUnscaled(bmp, 0, 0);
+            }
+        }
+
+        static GraphicsPath BuildRoundedRect(RectangleF r, float radius)
+        {
+            GraphicsPath gp = new GraphicsPath();
+            float d = radius * 2f;
+            if (d <= 0.5f) { gp.AddRectangle(r); return gp; }
+            gp.AddArc(r.X, r.Y, d, d, 180, 90);
+            gp.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            gp.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            gp.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            gp.CloseFigure();
+            return gp;
         }
     }
 

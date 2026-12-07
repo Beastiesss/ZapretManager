@@ -209,12 +209,12 @@ namespace ZapretManager
             };
             fakeCard.Controls.Add(badgeFake);
             fakeCard.Controls.Add(RegisterSecondary(new Label { Text = "Discord UDP:", Location = new Point(12, 30), AutoSize = true }));
-            cmbFakeDiscord = new ComboBox { Location = new Point(108, 27), Width = 190, DropDownStyle = ComboBoxStyle.DropDownList };
+            cmbFakeDiscord = new ThemedComboBox { Location = new Point(108, 27), Width = 190 };
             cmbFakeDiscord.SelectedIndexChanged += delegate { if (!suppressSettingEvents) UpdateFilterApplyButtons(); };
             inputControls.Add(cmbFakeDiscord);
             fakeCard.Controls.Add(cmbFakeDiscord);
             fakeCard.Controls.Add(RegisterSecondary(new Label { Text = "Game UDP:", Location = new Point(12, 60), AutoSize = true }));
-            cmbFakeGame = new ComboBox { Location = new Point(108, 57), Width = 190, DropDownStyle = ComboBoxStyle.DropDownList };
+            cmbFakeGame = new ThemedComboBox { Location = new Point(108, 57), Width = 190 };
             cmbFakeGame.SelectedIndexChanged += delegate { if (!suppressSettingEvents) UpdateFilterApplyButtons(); };
             inputControls.Add(cmbFakeGame);
             fakeCard.Controls.Add(cmbFakeGame);
@@ -342,7 +342,7 @@ namespace ZapretManager
                 Location = new Point(140, 5)
             };
             ipsetCard.Controls.Add(badgeIpset);
-            cmbIpset = new ComboBox { Location = new Point(12, 27), Width = 230, DropDownStyle = ComboBoxStyle.DropDownList };
+            cmbIpset = new ThemedComboBox { Location = new Point(12, 27), Width = 230 };
             cmbIpset.Items.AddRange(new object[] { "loaded — только из списка", "none — не фильтровать", "any — фильтровать всё" });
             cmbIpset.SelectedIndexChanged += delegate { if (!suppressSettingEvents) UpdateFilterApplyButtons(); };
             inputControls.Add(cmbIpset);
@@ -358,7 +358,7 @@ namespace ZapretManager
             btnIpsetReset.Size = new Size(106, 26);
             btnIpsetReset.Click += delegate { ResetIpset(); };
             ipsetCard.Controls.Add(btnIpsetReset);
-            btnIpsetUpdate = RegisterButton(Theme.CreateButton("Обновить IPSet с GitHub"));
+            btnIpsetUpdate = RegisterButton(Theme.CreateButton("Обновить IPSet с GitHub", primary: true));
             btnIpsetUpdate.Location = new Point(12, 56);
             btnIpsetUpdate.Size = new Size(200, 26);
             btnIpsetUpdate.Click += delegate { RunTask(Zapret.UpdateIpset, "Обновление IPSet"); };
@@ -389,7 +389,7 @@ namespace ZapretManager
                 Location = new Point(120, 5)
             };
             ytWsCard.Controls.Add(badgeYtWs);
-            cmbYoutubeWs = new ComboBox { Location = new Point(12, 27), Width = 230, DropDownStyle = ComboBoxStyle.DropDownList };
+            cmbYoutubeWs = new ThemedComboBox { Location = new Point(12, 27), Width = 230 };
             cmbYoutubeWs.Items.AddRange(new object[]
             {
                 "1. disabled — отключён",
@@ -443,7 +443,7 @@ namespace ZapretManager
                 Location = new Point(120, 5)
             };
             dnsCard.Controls.Add(badgeDns);
-            cmbDnsPreset = new ComboBox { Location = new Point(12, 27), Width = 230, DropDownStyle = ComboBoxStyle.DropDownList };
+            cmbDnsPreset = new ThemedComboBox { Location = new Point(12, 27), Width = 230 };
             foreach (DnsPreset pr in DnsManager.Presets)
                 cmbDnsPreset.Items.Add(pr.IsAuto ? pr.Name : (pr.Name + " (" + pr.Primary + ")"));
             if (cmbDnsPreset.Items.Count > 0) cmbDnsPreset.SelectedIndex = 0;
@@ -900,11 +900,11 @@ namespace ZapretManager
                 int nameW = Math.Max(S(40), xDc - nameX - S(2));
                 TextRenderer.DrawText(g, "Конфиг", hf, new Rectangle(nameX, 0, nameW, h - 1), p.TextMuted,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
-                TextRenderer.DrawText(g, "ДС", hf, new Rectangle(xDc, 0, wDc, h - 1), p.TextMuted,
+                TextRenderer.DrawText(g, "DS", hf, new Rectangle(xDc, 0, wDc, h - 1), p.TextMuted,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
                 TextRenderer.DrawText(g, "Голос", hf, new Rectangle(xVoice, 0, wVoice, h - 1), p.TextMuted,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-                TextRenderer.DrawText(g, "ЮТ", hf, new Rectangle(xYt, 0, wYt, h - 1), p.TextMuted,
+                TextRenderer.DrawText(g, "YT", hf, new Rectangle(xYt, 0, wYt, h - 1), p.TextMuted,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
                 TextRenderer.DrawText(g, "Пинг", hf, new Rectangle(xPing, 0, wPing, h - 1), p.TextMuted,
                     TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
@@ -980,10 +980,21 @@ namespace ZapretManager
                 using (Font mf = new Font("Segoe UI Semibold", 8.2f))
                 using (Font rf = new Font("Segoe UI", 8.2f))
                 {
+                    int stDot = S(8);
+                    float dcX = xDc + (wDc - stDot) / 2f;
+                    float ytX = xYt + (wYt - stDot) / 2f;
+                    float stY = e.Bounds.Top + (e.Bounds.Height - stDot) / 2f;
+
+                    SmoothingMode prevStSmooth = g.SmoothingMode;
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
                     Color dcCol = st.DiscordWorking ? p.Success : p.Danger;
-                    TextRenderer.DrawText(g, st.DiscordWorking ? "OK" : "нет", mf,
-                        new Rectangle(xDc, e.Bounds.Top, wDc, e.Bounds.Height), dcCol,
-                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                    using (SolidBrush dcBr = new SolidBrush(dcCol))
+                        g.FillEllipse(dcBr, dcX, stY, stDot, stDot);
+
+                    Color ytCol = st.YouTubeWorking ? p.Success : p.Danger;
+                    using (SolidBrush ytBr = new SolidBrush(ytCol))
+                        g.FillEllipse(ytBr, ytX, stY, stDot, stDot);
+                    g.SmoothingMode = prevStSmooth;
 
                     Color voiceCol;
                     if (st.VoicePerfect) voiceCol = p.Success;
@@ -994,11 +1005,6 @@ namespace ZapretManager
 
                     TextRenderer.DrawText(g, st.FormatVoice(), mf,
                         new Rectangle(xVoice, e.Bounds.Top, wVoice, e.Bounds.Height), voiceCol,
-                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-
-                    Color ytCol = st.YouTubeWorking ? p.Success : p.Danger;
-                    TextRenderer.DrawText(g, st.YouTubeWorking ? "OK" : "нет", mf,
-                        new Rectangle(xYt, e.Bounds.Top, wYt, e.Bounds.Height), ytCol,
                         TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
 
                     string pingTxt = st.AvgPingMs >= 0 ? (st.AvgPingMs + " мс") : "—";
@@ -1206,7 +1212,7 @@ namespace ZapretManager
                 int tot = st.YouTubeTotal + st.DiscordTotal;
                 if (tot <= 0) tot = totalKey;
                 lblStrategyPath.Text = string.Format(
-                    "{0}.bat  •  ДС: {1}  •  Голос: {2}  •  YouTube: {3}\nСерверов: {4}/{5}  •  Пинг: {6}  •  Стаб.: {7}  •  {8}",
+                    "{0}.bat  •  DS: {1}  •  Голос: {2}  •  YT: {3}\nСерверов: {4}/{5}  •  Пинг: {6}  •  Стаб.: {7}  •  {8}",
                     s,
                     st.DiscordWorking ? "OK" : "нет",
                     st.FormatVoice(),

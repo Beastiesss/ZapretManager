@@ -562,6 +562,8 @@ namespace ZapretManager
         readonly Form targetForm;
         readonly ParticleField field;
         Bitmap surface;
+        bool dragSuspended;
+        Size lastSize;
 
         public float OverlayOpacity { get; set; } = 0.56f;
 
@@ -593,10 +595,24 @@ namespace ZapretManager
             targetForm.VisibleChanged += delegate { SyncVisibility(); };
         }
 
+        public void SetDragSuspended(bool suspended)
+        {
+            if (dragSuspended == suspended) return;
+            dragSuspended = suspended;
+            if (suspended)
+            {
+                if (Visible) Hide();
+            }
+            else
+            {
+                SyncVisibility();
+            }
+        }
+
         public void SyncBounds()
         {
             if (IsDisposed || targetForm.IsDisposed || !targetForm.IsHandleCreated) return;
-            if (targetForm.WindowState == FormWindowState.Minimized || !targetForm.Visible)
+            if (dragSuspended || !field.Enabled || targetForm.WindowState == FormWindowState.Minimized || !targetForm.Visible)
             {
                 if (Visible) Hide();
                 return;
@@ -605,15 +621,20 @@ namespace ZapretManager
             Size sz = targetForm.ClientSize;
             if (sz.Width < 10 || sz.Height < 10) return;
 
-            Bounds = new Rectangle(pt, sz);
-            field.Resize(sz.Width, sz.Height);
-            EnsureSurface(sz.Width, sz.Height);
+            if (Bounds.Location != pt || Bounds.Size != sz)
+                Bounds = new Rectangle(pt, sz);
+            if (sz != lastSize || surface == null)
+            {
+                lastSize = sz;
+                field.Resize(sz.Width, sz.Height);
+                EnsureSurface(sz.Width, sz.Height);
+            }
         }
 
         public void SyncVisibility()
         {
             if (IsDisposed || targetForm.IsDisposed || !targetForm.IsHandleCreated) return;
-            bool shouldShow = field.Enabled && targetForm.Visible && targetForm.WindowState != FormWindowState.Minimized;
+            bool shouldShow = !dragSuspended && field.Enabled && targetForm.Visible && targetForm.WindowState != FormWindowState.Minimized;
             if (shouldShow)
             {
                 SyncBounds();
@@ -638,7 +659,7 @@ namespace ZapretManager
 
         void RenderFrame()
         {
-            if (IsDisposed || !Visible || !IsHandleCreated || targetForm.IsDisposed) return;
+            if (IsDisposed || dragSuspended || !field.Enabled || !Visible || !IsHandleCreated || targetForm.IsDisposed) return;
             if (targetForm.WindowState == FormWindowState.Minimized || !targetForm.Visible) return;
 
             Size sz = targetForm.ClientSize;

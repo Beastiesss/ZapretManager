@@ -728,6 +728,7 @@ namespace ZapretManager
         float swayAngle;
         float swayVel;
         float returnStartX, returnStartY, returnTargetX, returnTargetY, returnProgress;
+        bool dragSuspended;
 
         public bool IsBanishedForSession { get; private set; }
         public event Action CatBanished;
@@ -763,8 +764,8 @@ namespace ZapretManager
             animTimer.Tick += delegate { Step(); };
 
             box.BoxOpened += SpawnFromBox;
-            ownerForm.LocationChanged += delegate { if (state != CatState.Hidden) RenderFrame(); };
-            ownerForm.SizeChanged += delegate { ClampToFloor(); if (state != CatState.Hidden) RenderFrame(); };
+            ownerForm.LocationChanged += delegate { if (!dragSuspended && state != CatState.Hidden) RenderFrame(); };
+            ownerForm.SizeChanged += delegate { ClampToFloor(); if (!dragSuspended && state != CatState.Hidden) RenderFrame(); };
             ownerForm.VisibleChanged += delegate { SyncVisibility(); };
 
             MouseDown += OnCatMouseDown;
@@ -775,6 +776,20 @@ namespace ZapretManager
         float FloorY
         {
             get { return Math.Max(72f, ownerForm.ClientSize.Height - 54f); }
+        }
+
+        public void SetDragSuspended(bool suspended)
+        {
+            if (dragSuspended == suspended) return;
+            dragSuspended = suspended;
+            if (suspended)
+            {
+                if (Visible) Hide();
+            }
+            else
+            {
+                SyncVisibility();
+            }
         }
 
         public void SyncTheme()
@@ -792,7 +807,7 @@ namespace ZapretManager
 
         void SyncVisibility()
         {
-            if (state == CatState.Hidden)
+            if (dragSuspended || state == CatState.Hidden)
             {
                 if (Visible) Hide();
                 return;

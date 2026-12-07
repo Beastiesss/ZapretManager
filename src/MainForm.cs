@@ -252,6 +252,9 @@ namespace ZapretManager
 
             protected override void OnPaint(PaintEventArgs e)
             {
+                if (isHovered && !ClientRectangle.Contains(PointToClient(Control.MousePosition)))
+                    isHovered = false;
+
                 ThemePalette p = Theme.Current;
                 Color bg = IsActive ? p.BgSelected : (isHovered ? p.BgHover : p.BgSidebar);
                 Color fg = IsActive ? p.Accent : p.TextSecondary;
@@ -359,7 +362,8 @@ namespace ZapretManager
         const int CS_DBLCLKS = 0x0008;
         const int WM_GETMINMAXINFO = 0x0024;
         const int WM_NCHITTEST = 0x0084;
-        const int WM_NCLBUTTONDOWN = 0x00A1;
+        const int WM_ENTERSIZEMOVE = 0x0231;
+        const int WM_EXITSIZEMOVE = 0x0232;
         const int HTCLIENT = 1;
         const int HTCAPTION = 2;
         const int HTLEFT = 10;
@@ -371,12 +375,6 @@ namespace ZapretManager
         const int HTBOTTOMLEFT = 16;
         const int HTBOTTOMRIGHT = 17;
         const int HTTRANSPARENT = -1;
-
-        [DllImport("user32.dll")]
-        static extern bool ReleaseCapture();
-
-        [DllImport("user32.dll")]
-        static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
         [StructLayout(LayoutKind.Sequential)]
         struct POINT
@@ -442,17 +440,7 @@ namespace ZapretManager
                     {
                         pressedIdx = hit;
                         Invalidate();
-                        return;
                     }
-                    if (e.Clicks >= 2)
-                    {
-                        owner.WindowState = owner.WindowState == FormWindowState.Maximized
-                            ? FormWindowState.Normal
-                            : FormWindowState.Maximized;
-                        return;
-                    }
-                    ReleaseCapture();
-                    SendMessage(owner.Handle, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero);
                 };
                 MouseUp += delegate(object s, MouseEventArgs e)
                 {
@@ -500,13 +488,12 @@ namespace ZapretManager
 
             protected override void WndProc(ref Message m)
             {
-                if (m.Msg == WM_NCHITTEST && owner != null && owner.WindowState != FormWindowState.Maximized)
+                if (m.Msg == WM_NCHITTEST)
                 {
                     Point pt = PointToClient(new Point(
                         (int)(short)(m.LParam.ToInt64() & 0xFFFF),
                         (int)(short)((m.LParam.ToInt64() >> 16) & 0xFFFF)));
-                    int edge = Math.Max(4, Sc(5));
-                    if ((pt.Y <= edge || pt.X <= edge || pt.X >= ClientSize.Width - edge) && HitButton(pt) < 0)
+                    if (HitButton(pt) < 0)
                     {
                         m.Result = (IntPtr)HTTRANSPARENT;
                         return;
@@ -660,7 +647,24 @@ namespace ZapretManager
                 WmGetMinMaxInfo(m.LParam);
                 return;
             }
-            if (m.Msg == WM_NCHITTEST && WindowState != FormWindowState.Maximized)
+            if (m.Msg == WM_ENTERSIZEMOVE)
+            {
+                if (updateDropdown != null) CloseUpdateDropdown(immediate: true);
+                if (presetDropdown != null) ClosePresetDropdown(immediate: true);
+                if (presetTooltipPopup != null) ClosePresetTooltip();
+                if (particleOverlay != null && !particleOverlay.IsDisposed) particleOverlay.SetDragSuspended(true);
+                if (catOverlay != null && !catOverlay.IsDisposed) catOverlay.SetDragSuspended(true);
+                base.WndProc(ref m);
+                return;
+            }
+            if (m.Msg == WM_EXITSIZEMOVE)
+            {
+                base.WndProc(ref m);
+                if (particleOverlay != null && !particleOverlay.IsDisposed) particleOverlay.SetDragSuspended(false);
+                if (catOverlay != null && !catOverlay.IsDisposed) catOverlay.SetDragSuspended(false);
+                return;
+            }
+            if (m.Msg == WM_NCHITTEST)
             {
                 base.WndProc(ref m);
                 if ((int)m.Result == HTCLIENT)
@@ -668,19 +672,24 @@ namespace ZapretManager
                     Point pt = PointToClient(new Point(
                         (int)(short)(m.LParam.ToInt64() & 0xFFFF),
                         (int)(short)((m.LParam.ToInt64() >> 16) & 0xFFFF)));
-                    int grip = Math.Max(4, S(6));
-                    bool left = pt.X <= grip;
-                    bool right = pt.X >= ClientSize.Width - grip;
-                    bool top = pt.Y <= grip;
-                    bool bottom = pt.Y >= ClientSize.Height - grip;
-                    if (top && left) m.Result = (IntPtr)HTTOPLEFT;
-                    else if (top && right) m.Result = (IntPtr)HTTOPRIGHT;
-                    else if (bottom && left) m.Result = (IntPtr)HTBOTTOMLEFT;
-                    else if (bottom && right) m.Result = (IntPtr)HTBOTTOMRIGHT;
-                    else if (left) m.Result = (IntPtr)HTLEFT;
-                    else if (right) m.Result = (IntPtr)HTRIGHT;
-                    else if (top) m.Result = (IntPtr)HTTOP;
-                    else if (bottom) m.Result = (IntPtr)HTBOTTOM;
+                    if (WindowState != FormWindowState.Maximized)
+                    {
+                        int grip = Math.Max(4, S(6));
+                        bool left = pt.X <= grip;
+                        bool right = pt.X >= ClientSize.Width - grip;
+                        bool top = pt.Y <= grip;
+                        bool bottom = pt.Y >= ClientSize.Height - grip;
+                        if (top && left) m.Result = (IntPtr)HTTOPLEFT;
+                        else if (top && right) m.Result = (IntPtr)HTTOPRIGHT;
+                        else if (bottom && left) m.Result = (IntPtr)HTBOTTOMLEFT;
+                        else if (bottom && right) m.Result = (IntPtr)HTBOTTOMRIGHT;
+                        else if (left) m.Result = (IntPtr)HTLEFT;
+                        else if (right) m.Result = (IntPtr)HTRIGHT;
+                        else if (top) m.Result = (IntPtr)HTTOP;
+                        else if (bottom) m.Result = (IntPtr)HTBOTTOM;
+                    }
+                    if ((int)m.Result == HTCLIENT && titleBar != null && !titleBar.IsDisposed && pt.Y < titleBar.Bottom)
+                        m.Result = (IntPtr)HTCAPTION;
                 }
                 return;
             }
@@ -722,7 +731,12 @@ namespace ZapretManager
                 if (titleBar != null && !titleBar.IsDisposed) titleBar.Invalidate();
                 Invalidate();
             };
-            Move += delegate { CloseUpdateDropdown(immediate: true); ClosePresetDropdown(immediate: true); ClosePresetTooltip(); };
+            Move += delegate
+            {
+                if (updateDropdown != null) CloseUpdateDropdown(immediate: true);
+                if (presetDropdown != null) ClosePresetDropdown(immediate: true);
+                if (presetTooltipPopup != null) ClosePresetTooltip();
+            };
             Resize += delegate { CloseUpdateDropdown(immediate: true); ClosePresetDropdown(immediate: true); ClosePresetTooltip(); };
             toasts = new ToastManager(this, bottomOffset: 14);
             BuildPages();
@@ -1385,6 +1399,7 @@ namespace ZapretManager
             {
                 inp.BackColor = p.BgInput;
                 inp.ForeColor = p.TextPrimary;
+                if (inp is ThemedComboBox tcb) tcb.RefreshTheme();
             }
 
             if (txtLog != null)

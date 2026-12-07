@@ -53,6 +53,8 @@ namespace ZapretManager
                 }
             }
 
+            public bool OnMainSurface { get; set; }
+
             public new string Text
             {
                 get { return labelText; }
@@ -111,7 +113,8 @@ namespace ZapretManager
 
             public void RefreshTheme()
             {
-                BackColor = Theme.Current.BgCard;
+                ThemePalette p = Theme.Current;
+                BackColor = OnMainSurface ? p.BgMain : p.BgCard;
                 Invalidate();
             }
 
@@ -139,7 +142,9 @@ namespace ZapretManager
                 ThemePalette p = Theme.Current;
                 Graphics g = e.Graphics;
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.Clear(p.BgCard);
+                if (hovered && !ClientRectangle.Contains(PointToClient(Control.MousePosition)))
+                    hovered = false;
+                g.Clear(OnMainSurface ? p.BgMain : p.BgCard);
 
                 int w = ClientSize.Width;
                 int h = ClientSize.Height;
@@ -227,7 +232,7 @@ namespace ZapretManager
             Panel spacer1 = new Panel { Dock = DockStyle.Top, Height = 12 };
             Panel cardBehavior = RegisterCard(Theme.CreateCard(14));
             cardBehavior.Dock = DockStyle.Top;
-            cardBehavior.Height = 252;
+            cardBehavior.Height = 220;
             cardBehavior.Controls.Add(RegisterPrimary(new Label { Text = "Автозапуск, автообновление и мониторинг", Font = new Font("Segoe UI Semibold", 10.2f), Location = new Point(14, 12), AutoSize = true }));
 
             chkAutostart = RegisterToggle(new ToggleSwitch
@@ -296,26 +301,11 @@ namespace ZapretManager
                 Settings.SetBool("SmartWatchdog", chkWatchdog.Checked);
             };
 
-            chkLivePing = RegisterToggle(new ToggleSwitch
-            {
-                Text = "Фоновый пинг Discord / YouTube (5 сек на «Тестировании», 25 сек на остальных)",
-                Location = new Point(14, 209),
-                Size = new Size(740, 28),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
-            });
-            chkLivePing.CheckedChanged += delegate
-            {
-                if (suppressSettingEvents) return;
-                Settings.SetBool("LivePingEnabled", chkLivePing.Checked);
-                UpdateLivePingSchedule();
-            };
-
             cardBehavior.Controls.Add(chkAutostart);
             cardBehavior.Controls.Add(chkSelfAutoUpdate);
             cardBehavior.Controls.Add(chkAutoUpdate);
             cardBehavior.Controls.Add(chkProbeAuto);
             cardBehavior.Controls.Add(chkWatchdog);
-            cardBehavior.Controls.Add(chkLivePing);
 
             Panel spacer2 = new Panel { Dock = DockStyle.Top, Height = 12 };
             Panel cardActiveDir = RegisterCard(Theme.CreateCard(14));
@@ -624,8 +614,11 @@ namespace ZapretManager
                 int h = ClientSize.Height;
                 if (w <= 4 || h <= 4) return;
 
-                Color fill = pressed ? p.BgSelected : (hovered ? p.BgHover : p.BgCard);
-                Color border = hovered ? (dangerHover ? p.Danger : p.Accent) : p.Border;
+                if (hovered && !ClientRectangle.Contains(PointToClient(Control.MousePosition)))
+                    hovered = false;
+
+                Color fill = pressed ? p.BgSelected : (hovered ? Theme.SecondaryButtonHover(p) : Theme.SecondaryButtonFill(p));
+                Color border = hovered ? (dangerHover ? p.Danger : p.Accent) : Theme.SecondaryButtonBorder(p);
                 float r = Math.Max(4f, Math.Min(w, h) / 5f);
 
                 using (GraphicsPath rp = RoundedRect(0.5f, 0.5f, w - 1f, h - 1f, r))

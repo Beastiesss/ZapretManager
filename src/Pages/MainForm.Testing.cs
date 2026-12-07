@@ -269,10 +269,9 @@ namespace ZapretManager
             if (sidebarTip != null)
                 sidebarTip.SetToolTip(btnCompareStability, "Проверить стабильность выбранной стратегии (6 HTTP-раундов + WebSocket + 4 UDP-пакета голоса Discord)");
 
-            cmbCompareVersion = new ComboBox
+            cmbCompareVersion = new ThemedComboBox
             {
-                DropDownStyle = ComboBoxStyle.DropDownList,
-                Size = new Size(188, 28),
+                Size = new Size(188, 26),
                 Font = new Font("Segoe UI", 9.2f)
             };
             cmbCompareVersion.SelectedIndexChanged += OnCompareVersionChanged;
@@ -290,9 +289,9 @@ namespace ZapretManager
             };
             lvStrategies.Columns.Add("#", 32);
             lvStrategies.Columns.Add("Стратегия", 178);
-            lvStrategies.Columns.Add("Discord", 58);
+            lvStrategies.Columns.Add("DS", 46);
             lvStrategies.Columns.Add("Голос", 68);
-            lvStrategies.Columns.Add("YouTube", 64);
+            lvStrategies.Columns.Add("YT", 46);
             lvStrategies.Columns.Add("Задержка", 76);
             lvStrategies.Columns.Add("Стабильность", 118);
             lvStrategies.Columns.Add("Состояние", 144);
@@ -305,7 +304,7 @@ namespace ZapretManager
             lvStrategies.DoubleClick += delegate { ApplySelectedBenchmarkedStrategy(); };
             lvStrategies.MouseMove += OnCompareListMouseMove;
             lvStrategies.MouseLeave += delegate { CloseCompareDetailPopup(); };
-            Theme.ConfigureThemedListView(lvStrategies);
+            Theme.ConfigureThemedListView(lvStrategies, statusDotColumns: new[] { 2, 4 });
             inputControls.Add(lvStrategies);
 
             compareCard.Resize += delegate
@@ -313,7 +312,8 @@ namespace ZapretManager
                 int pad = S(12);
                 int minX = btnCompareStability.Right + S(8);
                 int topLv = btnCompareRun.Bottom + S(10);
-                cmbCompareVersion.Location = new Point(Math.Max(minX, compareCard.ClientSize.Width - cmbCompareVersion.Width - pad), pad);
+                int cbY = btnCompareRun.Top + Math.Max(0, (btnCompareRun.Height - cmbCompareVersion.Height) / 2);
+                cmbCompareVersion.Location = new Point(Math.Max(minX, compareCard.ClientSize.Width - cmbCompareVersion.Width - pad), cbY);
                 int stratW = Math.Max(S(200), compareCard.ClientSize.Width - pad * 2);
                 int stratH = Math.Max(S(80), compareCard.ClientSize.Height - topLv - pad);
                 lvStrategies.Bounds = new Rectangle(pad, topLv, stratW, stratH);
@@ -399,9 +399,25 @@ namespace ZapretManager
             probeArea.Resize += delegate { UpdateProbeAreaLayout(); };
             UpdateProbeAreaLayout();
 
-            Panel sparkWrap = new Panel { Dock = DockStyle.Top, Height = 114, Padding = new Padding(0, 8, 0, 0), BackColor = Color.Transparent };
+            Panel sparkWrap = new Panel { Dock = DockStyle.Top, Height = 140, Padding = new Padding(0, 6, 0, 0), BackColor = Color.Transparent };
+            Panel livePingBar = new Panel { Dock = DockStyle.Top, Height = 28, BackColor = Color.Transparent };
+            chkLivePing = RegisterToggle(new ToggleSwitch
+            {
+                Text = "Проверка пинга каждые 5 секунд",
+                OnMainSurface = true,
+                Location = new Point(0, 1),
+                Size = new Size(340, 26)
+            });
+            chkLivePing.CheckedChanged += delegate
+            {
+                if (suppressSettingEvents) return;
+                Settings.SetBool("LivePingEnabled", chkLivePing.Checked);
+                UpdateLivePingSchedule();
+            };
+            livePingBar.Controls.Add(chkLivePing);
             sparkline = new PingSparklineControl { Dock = DockStyle.Fill };
             sparkWrap.Controls.Add(sparkline);
+            sparkWrap.Controls.Add(livePingBar);
 
             page.Controls.Add(compareCard);
             page.Controls.Add(probeArea);
