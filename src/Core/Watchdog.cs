@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
@@ -35,13 +36,19 @@ namespace ZapretManager
 
     public static class SmartWatchdog
     {
-        static readonly string[] VoiceDisconnectTokens = new[]
+        static readonly string[] VoiceFailureTokens = new[]
         {
-            "RTC_DISCONNECTED",
-            "voice_connection",
             "ICE failed",
-            "Disconnected from voice",
-            "AWAITING_ENDPOINT"
+            "NO_ROUTE",
+            "ICE_CHECKING => DISCONNECTED",
+            "ICE_CHECKING => RTC_DISCONNECTED",
+            "RTC_CONNECTING => DISCONNECTED",
+            "RTC_CONNECTING => RTC_DISCONNECTED",
+            "RTC_CONNECTING => NO_ROUTE",
+            "AWAITING_ENDPOINT => DISCONNECTED",
+            "AWAITING_ENDPOINT => RTC_DISCONNECTED",
+            "RTCControlSocket] [CLOSE] code: 40",
+            "voice_connection_error"
         };
 
         static readonly string[] DiscordErrorTokens = new[]
@@ -52,12 +59,28 @@ namespace ZapretManager
             "ERR_CONNECTION_REFUSED",
             "ECONNRESET",
             "ETIMEDOUT",
-            "WebSocket connection",
-            "gateway",
-            "voice_connection",
-            "RTC_DISCONNECTED",
+            "ICE failed",
+            "NO_ROUTE",
             "Failed to connect"
         };
+
+        static readonly Regex RxLogTimestamp = new Regex(
+            @"^\[?(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:\.\d+)?\]?",
+            RegexOptions.Compiled);
+
+        static bool TryParseLogLineTime(string line, out DateTime ts)
+        {
+            ts = DateTime.MinValue;
+            if (string.IsNullOrEmpty(line)) return false;
+            Match m = RxLogTimestamp.Match(line);
+            if (!m.Success) return false;
+            return DateTime.TryParseExact(
+                m.Groups[1].Value + " " + m.Groups[2].Value,
+                "yyyy-MM-dd HH:mm:ss",
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeLocal,
+                out ts);
+        }
 
         static readonly Regex RxDiscordMediaWss = new Regex(
             @"wss://[a-z0-9][a-z0-9\-]*\.discord\.media:(?:2053|2083|2087|2096|8443|443)/?",
@@ -282,9 +305,77 @@ namespace ZapretManager
             return result;
         }
 
+        public static int CountRecentVoiceFailuresInLogText(string logText, DateTime now, TimeSpan maxAge)
+        {
+            if (string.IsNullOrEmpty(logText)) return 0;
+            DateTime cutoff = now - maxAge;
+            DateTime maxFuture = now.AddMinutes(5);
+            bool hasCurrentTime = false;
+            DateTime currentLineTime = DateTime.MinValue;
+            DateTime lastCountedEvent = DateTime.MinValue;
+            int hits = 0;
+
+            foreach (string rawLine in logText.Split('\n'))
+            {
+                string trimmed = rawLine.TrimStart();
+                if (TryParseLogLineTime(trimmed, out DateTime parsed))
+                {
+                    currentLineTime = parsed;
+                    hasCurrentTime = true;
+                }
+                if (!hasCurrentTime || currentLineTime < cutoff || currentLineTime > maxFuture)
+                    continue;
+
+                bool matched = false;
+                foreach (string tok in VoiceFailureTokens)
+                {
+                    if (trimmed.IndexOf(tok, StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        matched = true;
+                        break;
+                    }
+                }
+                if (matched && (lastCountedEvent == DateTime.MinValue || (currentLineTime - lastCountedEvent).TotalSeconds >= 5.0))
+                {
+                    hits++;
+                    lastCountedEvent = currentLineTime;
+                }
+            }
+            return hits;
+        }
+
+        public static string FindRecentDiscordErrorInLogText(string logText, DateTime now, TimeSpan maxAge)
+        {
+            if (string.IsNullOrEmpty(logText)) return null;
+            DateTime cutoff = now - maxAge;
+            DateTime maxFuture = now.AddMinutes(5);
+            bool hasCurrentTime = false;
+            DateTime currentLineTime = DateTime.MinValue;
+
+            foreach (string rawLine in logText.Split('\n'))
+            {
+                string trimmed = rawLine.TrimStart();
+                if (TryParseLogLineTime(trimmed, out DateTime parsed))
+                {
+                    currentLineTime = parsed;
+                    hasCurrentTime = true;
+                }
+                if (!hasCurrentTime || currentLineTime < cutoff || currentLineTime > maxFuture)
+                    continue;
+
+                foreach (string tok in DiscordErrorTokens)
+                {
+                    if (trimmed.IndexOf(tok, StringComparison.OrdinalIgnoreCase) >= 0)
+                        return tok;
+                }
+            }
+            return null;
+        }
+
         static int CountRecentVoiceDisconnects(TimeSpan maxAge)
         {
-            DateTime cutoff = DateTime.Now - maxAge;
+            DateTime now = DateTime.Now;
+            DateTime cutoff = now - maxAge;
             string[] dirs = GetDiscordLogDirs();
 
             int hits = 0;
@@ -298,18 +389,7 @@ namespace ZapretManager
                         FileInfo fi = new FileInfo(f);
                         if (fi.LastWriteTime < cutoff || fi.Length == 0) continue;
                         string tail = ReadTail(fi.FullName, 32768);
-                        if (string.IsNullOrEmpty(tail)) continue;
-                        foreach (string line in tail.Split('\n'))
-                        {
-                            foreach (string tok in VoiceDisconnectTokens)
-                            {
-                                if (line.IndexOf(tok, StringComparison.OrdinalIgnoreCase) >= 0)
-                                {
-                                    hits++;
-                                    break;
-                                }
-                            }
-                        }
+                        hits += CountRecentVoiceFailuresInLogText(tail, now, maxAge);
                     }
                 }
                 catch { }
@@ -319,7 +399,8 @@ namespace ZapretManager
 
         static string ScanRecentDiscordLogs(TimeSpan maxAge)
         {
-            DateTime cutoff = DateTime.Now - maxAge;
+            DateTime now = DateTime.Now;
+            DateTime cutoff = now - maxAge;
             string[] dirs = GetDiscordLogDirs();
 
             List<FileInfo> recentFiles = new List<FileInfo>();
@@ -346,11 +427,9 @@ namespace ZapretManager
                 try
                 {
                     string tail = ReadTail(fi.FullName, 16384);
-                    foreach (string tok in DiscordErrorTokens)
-                    {
-                        if (tail.IndexOf(tok, StringComparison.OrdinalIgnoreCase) >= 0)
-                            return tok;
-                    }
+                    string hit = FindRecentDiscordErrorInLogText(tail, now, maxAge);
+                    if (!string.IsNullOrEmpty(hit))
+                        return hit;
                 }
                 catch { }
             }

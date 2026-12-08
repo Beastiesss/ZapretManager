@@ -1003,33 +1003,71 @@ namespace ZapretManager
         void EvaluateWatchdog(List<ProbeResult> all)
         {
             if (chkWatchdog == null || !chkWatchdog.Checked) return;
-            if (!Zapret.HasActiveVersion || busy || watchdogRunning) return;
+            if (!Zapret.HasActiveVersion || busy || watchdogRunning || watchdogEvaluating) return;
 
-            WatchdogReport rep = SmartWatchdog.Evaluate(all);
-            if (rep.Verdict == WatchdogVerdict.InternetDown)
+            List<ProbeResult> snapshot = all != null ? new List<ProbeResult>(all) : new List<ProbeResult>();
+            watchdogEvaluating = true;
+
+            Task.Run(delegate
             {
-                watchdogFailStreak = 0;
-                Log.Write("Детектор падений: " + rep.Reason + " — смена стратегии не предлагается.", LogKind.Info);
-                return;
-            }
-            if (rep.Verdict == WatchdogVerdict.AllHealthy)
-            {
-                watchdogFailStreak = 0;
-                return;
-            }
+                StatusInfo curStatus = null;
+                WatchdogReport rep = null;
+                string runningStrat = "";
+                try
+                {
+                    curStatus = Zapret.GetStatus();
+                    if (curStatus != null && curStatus.WinwsRunning)
+                    {
+                        rep = SmartWatchdog.Evaluate(snapshot);
+                        runningStrat = Zapret.CurrentStrategy(curStatus);
+                    }
+                }
+                catch { }
 
-            watchdogFailStreak++;
-            bool confirmedByDiscordLogs = rep.Verdict == WatchdogVerdict.BypassFailureDiscordLogs;
-            if (!confirmedByDiscordLogs && watchdogFailStreak < 2) return;
-            if ((DateTime.Now - lastWatchdogNotify).TotalMinutes < 20) return;
+                if (IsDisposed) return;
+                BeginUi(delegate
+                {
+                    watchdogEvaluating = false;
+                    if (IsDisposed) return;
+                    if (curStatus == null || !curStatus.WinwsRunning || rep == null)
+                    {
+                        watchdogFailStreak = 0;
+                        return;
+                    }
+                    if (chkWatchdog == null || !chkWatchdog.Checked) return;
+                    if (!Zapret.HasActiveVersion || busy || watchdogRunning) return;
 
+                    if (rep.Verdict == WatchdogVerdict.InternetDown)
+                    {
+                        watchdogFailStreak = 0;
+                        Log.Write("Детектор падений: " + rep.Reason + " — смена стратегии не предлагается.", LogKind.Info);
+                        return;
+                    }
+                    if (rep.Verdict == WatchdogVerdict.AllHealthy)
+                    {
+                        watchdogFailStreak = 0;
+                        return;
+                    }
+
+                    watchdogFailStreak++;
+                    bool confirmedByDiscordLogs = rep.Verdict == WatchdogVerdict.BypassFailureDiscordLogs;
+                    if (!confirmedByDiscordLogs && watchdogFailStreak < 2) return;
+                    if ((DateTime.Now - lastWatchdogNotify).TotalMinutes < 20) return;
+
+                    string active = !string.IsNullOrEmpty(runningStrat) ? runningStrat : Settings.Get("LastStrategy", "");
+                    RunWatchdogRecoveryAsync(rep, confirmedByDiscordLogs, active);
+                });
+            });
+        }
+
+        void RunWatchdogRecoveryAsync(WatchdogReport rep, bool confirmedByDiscordLogs, string active)
+        {
             watchdogRunning = true;
             lastWatchdogNotify = DateTime.Now;
             Log.Write("Детектор падений: " + rep.Reason + " — тихий поиск рабочей стратегии…", LogKind.Warn);
 
             Task.Run(async delegate
             {
-                string active = Settings.Get("LastStrategy", "");
                 if (!string.IsNullOrEmpty(active))
                 {
                     StrategyStats.PenalizeStability(active, confirmedByDiscordLogs ? 40 : 25);

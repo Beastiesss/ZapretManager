@@ -201,6 +201,7 @@ namespace ZapretManager
 
         int watchdogFailStreak;
         bool watchdogRunning;
+        bool watchdogEvaluating;
         DateTime lastWatchdogNotify = DateTime.MinValue;
         string pendingSuggestedStrategy;
 

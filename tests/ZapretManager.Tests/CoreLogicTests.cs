@@ -34,6 +34,7 @@ namespace ZapretManager.Tests
             Run("Zapret.PathContainsCyrillic detects Russian and non-ASCII paths accurately", TestPathCyrillicDetection);
             Run("PresetManager persists, sorts, and formats bypass presets accurately", TestPresetManagerPersistenceAndFormatting);
             Run("OnboardingEngine prefetch alternates disjoint port blocks cleanly", TestOnboardingPrefetchAlternatingSlots);
+            Run("SmartWatchdog ignores stale logs and normal hangups while catching fresh voice failures", TestWatchdogLogTimestampAndFalsePositiveFiltering);
 
             Console.WriteLine();
             Console.WriteLine(string.Format("TOTAL: {0} passed, {1} failed", passed, failed));
@@ -768,6 +769,56 @@ namespace ZapretManager.Tests
             var r2 = NetworkProbe.FindFreePortRange(100, OnboardingEngine.SecondaryPortStart, 16, r1.Start);
             AssertTrue(r1.Start > 0 && r2.Start > 0, "both allocated ranges are positive");
             AssertTrue(r1.End < r2.Start || r2.End < r1.Start, "alternating port blocks must be strictly disjoint");
+        }
+
+        static void TestWatchdogLogTimestampAndFalsePositiveFiltering()
+        {
+            DateTime now = new DateTime(2026, 12, 8, 13, 58, 0, DateTimeKind.Local);
+
+            string staleHangupLog =
+                "[2026-12-07 20:59:07.381] [info]  [RTCConnection(1, default)] RTC connection state: RTC_CONNECTED => RTC_DISCONNECTED\n" +
+                "[2026-12-07 20:59:07.382] [info]  [RTCConnection(1, default)] RTC media connection state change: RTC_DISCONNECTED => DISCONNECTED\n" +
+                "[2026-12-07 20:59:07.629] [info]  [RTCConnection(2, stream)] RTC connection state: RTC_CONNECTED => RTC_DISCONNECTED\n" +
+                "[2026-12-07 20:59:07.632] [info]  [RTCConnection(2, stream)] RTC media connection state change: RTC_DISCONNECTED => DISCONNECTED\n";
+            AssertEqual(0, SmartWatchdog.CountRecentVoiceFailuresInLogText(staleHangupLog, now, TimeSpan.FromMinutes(2)),
+                "Yesterday hangup lines must not trigger voice disconnects");
+
+            string freshNormalHangupLog =
+                "[2026-12-08 13:57:50.100] [info]  [RTCConnection(1, default)] RTC connection state: RTC_CONNECTED => RTC_DISCONNECTED\n" +
+                "[2026-12-08 13:57:50.102] [info]  [RTCConnection(1, default)] RTC media connection state change: RTC_DISCONNECTED => DISCONNECTED\n" +
+                "[2026-12-08 13:57:51.000] [info]  [VoiceEngine] voice_connection stats updated\n";
+            AssertEqual(0, SmartWatchdog.CountRecentVoiceFailuresInLogText(freshNormalHangupLog, now, TimeSpan.FromMinutes(2)),
+                "Fresh voluntary hangup lines must not be counted as failures");
+
+            string oldFailureLog =
+                "[2026-12-08 13:48:00.000] [warn]  [RTCConnection(1, default)] ICE failed\n" +
+                "[2026-12-08 13:48:10.000] [warn]  [RTCConnection(1, default)] NO_ROUTE\n";
+            AssertEqual(0, SmartWatchdog.CountRecentVoiceFailuresInLogText(oldFailureLog, now, TimeSpan.FromMinutes(2)),
+                "Failures older than maxAge must be ignored");
+
+            string freshRealFailures =
+                "[2026-12-08 13:57:10.100] [warn]  [RTCConnection(1, default)] ICE_CHECKING => RTC_DISCONNECTED\n" +
+                "[2026-12-08 13:57:10.200] [warn]  [RTCConnection(1, default)] ICE failed\n" +
+                "[2026-12-08 13:57:10.500] [warn]  [RTCConnection(2, stream)] RTC_CONNECTING => NO_ROUTE\n" +
+                "[2026-12-08 13:57:25.100] [warn]  [RTCConnection(1, default)] NO_ROUTE\n";
+            AssertEqual(2, SmartWatchdog.CountRecentVoiceFailuresInLogText(freshRealFailures, now, TimeSpan.FromMinutes(2)),
+                "Burst within 5s deduplicates to 1, separate failure 15s later counts as 2");
+
+            string healthyGatewayLog =
+                "[2026-12-08 13:57:30.000] [info]  [GatewaySocket] Connected to gateway via WebSocket connection\n" +
+                "[2026-12-08 13:57:35.000] [info]  [RTCConnection] RTC_CONNECTED => RTC_DISCONNECTED\n";
+            AssertTrue(string.IsNullOrEmpty(SmartWatchdog.FindRecentDiscordErrorInLogText(healthyGatewayLog, now, TimeSpan.FromMinutes(10))),
+                "Normal gateway and disconnect log words must not count as errors");
+
+            string staleErrorLog =
+                "[2026-12-08 13:38:00.000] [error] ERR_CONNECTION_RESET while connecting\n";
+            AssertTrue(string.IsNullOrEmpty(SmartWatchdog.FindRecentDiscordErrorInLogText(staleErrorLog, now, TimeSpan.FromMinutes(10))),
+                "Stale ERR_CONNECTION_RESET outside 10m window must be ignored");
+
+            string freshErrorLog =
+                "[2026-12-08 13:57:30.000] [error] ERR_CONNECTION_RESET while connecting\n";
+            AssertEqual("ERR_CONNECTION_RESET", SmartWatchdog.FindRecentDiscordErrorInLogText(freshErrorLog, now, TimeSpan.FromMinutes(10)),
+                "Fresh ERR_CONNECTION_RESET inside window must be detected");
         }
     }
 }
