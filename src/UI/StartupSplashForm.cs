@@ -17,6 +17,11 @@ namespace ZapretManager
         public bool UpdateStagedRestartRequired;
         public string PreloadedCurrentReleaseNotes;
         public List<ConflictItem> PreloadedConflicts;
+        public string PreloadedDnsSummary;
+        public string PreloadedDnsPresetId;
+        public StatusInfo PreloadedStatus;
+        public List<ZapretVersionInfo> PreloadedVersions;
+        public DiscordVoiceEndpointInfo PreloadedVoiceEndpoint;
     }
 
     public sealed class StartupSplashForm : Form
@@ -98,10 +103,27 @@ namespace ZapretManager
             ThemePalette p = Theme.Current;
             CancellationToken token = cts.Token;
 
+            Task<bool> hasVerTask = Task.Run(() => Zapret.HasActiveVersion, token);
+            Task<List<ConflictItem>> conflictsTask = Task.Run(() => ConflictDetector.Scan(), token);
+            Task<(string Summary, string PresetId)> dnsTask = Task.Run(() =>
+            {
+                string id;
+                string s = DnsManager.GetCurrentDnsSummary(out id);
+                return (s, id);
+            }, token);
+            Task<DiscordVoiceEndpointInfo> voiceTask = Task.Run(() => SmartWatchdog.FindRecentDiscordVoiceEndpoint(), token);
+            Task<StatusInfo> statusTask = hasVerTask.ContinueWith(_ => Zapret.GetStatus(), token, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
+            Task<List<ZapretVersionInfo>> versionsTask = hasVerTask.ContinueWith(_ => VersionManager.ListVersions(), token, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
+            Task warmupTask = hasVerTask.ContinueWith(_ =>
+            {
+                PresetManager.GetAll();
+                StrategyStats.Get(Settings.Get("LastStrategy", ""));
+            }, token, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
+
             try
             {
                 SetStep("init core/", p.TextSecondary, 0.16);
-                await Task.Delay(300, token).ConfigureAwait(false);
+                await Task.Delay(150, token).ConfigureAwait(false);
 
                 bool autoUpd = Settings.GetBool("SelfAutoUpdate", true);
                 if (autoUpd)
@@ -124,13 +146,13 @@ namespace ZapretManager
                                 {
                                     result.PreloadedSelfUpdate = rel;
                                     pendingRel = rel;
-                                    long waitRem = Math.Max(0, 320 - (clock.ElapsedMilliseconds - t0));
+                                    long waitRem = Math.Max(0, 180 - (clock.ElapsedMilliseconds - t0));
                                     if (waitRem > 0) await Task.Delay((int)waitRem, token).ConfigureAwait(false);
                                     SetStep("update available: " + rel.TagName, p.Accent, 0.36);
                                 }
                                 else
                                 {
-                                    long waitRem = Math.Max(0, 320 - (clock.ElapsedMilliseconds - t0));
+                                    long waitRem = Math.Max(0, 180 - (clock.ElapsedMilliseconds - t0));
                                     if (waitRem > 0) await Task.Delay((int)waitRem, token).ConfigureAwait(false);
                                     SetStep("last version installed", p.Success, 0.50);
                                 }
@@ -210,37 +232,68 @@ namespace ZapretManager
                         }
                     }
 
-                    await Task.Delay(340, token).ConfigureAwait(false);
+                    await Task.Delay(160, token).ConfigureAwait(false);
                 }
 
                 SetStep("check zapret core/", p.TextSecondary, 0.64);
-                bool hasVer = await Task.Run(() => Zapret.HasActiveVersion, token).ConfigureAwait(false);
+                bool hasVer = await hasVerTask.ConfigureAwait(false);
                 string verLabel = Zapret.LocalVersion;
-                await Task.Delay(240, token).ConfigureAwait(false);
+                await Task.Delay(130, token).ConfigureAwait(false);
                 if (hasVer)
                     SetStep("zapret v" + verLabel + " ready", p.Success, 0.72);
                 else
                     SetStep("zapret core not configured", p.Warning, 0.72);
-                await Task.Delay(260, token).ConfigureAwait(false);
+                await Task.Delay(140, token).ConfigureAwait(false);
 
                 SetStep("check VPN", p.TextSecondary, 0.82);
-                List<ConflictItem> conflicts = await Task.Run(() => ConflictDetector.Scan(), token).ConfigureAwait(false);
+                List<ConflictItem> conflicts = await conflictsTask.ConfigureAwait(false);
                 result.PreloadedConflicts = conflicts;
-                await Task.Delay(220, token).ConfigureAwait(false);
+                await Task.Delay(130, token).ConfigureAwait(false);
                 if (conflicts.Count == 0)
                     SetStep("no VPN conflicts", p.Success, 0.90);
                 else
                     SetStep("VPN conflicts: " + conflicts.Count, p.Warning, 0.90);
-                await Task.Delay(260, token).ConfigureAwait(false);
+                await Task.Delay(140, token).ConfigureAwait(false);
 
-                await Task.Run(delegate
+                try
                 {
-                    PresetManager.GetAll();
-                    StrategyStats.Get(Settings.Get("LastStrategy", ""));
-                }, token).ConfigureAwait(false);
+                    var dnsRes = await dnsTask.ConfigureAwait(false);
+                    result.PreloadedDnsSummary = dnsRes.Summary;
+                    result.PreloadedDnsPresetId = dnsRes.PresetId;
+                }
+                catch (OperationCanceledException) { if (token.IsCancellationRequested) throw; }
+                catch { }
+
+                try
+                {
+                    result.PreloadedStatus = await statusTask.ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) { if (token.IsCancellationRequested) throw; }
+                catch { }
+
+                try
+                {
+                    result.PreloadedVersions = await versionsTask.ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) { if (token.IsCancellationRequested) throw; }
+                catch { }
+
+                try
+                {
+                    result.PreloadedVoiceEndpoint = await voiceTask.ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) { if (token.IsCancellationRequested) throw; }
+                catch { }
+
+                try
+                {
+                    await warmupTask.ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) { if (token.IsCancellationRequested) throw; }
+                catch { }
 
                 SetStep("Start", p.Accent, 1.0);
-                await Task.Delay(380, token).ConfigureAwait(false);
+                await Task.Delay(180, token).ConfigureAwait(false);
 
                 BeginCloseFade();
             }
@@ -275,7 +328,7 @@ namespace ZapretManager
             smoothProgress += (bootProgress - smoothProgress) * 0.18;
             if (fadingOut)
             {
-                double t = Math.Min(1.0, (clock.ElapsedMilliseconds - fadeStartMs) / 220.0);
+                double t = Math.Min(1.0, (clock.ElapsedMilliseconds - fadeStartMs) / 140.0);
                 Opacity = Math.Max(0.0, 1.0 - t * t);
                 if (t >= 1.0)
                 {

@@ -462,28 +462,31 @@ namespace ZapretManager
                 int txtRef = txt.R | (txt.G << 8) | (txt.B << 16);
                 DwmSetWindowAttribute(form.Handle, DWMWA_TEXT_COLOR, ref txtRef, sizeof(int));
 
-                SetWindowPos(form.Handle, IntPtr.Zero, 0, 0, 0, 0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-                SendMessage(form.Handle, WM_NCACTIVATE, IntPtr.Zero, IntPtr.Zero);
-                SendMessage(form.Handle, WM_NCACTIVATE, (IntPtr)1, IntPtr.Zero);
+                if (form.FormBorderStyle != FormBorderStyle.None)
+                {
+                    SetWindowPos(form.Handle, IntPtr.Zero, 0, 0, 0, 0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+                    SendMessage(form.Handle, WM_NCACTIVATE, IntPtr.Zero, IntPtr.Zero);
+                    SendMessage(form.Handle, WM_NCACTIVATE, (IntPtr)1, IntPtr.Zero);
+                }
             }
             catch { }
         }
 
         public static void ApplyNativeScrollbars(Control root, ThemePalette p)
         {
-            if (root == null || root.IsDisposed) return;
+            if (root == null || root.IsDisposed || !root.IsHandleCreated) return;
             try
             {
                 if (root is ThemedComboBox tcb)
                 {
                     tcb.RefreshTheme();
                 }
-                else if (root is ComboBox cb && cb.IsHandleCreated)
+                else if (root is ComboBox cb)
                 {
                     SetWindowTheme(cb.Handle, p.IsDark ? "DarkMode_CFD" : "Explorer", null);
                 }
-                else if (root.IsHandleCreated && (root is ScrollableControl || root is ListView || root is ListBox || root is TextBoxBase))
+                else if (root is ScrollableControl || root is ListView || root is ListBox || root is TextBoxBase)
                 {
                     SetWindowTheme(root.Handle, p.IsDark ? "DarkMode_Explorer" : "Explorer", null);
                 }

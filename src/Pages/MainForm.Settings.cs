@@ -36,7 +36,7 @@ namespace ZapretManager
                     if (isChecked == value) return;
                     isChecked = value;
                     float target = value ? 1f : 0f;
-                    if (IsHandleCreated)
+                    if (IsHandleCreated && Visible)
                     {
                         animStartPos = visualPos;
                         animStartMs = clock.ElapsedMilliseconds;

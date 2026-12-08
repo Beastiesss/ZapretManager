@@ -124,32 +124,59 @@ namespace ZapretManager
             detectedPresetId = "auto";
             try
             {
-                List<string> adapters = GetActiveAdapterNames();
-                if (adapters.Count == 0) return "Активный сетевой адаптер не найден";
+                NetworkInterface primaryNi = null;
+                IPInterfaceProperties primaryIp = null;
+                int activeCount = 0;
 
                 foreach (NetworkInterface ni in NetworkInterface.GetAllNetworkInterfaces())
                 {
-                    if (!string.Equals(ni.Name, adapters[0], StringComparison.OrdinalIgnoreCase)) continue;
-                    IPInterfaceProperties ip = ni.GetIPProperties();
-                    List<string> v4 = new List<string>();
-                    foreach (var addr in ip.DnsAddresses)
-                    {
-                        if (addr.AddressFamily == AddressFamily.InterNetwork)
-                            v4.Add(addr.ToString());
-                    }
-                    string extra = adapters.Count > 1 ? (" (+" + (adapters.Count - 1) + " адапт.)") : "";
-                    if (v4.Count == 0) return ni.Name + ": авто" + extra;
+                    if (ni.OperationalStatus != OperationalStatus.Up) continue;
+                    if (IsVirtualOrTunnelAdapter(ni)) continue;
+                    if (ni.NetworkInterfaceType != NetworkInterfaceType.Ethernet &&
+                        ni.NetworkInterfaceType != NetworkInterfaceType.Wireless80211 &&
+                        ni.NetworkInterfaceType != NetworkInterfaceType.GigabitEthernet)
+                        continue;
 
-                    foreach (DnsPreset p in Presets)
+                    IPInterfaceProperties ip = ni.GetIPProperties();
+                    bool hasGateway = false;
+                    foreach (GatewayIPAddressInformation gw in ip.GatewayAddresses)
                     {
-                        if (!p.IsAuto && string.Equals(v4[0], p.Primary, StringComparison.OrdinalIgnoreCase))
+                        if (gw.Address != null && gw.Address.AddressFamily == AddressFamily.InterNetwork && !gw.Address.ToString().Equals("0.0.0.0"))
                         {
-                            detectedPresetId = p.Id;
+                            hasGateway = true;
                             break;
                         }
                     }
-                    return ni.Name + ": " + string.Join(", ", v4) + extra;
+                    if (!hasGateway) continue;
+
+                    activeCount++;
+                    if (primaryNi == null)
+                    {
+                        primaryNi = ni;
+                        primaryIp = ip;
+                    }
                 }
+
+                if (primaryNi == null || primaryIp == null) return "Активный сетевой адаптер не найден";
+
+                List<string> v4 = new List<string>();
+                foreach (var addr in primaryIp.DnsAddresses)
+                {
+                    if (addr.AddressFamily == AddressFamily.InterNetwork)
+                        v4.Add(addr.ToString());
+                }
+                string extra = activeCount > 1 ? (" (+" + (activeCount - 1) + " адапт.)") : "";
+                if (v4.Count == 0) return primaryNi.Name + ": авто" + extra;
+
+                foreach (DnsPreset p in Presets)
+                {
+                    if (!p.IsAuto && string.Equals(v4[0], p.Primary, StringComparison.OrdinalIgnoreCase))
+                    {
+                        detectedPresetId = p.Id;
+                        break;
+                    }
+                }
+                return primaryNi.Name + ": " + string.Join(", ", v4) + extra;
             }
             catch { }
             return "Не удалось определить текущий DNS";

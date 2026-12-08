@@ -17,6 +17,8 @@ namespace ZapretManager
         readonly bool startedInTray;
         readonly StartupBootResult bootResult;
         bool onboardingActive;
+        bool deferredInitialLoadDone;
+        bool initialShownHandled;
         bool forceClose;
         bool trayHintShown;
         bool busy;
@@ -121,6 +123,7 @@ namespace ZapretManager
         int savedIpsetIndex = 1;
         int savedYoutubeWsIndex = 2;
         int savedDnsIndex = 0;
+        int dnsRefreshSeq;
 
         Panel pageProbe;
         ListView lvProbeDiscord;
@@ -386,6 +389,11 @@ namespace ZapretManager
         const int HTBOTTOMLEFT = 16;
         const int HTBOTTOMRIGHT = 17;
         const int HTTRANSPARENT = -1;
+        const uint RDW_UPDATENOW = 0x0100;
+        const uint RDW_ALLCHILDREN = 0x0080;
+
+        [DllImport("user32.dll")]
+        static extern bool RedrawWindow(IntPtr hWnd, IntPtr lprcUpdate, IntPtr hrgnUpdate, uint flags);
 
         [StructLayout(LayoutKind.Sequential)]
         struct RECT
@@ -897,11 +905,34 @@ namespace ZapretManager
 
         void OnFormLoad(object sender, EventArgs e)
         {
+            SuspendLayout();
+            try
+            {
+                ApplyDpiLayoutAdjustments();
+                LoadAllUiState(isInitialLoad: true);
+                if (bootResult != null && bootResult.PreloadedStatus != null)
+                    UpdateStatusUi(bootResult.PreloadedStatus);
+            }
+            finally
+            {
+                ResumeLayout(true);
+                PerformLayout();
+            }
+            if (pageBypass != null && !pageBypass.IsDisposed)
+                pageBypass.AutoScroll = true;
+            if (sidebarNavPanel != null && currentPageIndex >= 0 && currentPageIndex < navEntries.Count)
+            {
+                Control activeBtn = navEntries[currentPageIndex].Button;
+                float exactY = activeBtn.Top + (activeBtn.Height - 24f) / 2f;
+                navIndicatorY = exactY;
+                navIndicatorTargetY = exactY;
+                navAnimTimer.Stop();
+                navAnimClock.Stop();
+            }
             Theme.ApplyTitleBar(this, Theme.Current);
             Theme.ApplyNativeScrollbars(this, Theme.Current);
-            ApplyDpiLayoutAdjustments();
-            LoadAllUiState();
-            RefreshStatus();
+            if (bootResult == null || bootResult.PreloadedStatus == null)
+                RefreshStatus();
             if (particleOverlay != null) particleOverlay.SyncVisibility();
             Log.Write("Zapret Manager запущен (активная версия: " + Zapret.LocalVersion + ").", LogKind.Info);
 
@@ -944,20 +975,34 @@ namespace ZapretManager
                 tc.Start();
             }
 
-            if (needOnboarding)
+            if (!startedInTray)
             {
-                Theme.AttachFadeIn(this, 200, delegate
+                Shown += delegate
                 {
-                    if (!IsDisposed && Visible)
-                        ShowOnboardingOverlay(autoRun: true);
-                });
+                    if (initialShownHandled || IsDisposed) return;
+                    initialShownHandled = true;
+                    if (Visible && IsHandleCreated)
+                        RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, RDW_UPDATENOW | RDW_ALLCHILDREN);
+                    BeginUi(CompleteDeferredInitialLoad);
+                    if (needOnboarding)
+                    {
+                        BeginUi(delegate
+                        {
+                            if (!IsDisposed && Visible)
+                                ShowOnboardingOverlay(autoRun: true);
+                        });
+                    }
+                    else
+                    {
+                        System.Windows.Forms.Timer t = new System.Windows.Forms.Timer { Interval = 1500 };
+                        t.Tick += delegate { t.Stop(); t.Dispose(); StartProbe(); };
+                        t.Start();
+                    }
+                };
             }
-            else if (!startedInTray)
+            else
             {
-                Theme.AttachFadeIn(this, 190);
-                System.Windows.Forms.Timer t = new System.Windows.Forms.Timer { Interval = 1500 };
-                t.Tick += delegate { t.Stop(); t.Dispose(); StartProbe(); };
-                t.Start();
+                BeginUi(CompleteDeferredInitialLoad);
             }
 
             if (WhatsNewDialog.HasUnseen())
@@ -1366,15 +1411,24 @@ namespace ZapretManager
             {
                 Control activeBtn = navEntries[currentPageIndex].Button;
                 float newTarget = activeBtn.Top + (activeBtn.Height - 24f) / 2f;
-                if (navIndicatorY <= 0.01f && navIndicatorTargetY <= 0.01f)
+                if (!IsHandleCreated || !Visible || (navIndicatorY <= 0.01f && navIndicatorTargetY <= 0.01f))
                     navIndicatorY = newTarget;
                 navIndicatorTargetY = newTarget;
-                if (!navAnimClock.IsRunning)
+                if (Math.Abs(navIndicatorTargetY - navIndicatorY) >= 0.35f)
                 {
-                    navAnimClock.Restart();
-                    navAnimLastTicks = 0;
+                    if (!navAnimClock.IsRunning)
+                    {
+                        navAnimClock.Restart();
+                        navAnimLastTicks = 0;
+                    }
+                    if (!navAnimTimer.Enabled) navAnimTimer.Start();
                 }
-                if (!navAnimTimer.Enabled) navAnimTimer.Start();
+                else
+                {
+                    navIndicatorY = navIndicatorTargetY;
+                    navAnimTimer.Stop();
+                    navAnimClock.Stop();
+                }
                 sidebarNavPanel.Invalidate(new Rectangle(0, 0, 10, sidebarNavPanel.Height));
             }
         }
@@ -1534,16 +1588,44 @@ namespace ZapretManager
                 particleOverlay.OverlayOpacity = pct / 100f;
         }
 
-        void LoadAllUiState()
+        void CompleteDeferredInitialLoad()
+        {
+            if (deferredInitialLoadDone || IsDisposed) return;
+            deferredInitialLoadDone = true;
+            suppressSettingEvents = true;
+            try
+            {
+                if (currentPageIndex != 3)
+                    RefreshVersionsList(bootResult != null ? bootResult.PreloadedVersions : null);
+                PopulateCompareStrategiesList();
+                RefreshServiceDetails(bootResult != null ? bootResult.PreloadedStatus : null);
+                LoadUserListsIntoUi();
+                BuildProbeList(preloadedVoice: bootResult != null ? bootResult.PreloadedVoiceEndpoint : null);
+                RefreshSettingsActiveDirAndWizard();
+            }
+            finally
+            {
+                suppressSettingEvents = false;
+            }
+        }
+
+        void LoadAllUiState(bool isInitialLoad = false)
         {
             suppressSettingEvents = true;
             try
             {
                 RefreshStrategies();
-                RefreshVersionsList();
-                PopulateCompareStrategiesList();
-                RefreshServiceDetails();
-                LoadUserListsIntoUi();
+                if (!isInitialLoad)
+                {
+                    RefreshVersionsList();
+                    PopulateCompareStrategiesList();
+                    RefreshServiceDetails();
+                    LoadUserListsIntoUi();
+                }
+                else if (currentPageIndex == 3)
+                {
+                    RefreshVersionsList(bootResult != null ? bootResult.PreloadedVersions : null);
+                }
 
                 cmbFakeDiscord.Items.Clear();
                 cmbFakeGame.Items.Clear();
@@ -1610,7 +1692,9 @@ namespace ZapretManager
                     if (lblYoutubeWsStatus != null)
                         lblYoutubeWsStatus.Text = "Версия Zapret не выбрана";
                 }
-                RefreshDnsCardState();
+                RefreshDnsCardState(
+                    isInitialLoad && bootResult != null ? bootResult.PreloadedDnsSummary : null,
+                    isInitialLoad && bootResult != null ? bootResult.PreloadedDnsPresetId : null);
                 UpdateFilterApplyButtons();
 
                 chkProbeAuto.Checked = Settings.GetBool("ProbeEvery5Min", false);
@@ -1619,9 +1703,12 @@ namespace ZapretManager
                 if (chkLivePing != null) chkLivePing.Checked = Settings.GetBool("LivePingEnabled", true);
                 UpdateLivePingSchedule();
                 ApplyNeuralSettingsFromStore();
-                BuildProbeList();
+                if (!isInitialLoad)
+                {
+                    BuildProbeList();
+                    RefreshSettingsActiveDirAndWizard();
+                }
                 RefreshPresetsStrip();
-                RefreshSettingsActiveDirAndWizard();
             }
             finally
             {

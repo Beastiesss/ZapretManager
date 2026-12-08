@@ -49,9 +49,9 @@ namespace ZapretManager
             return lvProbeBase;
         }
 
-        static List<ProbeTarget> BuildDisplayProbeTargets(IList<ProbeTarget> httpTargets, out ProbeTarget mediaWsTarget, out ProbeTarget voiceUdpTarget)
+        static List<ProbeTarget> BuildDisplayProbeTargets(IList<ProbeTarget> httpTargets, out ProbeTarget mediaWsTarget, out ProbeTarget voiceUdpTarget, DiscordVoiceEndpointInfo preloadedVoice = null)
         {
-            DiscordVoiceEndpointInfo voiceEp = SmartWatchdog.FindRecentDiscordVoiceEndpoint();
+            DiscordVoiceEndpointInfo voiceEp = preloadedVoice ?? SmartWatchdog.FindRecentDiscordVoiceEndpoint();
             mediaWsTarget = new ProbeTarget
             {
                 Name = "DiscordMediaWS",
@@ -426,12 +426,12 @@ namespace ZapretManager
             return page;
         }
 
-        void BuildProbeList(IList<ProbeTarget> targets = null)
+        void BuildProbeList(IList<ProbeTarget> targets = null, DiscordVoiceEndpointInfo preloadedVoice = null)
         {
             if (targets == null)
             {
                 ProbeTarget dummyMedia, dummyVoice;
-                targets = BuildDisplayProbeTargets(NetworkProbe.AllTargets(), out dummyMedia, out dummyVoice);
+                targets = BuildDisplayProbeTargets(NetworkProbe.AllTargets(), out dummyMedia, out dummyVoice, preloadedVoice);
             }
 
             lvProbeDiscord.BeginUpdate();
@@ -476,7 +476,7 @@ namespace ZapretManager
 
             DiscordVoiceEndpointInfo voiceEp = SmartWatchdog.FindRecentDiscordVoiceEndpoint();
             ProbeTarget mediaWsTarget, voiceUdpTarget;
-            List<ProbeTarget> displayTargets = BuildDisplayProbeTargets(httpTargets, out mediaWsTarget, out voiceUdpTarget);
+            List<ProbeTarget> displayTargets = BuildDisplayProbeTargets(httpTargets, out mediaWsTarget, out voiceUdpTarget, voiceEp);
 
             BuildProbeList(displayTargets);
             probeCts = new CancellationTokenSource();
@@ -486,8 +486,6 @@ namespace ZapretManager
             lblProbeSummary.Text = "Проверка… 0 / " + displayTargets.Count;
             lblProbeSummary.ForeColor = Theme.Current.TextPrimary;
             if (pnlBaseNetBar != null) pnlBaseNetBar.Invalidate();
-            lblProbeSummary.Text = "Проверка… 0 / " + displayTargets.Count;
-            lblProbeSummary.ForeColor = Theme.Current.TextPrimary;
 
             int total = displayTargets.Count;
             int ok = 0, done = 0;

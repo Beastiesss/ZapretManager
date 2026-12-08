@@ -150,10 +150,10 @@ namespace ZapretManager
             return page;
         }
 
-        void RefreshVersionsList()
+        void RefreshVersionsList(List<ZapretVersionInfo> preloaded = null)
         {
             if (lvVersions == null) return;
-            List<ZapretVersionInfo> list = VersionManager.ListVersions();
+            List<ZapretVersionInfo> list = preloaded ?? VersionManager.ListVersions();
             lvVersions.BeginUpdate();
             lvVersions.Items.Clear();
             foreach (ZapretVersionInfo v in list)

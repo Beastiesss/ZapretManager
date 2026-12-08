@@ -59,12 +59,27 @@ namespace ZapretManager
 
             animTimer = new System.Windows.Forms.Timer { Interval = 16 };
             animTimer.Tick += delegate { StepAnimation(); };
-            animTimer.Start();
 
-            MouseEnter += delegate { hovered = true; };
-            MouseLeave += delegate { hovered = false; pressed = false; };
+            MouseEnter += delegate { hovered = true; EnsureAnim(); };
+            MouseLeave += delegate { hovered = false; pressed = false; EnsureAnim(); };
             MouseDown += delegate { pressed = true; Invalidate(); };
             MouseUp += delegate { pressed = false; Invalidate(); };
+        }
+
+        void EnsureAnim()
+        {
+            if (!IsDisposed && !animTimer.Enabled)
+                animTimer.Start();
+        }
+
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            if (Visible && (currentState == TrayIconState.Busy || currentState == TrayIconState.Running
+                || colorProgress < 1f || rippleT < 1f || Math.Abs(hoverT - (hovered ? 1f : 0f)) > 0.01f))
+            {
+                EnsureAnim();
+            }
         }
 
         public void SetState(TrayIconState next)
@@ -74,15 +89,28 @@ namespace ZapretManager
             currentState = next;
 
             Color nextCol = ColorForState(next);
-            if (nextCol != targetColor)
+            if (!IsHandleCreated || !Visible)
             {
-                currentColor = GetRenderedColor();
+                currentColor = nextCol;
                 targetColor = nextCol;
-                colorProgress = 0f;
+                colorProgress = 1f;
+                rippleT = 1f;
             }
+            else
+            {
+                if (nextCol != targetColor)
+                {
+                    currentColor = GetRenderedColor();
+                    targetColor = nextCol;
+                    colorProgress = 0f;
+                }
 
-            if (next == TrayIconState.Running && prev != TrayIconState.Running)
-                rippleT = 0f;
+                if (next == TrayIconState.Running && prev != TrayIconState.Running)
+                    rippleT = 0f;
+
+                if (colorProgress < 1f || rippleT < 1f || next == TrayIconState.Busy || next == TrayIconState.Running)
+                    EnsureAnim();
+            }
 
             Invalidate();
         }
@@ -108,13 +136,28 @@ namespace ZapretManager
 
         void StepAnimation()
         {
-            if (IsDisposed || !Visible) return;
+            if (IsDisposed)
+            {
+                animTimer.Stop();
+                return;
+            }
+            if (!Visible)
+            {
+                if (currentState != TrayIconState.Busy && currentState != TrayIconState.Running)
+                    animTimer.Stop();
+                return;
+            }
             bool dirty = false;
 
             float targetHover = hovered ? 1f : 0f;
             if (Math.Abs(hoverT - targetHover) > 0.01f)
             {
                 hoverT += (targetHover - hoverT) * 0.22f;
+                dirty = true;
+            }
+            else if (hoverT != targetHover)
+            {
+                hoverT = targetHover;
                 dirty = true;
             }
 
@@ -142,7 +185,10 @@ namespace ZapretManager
                 dirty = true;
             }
 
-            if (dirty) Invalidate();
+            if (dirty)
+                Invalidate();
+            else if (currentState != TrayIconState.Busy && currentState != TrayIconState.Running)
+                animTimer.Stop();
         }
 
         protected override void OnPaint(PaintEventArgs e)

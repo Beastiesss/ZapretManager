@@ -514,12 +514,12 @@ namespace ZapretManager
             });
         }
 
-        void RefreshServiceDetails()
+        void RefreshServiceDetails(StatusInfo preloadedStatus = null)
         {
             Task.Run(delegate
             {
                 StatusInfo st;
-                try { st = Zapret.GetStatus(); }
+                try { st = preloadedStatus ?? Zapret.GetStatus(); }
                 catch { return; }
                 string d = "Установлена: " + (st.ServiceInstalled ? "да" : "нет") +
                            "   •   Состояние: " + (st.ServiceState ?? "—") + "\n" +

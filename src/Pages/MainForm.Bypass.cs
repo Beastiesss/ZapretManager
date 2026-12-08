@@ -13,9 +13,19 @@ namespace ZapretManager
 {
     public sealed partial class MainForm : Form
     {
+        sealed class BufferedFlowLayoutPanel : FlowLayoutPanel
+        {
+            public BufferedFlowLayoutPanel()
+            {
+                DoubleBuffered = true;
+                ResizeRedraw = true;
+            }
+        }
+
         Panel BuildBypassPage()
         {
-            Panel page = new ParticleHostPanel { AutoScroll = true, Particles = particles };
+            Panel page = new ParticleHostPanel { AutoScroll = false, Particles = particles };
+            page.SuspendLayout();
 
             Panel heroCard = RegisterCard(Theme.CreateCard(14));
             heroCard.Dock = DockStyle.Top;
@@ -55,7 +65,7 @@ namespace ZapretManager
             if (sidebarTip != null)
                 sidebarTip.SetToolTip(btnTuneParamsStub, "Пошаговый подбор IPSet, YouTube WS и Discord UDP для выбранной стратегии (~25 сек)");
 
-            FlowLayoutPanel actionRow = new FlowLayoutPanel
+            FlowLayoutPanel actionRow = new BufferedFlowLayoutPanel
             {
                 Location = new Point(14, 76),
                 Height = 38,
@@ -122,6 +132,7 @@ namespace ZapretManager
                 Padding = new Padding(0, 6, 0, 0),
                 MinimumSize = new Size(0, 470)
             };
+            grid.SuspendLayout();
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 46f));
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 54f));
             grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
@@ -189,6 +200,7 @@ namespace ZapretManager
                 RowCount = 5,
                 Margin = new Padding(0)
             };
+            rightCol.SuspendLayout();
             rightCol.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             rightCol.RowStyles.Add(new RowStyle(SizeType.Absolute, 92f));
             rightCol.RowStyles.Add(new RowStyle(SizeType.Absolute, 92f));
@@ -486,9 +498,11 @@ namespace ZapretManager
             rightCol.Controls.Add(ipsetCard, 0, 2);
             rightCol.Controls.Add(ytWsCard, 0, 3);
             rightCol.Controls.Add(dnsCard, 0, 4);
+            rightCol.ResumeLayout(false);
 
             grid.Controls.Add(stratCard, 0, 0);
             grid.Controls.Add(rightCol, 1, 0);
+            grid.ResumeLayout(false);
 
             presetsStrip = RegisterCard(Theme.CreateCard(10));
             presetsStrip.Dock = DockStyle.Top;
@@ -565,6 +579,7 @@ namespace ZapretManager
             page.Controls.Add(presetsStrip);
             page.Controls.Add(spacerPresets);
             page.Controls.Add(heroCard);
+            page.ResumeLayout(false);
             return page;
         }
 
@@ -1333,10 +1348,8 @@ namespace ZapretManager
             if (btnDnsReset != null) btnDnsReset.Enabled = true;
         }
 
-        void RefreshDnsCardState()
+        void ApplyDnsCardState(string summary, string detectedId)
         {
-            string detectedId;
-            string summary = DnsManager.GetCurrentDnsSummary(out detectedId);
             int idx = 0;
             for (int i = 0; i < DnsManager.Presets.Length; i++)
             {
@@ -1354,13 +1367,35 @@ namespace ZapretManager
                 if (cmbDnsPreset != null && idx >= 0 && idx < cmbDnsPreset.Items.Count)
                     cmbDnsPreset.SelectedIndex = idx;
                 if (lblDnsStatus != null)
-                    lblDnsStatus.Text = "Сейчас: " + summary;
+                    lblDnsStatus.Text = "Сейчас: " + (summary ?? "…");
             }
             finally
             {
                 suppressSettingEvents = prevSuppress;
             }
             UpdateFilterApplyButtons();
+        }
+
+        void RefreshDnsCardState(string preloadedSummary = null, string preloadedDetectedId = null)
+        {
+            int seq = Interlocked.Increment(ref dnsRefreshSeq);
+            if (preloadedSummary != null)
+            {
+                ApplyDnsCardState(preloadedSummary, preloadedDetectedId ?? "auto");
+                return;
+            }
+
+            Task.Run(delegate
+            {
+                string detectedId;
+                string summary = DnsManager.GetCurrentDnsSummary(out detectedId);
+                if (IsDisposed) return;
+                BeginUi(delegate
+                {
+                    if (IsDisposed || seq != dnsRefreshSeq) return;
+                    ApplyDnsCardState(summary, detectedId);
+                });
+            });
         }
 
         void ApplyDnsFromCard()
