@@ -186,13 +186,15 @@ jobs:
           "PORTABLE_EXE_SHA256=$portableExeSha" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           Write-Host "Packaged $portableZipName and $lightZipName"
 
-      - name: Upload to VirusTotal (if VT_API_KEY secret is set)
+      - name: Upload to VirusTotal (if VT_API_KEY or VT_KEY secret is set)
         shell: pwsh
         env:
           VT_API_KEY: ${{ secrets.VT_API_KEY }}
+          VT_KEY: ${{ secrets.VT_KEY }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $vtKey = if ($null -ne $env:VT_API_KEY) { $env:VT_API_KEY.Trim() } else { '' }
+          $rawVtKey = if (-not [string]::IsNullOrWhiteSpace($env:VT_API_KEY)) { $env:VT_API_KEY } else { $env:VT_KEY }
+          $vtKey = if ($null -ne $rawVtKey) { $rawVtKey.Trim() } else { '' }
           $targets = @(
             @{ Path = $env:PORTABLE_ZIP_PATH; EnvFlag = 'VT_PORTABLE_ZIP_OK' },
             @{ Path = $env:LIGHT_ZIP_PATH;    EnvFlag = 'VT_LIGHT_ZIP_OK' },
