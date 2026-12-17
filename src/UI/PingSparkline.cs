@@ -18,6 +18,24 @@ namespace ZapretManager
 
         Point mousePos = new Point(-1000, -1000);
         bool mouseInside;
+        string discordPingOverride;
+        bool discordLossOverride;
+        string youtubePingOverride;
+        bool youtubeLossOverride;
+
+        public void SetAnimatedHeaderText(string discordText, bool discordLoss, string youtubeText, bool youtubeLoss)
+        {
+            if (discordPingOverride == discordText
+                && discordLossOverride == discordLoss
+                && youtubePingOverride == youtubeText
+                && youtubeLossOverride == youtubeLoss)
+                return;
+            discordPingOverride = discordText;
+            discordLossOverride = discordLoss;
+            youtubePingOverride = youtubeText;
+            youtubeLossOverride = youtubeLoss;
+            Invalidate();
+        }
 
         public PingSparklineControl()
         {
@@ -63,18 +81,18 @@ namespace ZapretManager
             Rectangle leftCard = new Rectangle(0, 0, cardW, Height);
             Rectangle rightCard = new Rectangle(cardW + gap, 0, Math.Max(120, Width - cardW - gap), Height);
 
-            DrawGraphCard(g, p, leftCard, "Discord", discordHistory, DiscordColor);
-            DrawGraphCard(g, p, rightCard, "YouTube", youtubeHistory, YouTubeColor);
+            DrawGraphCard(g, p, leftCard, "Discord", discordHistory, DiscordColor, discordPingOverride, discordLossOverride);
+            DrawGraphCard(g, p, rightCard, "YouTube", youtubeHistory, YouTubeColor, youtubePingOverride, youtubeLossOverride);
         }
 
-        void DrawGraphCard(Graphics g, ThemePalette p, Rectangle card, string title, List<long> data, Color color)
+        void DrawGraphCard(Graphics g, ThemePalette p, Rectangle card, string title, List<long> data, Color color, string overrideText, bool overrideLoss)
         {
             using (SolidBrush bg = new SolidBrush(p.BgCard))
                 g.FillRectangle(bg, card);
             using (Pen border = new Pen(p.Border))
                 g.DrawRectangle(border, card.X, card.Y, card.Width - 1, card.Height - 1);
 
-            string legend = FormatCurrent(data);
+            string legend = FormatCurrent(data, overrideText);
             using (Font fHead = new Font("Segoe UI Semibold", 8.5f))
             using (Font fVal = new Font("Segoe UI Semibold", 8.2f))
             {
@@ -83,7 +101,8 @@ namespace ZapretManager
                 TextRenderer.DrawText(g, title, fHead, new Point(card.X + 21, card.Y + 5), color);
 
                 Size valSz = TextRenderer.MeasureText(legend, fVal);
-                Color valCol = (data.Count > 0 && data[data.Count - 1] < 0) ? LossColor : p.TextPrimary;
+                bool isLoss = !string.IsNullOrEmpty(overrideText) ? overrideLoss : (data.Count > 0 && data[data.Count - 1] < 0);
+                Color valCol = isLoss ? LossColor : p.TextPrimary;
                 TextRenderer.DrawText(g, legend, fVal, new Point(card.Right - valSz.Width - 8, card.Y + 5), valCol);
             }
 
@@ -232,15 +251,17 @@ namespace ZapretManager
             return ((target + 499) / 500) * 500;
         }
 
-        static string FormatCurrent(List<long> data)
+        static string FormatCurrent(List<long> data, string overrideText)
         {
-            if (data.Count == 0) return "—";
+            if (data.Count == 0) return !string.IsNullOrEmpty(overrideText) ? overrideText : "—";
             int lost = 0;
             foreach (long v in data) if (v < 0) lost++;
             int lossPct = (lost * 100) / data.Count;
             long last = data[data.Count - 1];
-            string cur = last >= 0 ? last + " мс" : "нет";
-            return lossPct > 0
+            string cur = !string.IsNullOrEmpty(overrideText)
+                ? overrideText
+                : (last >= 0 ? last + " мс" : "нет");
+            return (lossPct > 0 && cur != "—")
                 ? string.Format("{0} (потери {1}%)", cur, lossPct)
                 : cur;
         }

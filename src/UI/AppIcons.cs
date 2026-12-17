@@ -46,7 +46,7 @@ namespace ZapretManager
         static readonly Color DefaultBrandShield = Color.FromArgb(14, 165, 233);
 
         static readonly Dictionary<long, Icon> trayCache = new Dictionary<long, Icon>();
-        static readonly Dictionary<int, Icon> appIconCache = new Dictionary<int, Icon>();
+        static readonly Dictionary<long, Icon> appIconCache = new Dictionary<long, Icon>();
 
         static Color BlendColor(Color a, Color b, float t)
         {
@@ -68,11 +68,12 @@ namespace ZapretManager
                 chevronColor = BlendColor(shieldColor, Color.White, 0.32f);
         }
 
-        public static Bitmap GetBrandBitmap(int size, Color? statusDot = null, Color? accentOverride = null)
+        public static Bitmap GetBrandBitmap(int size, Color? statusDot = null, Color? accentOverride = null, bool? festiveHat = null)
         {
             Color shieldCol;
             Color chevronCol;
             ResolveBrandColors(accentOverride, out shieldCol, out chevronCol);
+            bool withHat = festiveHat ?? (Theme.Current != null && Theme.Current.IsNewYear);
 
             int hi = Math.Max(64, size * 2);
             using (Bitmap big = new Bitmap(hi, hi, PixelFormat.Format32bppArgb))
@@ -83,31 +84,36 @@ namespace ZapretManager
                     g.Clear(Color.Transparent);
 
                     float s = hi;
-                    float pad = s * 0.06f;
-                    float box = s - pad * 2f;
+                    float bx = s * 0.06f;
+                    float by = withHat ? s * 0.14f : s * 0.06f;
+                    float box = withHat ? s * 0.80f : s * 0.88f;
                     float radius = box * 0.24f;
 
-                    using (GraphicsPath bg = CreateRoundedRectPath(pad, pad, box, box, radius))
+                    using (GraphicsPath bg = CreateRoundedRectPath(bx, by, box, box, radius))
                     using (SolidBrush br = new SolidBrush(BrandBg))
                     {
                         g.FillPath(br, bg);
                     }
 
+                    Func<float, float, PointF> mapPt = (ox, oy) => new PointF(
+                        bx + box * ((ox - 0.06f) / 0.88f),
+                        by + box * ((oy - 0.06f) / 0.88f));
+
                     PointF[] chevron = new PointF[]
                     {
-                        new PointF(s * 0.23f, s * 0.291f),
-                        new PointF(s * 0.33f, s * 0.291f),
-                        new PointF(s * 0.47f, s * 0.476f),
-                        new PointF(s * 0.33f, s * 0.661f),
-                        new PointF(s * 0.23f, s * 0.661f),
-                        new PointF(s * 0.37f, s * 0.476f)
+                        mapPt(0.23f, 0.291f),
+                        mapPt(0.33f, 0.291f),
+                        mapPt(0.47f, 0.476f),
+                        mapPt(0.33f, 0.661f),
+                        mapPt(0.23f, 0.661f),
+                        mapPt(0.37f, 0.476f)
                     };
                     using (SolidBrush cb = new SolidBrush(chevronCol))
                     {
                         g.FillPolygon(cb, chevron);
                     }
 
-                    float stroke = Math.Max(3.5f, s * 0.084f);
+                    float stroke = Math.Max(3.5f, box * 0.095f);
                     using (Pen sp = new Pen(shieldCol, stroke)
                     {
                         StartCap = LineCap.Flat,
@@ -117,15 +123,18 @@ namespace ZapretManager
                     {
                         PointF[] shield = new PointF[]
                         {
-                            new PointF(s * 0.45f, s * 0.291f),
-                            new PointF(s * 0.57f, s * 0.240f),
-                            new PointF(s * 0.76f, s * 0.320f),
-                            new PointF(s * 0.76f, s * 0.580f),
-                            new PointF(s * 0.57f, s * 0.800f),
-                            new PointF(s * 0.45f, s * 0.661f)
+                            mapPt(0.45f, 0.291f),
+                            mapPt(0.57f, 0.240f),
+                            mapPt(0.76f, 0.320f),
+                            mapPt(0.76f, 0.580f),
+                            mapPt(0.57f, 0.800f),
+                            mapPt(0.45f, 0.661f)
                         };
                         g.DrawLines(sp, shield);
                     }
+
+                    if (withHat)
+                        DrawBrandSantaHat(g, s);
 
                     if (statusDot.HasValue)
                     {
@@ -150,17 +159,101 @@ namespace ZapretManager
             }
         }
 
-        public static Icon GetAppIcon(Color? accentOverride = null)
+        static void DrawBrandSantaHat(Graphics g, float s)
+        {
+            using (Pen shPen = new Pen(Color.FromArgb(95, 0, 0, 0), s * 0.115f)
+            {
+                StartCap = LineCap.Round,
+                EndCap = LineCap.Round
+            })
+            {
+                g.DrawLine(shPen, s * 0.14f, s * 0.205f, s * 0.76f, s * 0.165f);
+            }
+
+            using (GraphicsPath hat = new GraphicsPath())
+            {
+                hat.AddBezier(
+                    s * 0.15f, s * 0.19f,
+                    s * 0.22f, s * 0.03f,
+                    s * 0.40f, s * 0.01f,
+                    s * 0.54f, s * 0.04f);
+                hat.AddBezier(
+                    s * 0.54f, s * 0.04f,
+                    s * 0.70f, s * 0.07f,
+                    s * 0.84f, s * 0.15f,
+                    s * 0.89f, s * 0.26f);
+                hat.AddBezier(
+                    s * 0.89f, s * 0.26f,
+                    s * 0.82f, s * 0.23f,
+                    s * 0.77f, s * 0.18f,
+                    s * 0.73f, s * 0.15f);
+                hat.CloseFigure();
+
+                using (SolidBrush red = new SolidBrush(Color.FromArgb(220, 38, 38)))
+                    g.FillPath(red, hat);
+            }
+
+            using (Pen hiPen = new Pen(Color.FromArgb(145, 254, 150, 150), Math.Max(2f, s * 0.032f))
+            {
+                StartCap = LineCap.Round,
+                EndCap = LineCap.Round
+            })
+            {
+                g.DrawCurve(hiPen, new[]
+                {
+                    new PointF(s * 0.24f, s * 0.135f),
+                    new PointF(s * 0.48f, s * 0.055f),
+                    new PointF(s * 0.72f, s * 0.12f)
+                });
+            }
+
+            using (Pen shadePen = new Pen(Color.FromArgb(115, 127, 29, 29), Math.Max(1.6f, s * 0.022f))
+            {
+                StartCap = LineCap.Round,
+                EndCap = LineCap.Round
+            })
+            {
+                g.DrawLine(shadePen, s * 0.62f, s * 0.12f, s * 0.74f, s * 0.165f);
+            }
+
+            using (Pen rimOut = new Pen(Color.FromArgb(165, 148, 163, 184), s * 0.122f)
+            {
+                StartCap = LineCap.Round,
+                EndCap = LineCap.Round
+            })
+            using (Pen rimFur = new Pen(Color.FromArgb(248, 250, 252), s * 0.104f)
+            {
+                StartCap = LineCap.Round,
+                EndCap = LineCap.Round
+            })
+            {
+                g.DrawLine(rimOut, s * 0.13f, s * 0.19f, s * 0.76f, s * 0.15f);
+                g.DrawLine(rimFur, s * 0.13f, s * 0.19f, s * 0.76f, s * 0.15f);
+            }
+
+            float pomD = s * 0.15f;
+            float pomX = s * 0.89f - pomD * 0.5f;
+            float pomY = s * 0.28f - pomD * 0.5f;
+            using (SolidBrush pomBr = new SolidBrush(Color.FromArgb(250, 252, 255)))
+            using (Pen pomPen = new Pen(Color.FromArgb(160, 148, 163, 184), Math.Max(1.4f, s * 0.018f)))
+            {
+                g.FillEllipse(pomBr, pomX, pomY, pomD, pomD);
+                g.DrawEllipse(pomPen, pomX, pomY, pomD, pomD);
+            }
+        }
+
+        public static Icon GetAppIcon(Color? accentOverride = null, bool? festiveHat = null)
         {
             Color shieldCol;
             Color chevronCol;
             ResolveBrandColors(accentOverride, out shieldCol, out chevronCol);
-            int key = shieldCol.ToArgb();
+            bool withHat = festiveHat ?? (Theme.Current != null && Theme.Current.IsNewYear);
+            long key = ((withHat ? 1L : 0L) << 33) | (uint)shieldCol.ToArgb();
             Icon cached;
             if (appIconCache.TryGetValue(key, out cached))
                 return cached;
 
-            using (Bitmap bmp = GetBrandBitmap(64, null, accentOverride))
+            using (Bitmap bmp = GetBrandBitmap(64, null, accentOverride, withHat))
             {
                 Icon ico = BitmapToIcon(bmp);
                 if (appIconCache.Count < 32)
@@ -169,12 +262,13 @@ namespace ZapretManager
             }
         }
 
-        public static Icon GetTrayIcon(TrayIconState state, Color? accentOverride = null)
+        public static Icon GetTrayIcon(TrayIconState state, Color? accentOverride = null, bool? festiveHat = null)
         {
             Color shieldCol;
             Color chevronCol;
             ResolveBrandColors(accentOverride, out shieldCol, out chevronCol);
-            long key = (((long)(int)state) << 32) | (uint)shieldCol.ToArgb();
+            bool withHat = festiveHat ?? (Theme.Current != null && Theme.Current.IsNewYear);
+            long key = ((withHat ? 1L : 0L) << 40) | (((long)(int)state) << 32) | (uint)shieldCol.ToArgb();
 
             Icon cached;
             if (trayCache.TryGetValue(key, out cached))
@@ -189,7 +283,7 @@ namespace ZapretManager
                 default: dotColor = Color.FromArgb(239, 68, 68); break;
             }
 
-            using (Bitmap bmp = GetBrandBitmap(32, dotColor, accentOverride))
+            using (Bitmap bmp = GetBrandBitmap(32, dotColor, accentOverride, withHat))
             {
                 Icon ico = BitmapToIcon(bmp);
                 if (trayCache.Count < 128)
@@ -204,7 +298,7 @@ namespace ZapretManager
             List<byte[]> frames = new List<byte[]>(sizes.Length);
             foreach (int sz in sizes)
             {
-                using (Bitmap bmp = GetBrandBitmap(sz, null, DefaultBrandShield))
+                using (Bitmap bmp = GetBrandBitmap(sz, null, DefaultBrandShield, festiveHat: false))
                 using (MemoryStream ms = new MemoryStream())
                 {
                     bmp.Save(ms, ImageFormat.Png);

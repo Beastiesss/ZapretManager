@@ -36,6 +36,12 @@ namespace ZapretManager.Tests
             Run("OnboardingEngine prefetch alternates disjoint port blocks cleanly", TestOnboardingPrefetchAlternatingSlots);
             Run("SmartWatchdog ignores stale logs and normal hangups while catching fresh voice failures", TestWatchdogLogTimestampAndFalsePositiveFiltering);
             Run("AppIcons dynamically tints brand shield and tray/app icons from accent color", TestDynamicAccentAppIcons);
+            Run("OutageMonitor parses Discord Status JSON and Detector404 JSON-LD accurately", TestOutageMonitorParsingAndSeverity);
+            Run("SmartWatchdog suppresses strategy penalty during external server outages", TestWatchdogSuppressesSwitchDuringExternalServerOutage);
+            Run("PingRollChannel animates 9999+ probe countdown, live counter transitions, and header pill modes", TestPingRollChannelAndHeaderPillFormatting);
+            Run("NewYear theme palette applies festive hat icons and preserves custom accent", TestNewYearThemePaletteAndFestiveIcons);
+            Run("ParticleField SnowMode accumulates bottom snowdrift, ignores cursor, and pops snowflakes", TestSnowfallAccumulationAndCursorImmunity);
+            Run("LayeredDibSurface Clear/Resize and ParticleField Drag Suspension", TestLayeredDibSurfaceAndDragSuspension);
 
             Console.WriteLine();
             Console.WriteLine(string.Format("TOTAL: {0} passed, {1} failed", passed, failed));
@@ -381,8 +387,9 @@ namespace ZapretManager.Tests
             AssertTrue(formatted.Contains("• Voice UDP test"), "Converts dash bullet to dot bullet");
             AssertTrue(formatted.Contains("• Item 2"), "Converts asterisk bullet to dot bullet");
 
+            AssertEqual("2.5.1", SelfUpdater.CurrentVersion, "CurrentVersion matches 2.5.1");
             AssertTrue(WhatsNewDialog.BuiltInReleaseNotes.Contains("Что нового в " + SelfUpdater.CurrentVersion), "BuiltInReleaseNotes contains heading");
-            AssertTrue(WhatsNewDialog.BuiltInReleaseNotes.Contains("акцент"), "BuiltInReleaseNotes mentions accent icon");
+            AssertTrue(WhatsNewDialog.BuiltInReleaseNotes.Contains("Новогодняя") && WhatsNewDialog.BuiltInReleaseNotes.Contains("пинг"), "BuiltInReleaseNotes mentions NewYear theme and ping");
             string formattedBuiltIn = UpdateDropdownPopup.FormatReleaseNotes(WhatsNewDialog.BuiltInReleaseNotes);
             AssertTrue(formattedBuiltIn.Contains("• "), "BuiltInReleaseNotes formats bullets");
             AssertTrue(!formattedBuiltIn.Contains("##"), "BuiltInReleaseNotes strips ##");
@@ -870,6 +877,284 @@ namespace ZapretManager.Tests
             System.Drawing.Icon trayIco = AppIcons.GetTrayIcon(TrayIconState.Stopped, orange);
             AssertTrue(appIco != null && appIco.Width > 0, "Dynamic AppIcon created");
             AssertTrue(trayIco != null && trayIco.Width > 0, "Dynamic TrayIcon created");
+        }
+
+        static void TestOutageMonitorParsingAndSeverity()
+        {
+            ServiceOutageStatus healthyDs = new ServiceOutageStatus { ServiceName = "Discord" };
+            string okDsJson = "{\"status\":{\"indicator\":\"none\",\"description\":\"All Systems Operational\"},\"components\":[{\"name\":\"API\",\"status\":\"operational\"},{\"name\":\"Gateway\",\"status\":\"operational\"}],\"incidents\":[]}";
+            OutageMonitor.ParseDiscordStatusJson(okDsJson, healthyDs);
+            AssertTrue(healthyDs.OfficialChecked && healthyDs.OfficialOperational, "Healthy Discord Status marks operational");
+            AssertEqual(OutageSeverity.Normal, healthyDs.Severity, "Healthy Discord Severity");
+
+            ServiceOutageStatus downDs = new ServiceOutageStatus { ServiceName = "Discord" };
+            string badDsJson = "{\"status\":{\"indicator\":\"major\",\"description\":\"Partial System Outage\"},\"components\":[{\"name\":\"API\",\"status\":\"operational\"},{\"name\":\"Gateway\",\"status\":\"partial_outage\"},{\"name\":\"Frankfurt\",\"status\":\"major_outage\"}],\"incidents\":[{\"name\":\"Investigating Voice issues\",\"status\":\"investigating\"}]}";
+            OutageMonitor.ParseDiscordStatusJson(badDsJson, downDs);
+            AssertTrue(downDs.OfficialChecked && !downDs.OfficialOperational, "Major Discord Status marks non-operational");
+            AssertTrue(downDs.IsGlobalServerOutage, "Major Discord Status triggers GlobalServerOutage");
+            AssertTrue(downDs.OfficialSummary.Contains("Investigating Voice issues"), "Incident summary captured");
+            AssertTrue(downDs.OfficialSummary.Contains("Gateway") && downDs.OfficialSummary.Contains("Frankfurt"), "Degraded components listed");
+
+            ServiceOutageStatus ytQuiet = new ServiceOutageStatus { ServiceName = "YouTube" };
+            string htmlQuiet =
+                "<span class=\"social\" data-state=\"good\">Жалоб &ndash; мало (час:<em></em>)</span>" +
+                "<script type=\"application/ld+json\">{\"@context\":\"https://schema.org\",\"@graph\":[{\"@type\":\"Dataset\",\"description\":\"По данным Detector404, на 17.12.2026 поступают единичные жалобы на работу сервиса YouTube.\",\"variableMeasured\":[{\"propertyID\":\"network_unavailable\",\"value\":false},{\"propertyID\":\"down_cities_count\",\"value\":0},{\"propertyID\":\"high_complaint_volume\",\"value\":false},{\"propertyID\":\"last_outage\",\"value\":1792516186}]}]}</script>";
+            OutageMonitor.ParseDetector404Html(htmlQuiet, ytQuiet);
+            AssertTrue(ytQuiet.RegionalChecked, "Detector404 YouTube parsed");
+            AssertEqual(OutageSeverity.Normal, ytQuiet.Severity, "Quiet YouTube severity");
+            AssertTrue(ytQuiet.LastOutageLocal.Year >= 2026, "Unix last_outage converted");
+
+            ServiceOutageStatus dsMod = new ServiceOutageStatus { ServiceName = "Discord" };
+            OutageMonitor.ParseDiscordStatusJson(okDsJson, dsMod);
+            string htmlMod =
+                "<span class=\"social\" data-state=\"warn\">Жалоб &ndash; умеренно (час:<em></em>)</span>" +
+                "<script type=\"application/ld+json\">{\"@type\":\"Dataset\",\"description\":\"По данным Detector404, на 17.12.2026 жалоб на работу сервиса Discord больше обычного. Массовый сбой не подтверждён.\",\"variableMeasured\":[{\"propertyID\":\"network_unavailable\",\"value\":false},{\"propertyID\":\"down_cities_count\",\"value\":0},{\"propertyID\":\"high_complaint_volume\",\"value\":false}]}</script>";
+            OutageMonitor.ParseDetector404Html(htmlMod, dsMod);
+            AssertEqual(OutageSeverity.ElevatedComplaints, dsMod.Severity, "Moderate complaints elevates severity without banner");
+            AssertTrue(!dsMod.NeedsAlertBanner, "Moderate noise must not show alert banner");
+
+            ServiceOutageStatus dsSpike = new ServiceOutageStatus { ServiceName = "Discord" };
+            OutageMonitor.ParseDiscordStatusJson(okDsJson, dsSpike);
+            string htmlSpike =
+                "<span class=\"social\" data-state=\"bad\">Жалоб &ndash; много (час:<em></em>)</span>" +
+                "<script type=\"application/ld+json\">{\"@type\":\"Dataset\",\"description\":\"Массовый сбой Discord в РФ.\",\"variableMeasured\":[{\"propertyID\":\"network_unavailable\",\"value\":false},{\"propertyID\":\"down_cities_count\",\"value\":11},{\"propertyID\":\"high_complaint_volume\",\"value\":true}]}</script>";
+            OutageMonitor.ParseDetector404Html(htmlSpike, dsSpike);
+            AssertEqual(OutageSeverity.RegionalMassSpike, dsSpike.Severity, "RF mass spike separated from global server outage");
+            AssertTrue(dsSpike.NeedsAlertBanner && !dsSpike.IsGlobalServerOutage, "Spike shows banner without blocking bypass watchdog");
+
+            ServiceOutageStatus netOut = new ServiceOutageStatus { ServiceName = "YouTube" };
+            string htmlNetOut =
+                "<script type=\"application/ld+json\">{\"@type\":\"Dataset\",\"description\":\"Сервис недоступен по сети.\",\"variableMeasured\":[{\"propertyID\":\"network_unavailable\",\"value\":true},{\"propertyID\":\"down_cities_count\",\"value\":28},{\"propertyID\":\"high_complaint_volume\",\"value\":true}]}</script>";
+            OutageMonitor.ParseDetector404Html(htmlNetOut, netOut);
+            AssertEqual(OutageSeverity.GlobalServerOutage, netOut.Severity, "network_unavailable true triggers GlobalServerOutage");
+
+            OutageSnapshot snap = new OutageSnapshot { Discord = downDs, YouTube = ytQuiet };
+            HashSet<string> dismissed = new HashSet<string>(StringComparer.Ordinal);
+            string bText, bUrl;
+            bool bDanger;
+            List<string> sigs;
+            AssertTrue(snap.TryBuildActiveBanner(dismissed, out bText, out bDanger, out bUrl, out sigs), "Active banner built before dismissal");
+            AssertTrue(bDanger && bUrl == "https://discordstatus.com", "Global Discord banner uses Danger level and discordstatus URL");
+            foreach (string s in sigs) dismissed.Add(s);
+            AssertTrue(!snap.TryBuildActiveBanner(dismissed, out bText, out bDanger, out bUrl, out sigs), "Dismissed banner stays hidden for same incident");
+        }
+
+        static void TestWatchdogSuppressesSwitchDuringExternalServerOutage()
+        {
+            List<ProbeResult> probes = new List<ProbeResult>
+            {
+                new ProbeResult { Target = new ProbeTarget { Name = "CloudflareDNS1111", Group = "Public DNS", PingOnly = true }, PingOk = true, PingMs = 20 },
+                new ProbeResult { Target = new ProbeTarget { Name = "DiscordMain", Group = "Discord" }, HttpOk = false, Detail = "Таймаут" },
+                new ProbeResult { Target = new ProbeTarget { Name = "DiscordGateway", Group = "Discord" }, HttpOk = false, Detail = "Таймаут" },
+                new ProbeResult { Target = new ProbeTarget { Name = "YouTubeWeb", Group = "YouTube" }, HttpOk = true, HttpMs = 120 }
+            };
+
+            OutageSnapshot normalSnap = new OutageSnapshot();
+            WatchdogReport rLocal = SmartWatchdog.Evaluate(probes, normalSnap);
+            AssertEqual(WatchdogVerdict.BypassFailureDiscord, rLocal.Verdict, "Local Discord failure still triggers BypassFailureDiscord when external servers are healthy");
+
+            OutageSnapshot discordOutSnap = new OutageSnapshot();
+            discordOutSnap.Discord.OfficialChecked = true;
+            discordOutSnap.Discord.OfficialOperational = false;
+            discordOutSnap.Discord.OfficialSummary = "Voice & API outage";
+            OutageMonitor.ComputeSeverity(discordOutSnap.Discord);
+
+            WatchdogReport rExternal = SmartWatchdog.Evaluate(probes, discordOutSnap);
+            AssertEqual(WatchdogVerdict.ExternalServiceOutage, rExternal.Verdict, "External Discord outage suppresses bypass switch");
+            AssertTrue(rExternal.Reason.Contains("Discord"), "Reason mentions external Discord outage");
+
+            OutageSnapshot ytOutSnap = new OutageSnapshot();
+            ytOutSnap.YouTube.RegionalChecked = true;
+            ytOutSnap.YouTube.RegionalNetworkUnavailable = true;
+            OutageMonitor.ComputeSeverity(ytOutSnap.YouTube);
+
+            WatchdogReport rUnrelated = SmartWatchdog.Evaluate(probes, ytOutSnap);
+            AssertEqual(WatchdogVerdict.BypassFailureDiscord, rUnrelated.Verdict, "Unrelated YouTube outage does not suppress Discord bypass failure");
+        }
+
+        static void TestPingRollChannelAndHeaderPillFormatting()
+        {
+            PingRollChannel ch = new PingRollChannel();
+            AssertEqual(PingChannelState.IdleEmpty, ch.State, "Initial channel state");
+            AssertEqual("—", ch.FormatCellPing(), "Idle empty cell ping");
+            AssertEqual("Discord: …", PingRollChannel.FormatHeaderPillText("Discord", showPing: false, isProbing: false, hasSnapshot: false, isOk: false, channel: ch), "Initial status-only pill");
+
+            ch.BeginProbe(0.0);
+            AssertTrue(ch.IsProbing && ch.IsAnimating && ch.IsShowingPlus, "BeginProbe sets ProbingHoldPlus");
+            AssertEqual("9999+ мс", ch.FormatCellPing(), "Initial probe displays 9999+ мс");
+            AssertEqual("Discord: Проверка…", PingRollChannel.FormatHeaderPillText("Discord", showPing: false, isProbing: true, hasSnapshot: false, isOk: false, channel: ch), "Status-only pill during probe");
+            AssertEqual("Discord: 9999+ мс", PingRollChannel.FormatHeaderPillText("Discord", showPing: true, isProbing: true, hasSnapshot: false, isOk: false, channel: ch), "Hover/pinned pill shows 9999+ мс during probe");
+
+            AssertTrue(ch.Step(100.0), "HoldPlus stays active at 100 ms");
+            AssertEqual("9999+ мс", ch.FormatCellPing(), "9999+ held at 100 ms");
+
+            AssertTrue(ch.Step(300.0), "ProbingAnticipation stays active at 300 ms");
+            AssertEqual(PingChannelState.ProbingAnticipation, ch.State, "State transitions to ProbingAnticipation");
+            AssertTrue(ch.DisplayedMs > 6200 && ch.DisplayedMs < 9999, "Anticipation glides smoothly down below 9999");
+
+            PingRollChannel fast = new PingRollChannel();
+            fast.BeginProbe(0.0);
+            fast.SetProbeResult(true, 234, 80.0);
+            AssertTrue(fast.Step(120.0), "Fast response preserves 9999+ hold window through 150 ms");
+            AssertEqual("9999+ мс", fast.FormatCellPing(), "9999+ still shown at 120 ms");
+
+            AssertTrue(fast.Step(250.0), "Rolling at 250 ms");
+            long v1 = fast.DisplayedMs;
+            fast.SetProbeResult(true, 234, 260.0);
+            AssertEqual(v1, fast.DisplayedMs, "Idempotent SetProbeResult must not reset rolling animation");
+
+            AssertTrue(fast.Step(450.0), "Rolling at 450 ms");
+            long v2 = fast.DisplayedMs;
+            AssertTrue(fast.Step(650.0), "Rolling at 650 ms");
+            long v3 = fast.DisplayedMs;
+            AssertTrue(v1 < 9999 && v1 > v2 && v2 > v3 && v3 > 234, "Monotonic smooth countdown toward 234 ms");
+
+            string midHeader = PingRollChannel.FormatHeaderPillText("Discord", showPing: true, isProbing: false, hasSnapshot: true, isOk: true, channel: fast);
+            AssertEqual("Discord: " + v3 + " мс", midHeader, "Header pill renders mid-roll value when hovered/pinned");
+
+            bool stillRolling = fast.Step(900.0);
+            AssertTrue(!stillRolling && !fast.IsAnimating, "Step returns false once SettledOk");
+            AssertEqual(PingChannelState.SettledOk, fast.State, "State settled");
+            AssertEqual("234 мс", fast.FormatCellPing(), "Settled cell displays 234 мс");
+            AssertEqual("Discord: Доступен", PingRollChannel.FormatHeaderPillText("Discord", showPing: false, isProbing: false, hasSnapshot: true, isOk: true, channel: fast), "Status-only pill hides ms when settled");
+            AssertEqual("Discord: 234 мс", PingRollChannel.FormatHeaderPillText("Discord", showPing: true, isProbing: false, hasSnapshot: true, isOk: true, channel: fast), "Hover/pinned pill displays 234 мс when settled");
+
+            fast.SetLiveValue(true, 480, 1000.0);
+            AssertEqual(PingChannelState.RollingLiveChange, fast.State, "Live change starts RollingLiveChange");
+            AssertTrue(fast.Step(1120.0), "Live roll active at 1120 ms");
+            long l1 = fast.DisplayedMs;
+            AssertTrue(fast.Step(1260.0), "Live roll active at 1260 ms");
+            long l2 = fast.DisplayedMs;
+            AssertTrue(234 < l1 && l1 < l2 && l2 < 480, "Live roll interpolates smoothly upward 234 -> 480");
+            AssertTrue(!fast.Step(1500.0) && !fast.IsAnimating, "Live roll stops animating at 1500 ms");
+            AssertEqual("480 мс", fast.FormatCellPing(), "Live roll settles at 480 мс");
+
+            fast.SetProbeResult(false, -1, 1600.0);
+            AssertTrue(!fast.IsAnimating && fast.State == PingChannelState.SettledFailed, "Failed probe settles immediately");
+            AssertEqual("нет", fast.FormatCellPing(), "Failed cell shows нет");
+            AssertEqual("Discord: Недоступен", PingRollChannel.FormatHeaderPillText("Discord", showPing: false, isProbing: false, hasSnapshot: true, isOk: false, channel: fast), "Failed status-only pill shows Недоступен");
+            AssertEqual("Discord: Недоступен", PingRollChannel.FormatHeaderPillText("Discord", showPing: true, isProbing: false, hasSnapshot: true, isOk: false, channel: fast), "Failed pinned pill shows Недоступен");
+        }
+
+        static void TestNewYearThemePaletteAndFestiveIcons()
+        {
+            AssertTrue(Theme.NewYear.IsNewYear && Theme.NewYear.HasParticles && Theme.NewYear.IsDark, "NewYear palette flags enabled");
+
+            System.Drawing.Color cyan = System.Drawing.Color.FromArgb(14, 165, 233);
+            ThemePalette customNy = Theme.BuildPalette(AppThemeMode.NewYear, cyan);
+            AssertTrue(customNy.IsNewYear && customNy.HasParticles, "Custom accent preserves NewYear theme behavior");
+            AssertEqual(cyan.ToArgb(), customNy.Accent.ToArgb(), "Custom accent preserved in NewYear palette");
+
+            using (System.Drawing.Bitmap bmpPlain = AppIcons.GetBrandBitmap(64, null, cyan, festiveHat: false))
+            using (System.Drawing.Bitmap bmpHat = AppIcons.GetBrandBitmap(64, null, cyan, festiveHat: true))
+            {
+                int hatRedCount = 0;
+                int hatWhiteCount = 0;
+                int plainRedCount = 0;
+                int plainWhiteCount = 0;
+                for (int y = 2; y <= 13; y++)
+                {
+                    for (int x = 6; x <= 60; x++)
+                    {
+                        System.Drawing.Color cHat = bmpHat.GetPixel(x, y);
+                        if (cHat.A > 200 && cHat.R > 180 && cHat.R > cHat.B + 80) hatRedCount++;
+                        if (cHat.A > 200 && cHat.R > 220 && cHat.G > 220 && cHat.B > 220) hatWhiteCount++;
+
+                        System.Drawing.Color cPlain = bmpPlain.GetPixel(x, y);
+                        if (cPlain.A > 200 && cPlain.R > 180 && cPlain.R > cPlain.B + 80) plainRedCount++;
+                        if (cPlain.A > 200 && cPlain.R > 220 && cPlain.G > 220 && cPlain.B > 220) plainWhiteCount++;
+                    }
+                }
+                AssertTrue(plainRedCount == 0 && plainWhiteCount == 0, "Non-festive icon top region has no Santa hat pixels");
+                AssertTrue(hatRedCount >= 20 && hatWhiteCount >= 15, "NewYear icon renders Santa red cap and white fur trim on top");
+            }
+
+            System.Drawing.Icon appPlain = AppIcons.GetAppIcon(cyan, festiveHat: false);
+            System.Drawing.Icon appHat = AppIcons.GetAppIcon(cyan, festiveHat: true);
+            System.Drawing.Icon trayHat = AppIcons.GetTrayIcon(TrayIconState.Running, cyan, festiveHat: true);
+            AssertTrue(appPlain != null && appHat != null && !ReferenceEquals(appPlain, appHat), "Festive app icon cached separately from plain");
+            AssertTrue(trayHat != null && trayHat.Width > 0, "Festive tray icon created");
+        }
+
+        static void TestSnowfallAccumulationAndCursorImmunity()
+        {
+            using (ParticleField fNoCursor = new ParticleField(42))
+            using (ParticleField fWithCursor = new ParticleField(42))
+            {
+                fNoCursor.Resize(800, 600);
+                fNoCursor.SetSnowMode(true);
+                fNoCursor.Start();
+
+                fWithCursor.Resize(800, 600);
+                fWithCursor.SetSnowMode(true);
+                fWithCursor.Start();
+
+                fWithCursor.SetCursor(new System.Drawing.Point(400, 300), inside: true);
+
+                for (int step = 0; step < 240; step++)
+                {
+                    fNoCursor.StepSimulation(1.0 / 60.0);
+                    fWithCursor.StepSimulation(1.0 / 60.0);
+                }
+
+                AssertEqual(fNoCursor.GetParticlePosition(0), fWithCursor.GetParticlePosition(0), "Cursor position must not alter snowflake trajectory (idx 0)");
+                AssertEqual(fNoCursor.GetParticlePosition(5), fWithCursor.GetParticlePosition(5), "Cursor position must not alter snowflake trajectory (idx 5)");
+
+                for (int step = 0; step < 360; step++)
+                    fNoCursor.StepSimulation(1.0 / 60.0);
+
+                AssertTrue(fNoCursor.TotalSettledSnowHeight > 5f, "Snowflakes settle and accumulate snowdrift along bottom");
+                AssertTrue(fNoCursor.SettledFlakeCount > 0, "Settled snowflakes recorded at bottom");
+
+                int idx;
+                float px, py;
+                AssertTrue(fNoCursor.TryFindNearestParticle(400f, 300f, 0f, 600f, 900f, out idx, out px, out py), "Cat can target falling snowflake");
+                AssertTrue(fNoCursor.PopParticle(idx, System.Drawing.Color.Red), "PopParticle pops caught snowflake");
+                AssertTrue(fNoCursor.GetParticlePosition(idx).Y < 10f, "Caught snowflake respawns from top in SnowMode");
+            }
+        }
+
+        static void TestLayeredDibSurfaceAndDragSuspension()
+        {
+            using (LayeredDibSurface dib = new LayeredDibSurface())
+            {
+                AssertTrue(dib.EnsureSize(64, 48), "EnsureSize(64, 48) creates DIB surface");
+                AssertEqual(64, dib.Width, "Initial DIB width");
+                AssertEqual(48, dib.Height, "Initial DIB height");
+                AssertTrue(dib.Canvas != null && dib.MemoryDc != IntPtr.Zero, "Canvas and MemoryDc initialized");
+
+                using (System.Drawing.Graphics g = System.Drawing.Graphics.FromImage(dib.Canvas))
+                using (System.Drawing.SolidBrush br = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(200, 120, 40, 220)))
+                    g.FillRectangle(br, 4, 4, 24, 24);
+
+                AssertTrue(dib.Canvas.GetPixel(10, 10).A > 0, "Drawn pixel has non-zero alpha");
+
+                dib.Clear();
+                AssertEqual(0, (int)dib.Canvas.GetPixel(10, 10).A, "Clear() resets pixel alpha to 0");
+
+                AssertTrue(dib.EnsureSize(96, 64), "EnsureSize(96, 64) resizes DIB cleanly");
+                AssertEqual(96, dib.Width, "Resized DIB width");
+                AssertEqual(64, dib.Height, "Resized DIB height");
+                AssertEqual(0, (int)dib.Canvas.GetPixel(20, 20).A, "Resized DIB starts transparent");
+            }
+
+            using (ParticleField pf = new ParticleField(7))
+            {
+                pf.Resize(800, 600);
+                pf.SetSnowMode(true);
+                pf.Start();
+                AssertTrue(pf.Enabled && !pf.IsDragSuspended, "ParticleField starts active without drag suspension");
+
+                System.Drawing.PointF before = pf.GetParticlePosition(0);
+                pf.SetDragSuspended(true);
+                AssertTrue(pf.Enabled && pf.IsDragSuspended, "SetDragSuspended(true) suspends updates while keeping Enabled");
+                AssertEqual(before, pf.GetParticlePosition(0), "Particle position preserved during drag suspend");
+
+                pf.SetDragSuspended(false);
+                AssertTrue(pf.Enabled && !pf.IsDragSuspended, "SetDragSuspended(false) restores active state");
+                pf.StepSimulation(1.0 / 60.0);
+                AssertTrue(pf.GetParticlePosition(0) != before, "Particle simulation advances smoothly after resume");
+            }
         }
     }
 }

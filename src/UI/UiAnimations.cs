@@ -7,6 +7,8 @@ namespace ZapretManager
 {
     public static class UiAnim
     {
+        public static bool IsWindowDragging { get; set; }
+
         public static Color LerpColor(Color a, Color b, float t)
         {
             if (t <= 0f) return a;
@@ -21,6 +23,59 @@ namespace ZapretManager
         public static float Clamp01(float v)
         {
             return v < 0f ? 0f : (v > 1f ? 1f : v);
+        }
+
+        public static void DrawSnowflake(Graphics g, float cx, float cy, float radius, float angleDeg, Color color, float strokeWidth, bool detailed = true)
+        {
+            if (radius <= 0.5f || color.A <= 1) return;
+            GraphicsState st = g.Save();
+            g.TranslateTransform(cx, cy);
+            if (angleDeg != 0f)
+                g.RotateTransform(angleDeg);
+
+            float sw = Math.Max(0.8f, strokeWidth);
+            using (Pen pen = new Pen(color, sw) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+            {
+                const double TwigOffset = 55.0 * Math.PI / 180.0;
+                for (int i = 0; i < 6; i++)
+                {
+                    double a = i * (Math.PI / 3.0);
+                    float ca = (float)Math.Cos(a);
+                    float sa = (float)Math.Sin(a);
+                    g.DrawLine(pen, 0f, 0f, ca * radius, sa * radius);
+
+                    if (detailed && radius >= 4.5f)
+                    {
+                        float p1 = radius * 0.48f;
+                        float l1 = radius * 0.27f;
+                        float b1x = ca * p1;
+                        float b1y = sa * p1;
+                        double a1L = a - TwigOffset;
+                        double a1R = a + TwigOffset;
+                        g.DrawLine(pen, b1x, b1y, b1x + (float)Math.Cos(a1L) * l1, b1y + (float)Math.Sin(a1L) * l1);
+                        g.DrawLine(pen, b1x, b1y, b1x + (float)Math.Cos(a1R) * l1, b1y + (float)Math.Sin(a1R) * l1);
+
+                        if (radius >= 8.5f)
+                        {
+                            float p2 = radius * 0.74f;
+                            float l2 = radius * 0.18f;
+                            float b2x = ca * p2;
+                            float b2y = sa * p2;
+                            g.DrawLine(pen, b2x, b2y, b2x + (float)Math.Cos(a1L) * l2, b2y + (float)Math.Sin(a1L) * l2);
+                            g.DrawLine(pen, b2x, b2y, b2x + (float)Math.Cos(a1R) * l2, b2y + (float)Math.Sin(a1R) * l2);
+                        }
+                    }
+                }
+
+                if (detailed && radius >= 6.5f)
+                {
+                    float coreR = radius * 0.16f;
+                    using (Pen corePen = new Pen(color, Math.Max(0.9f, sw * 0.85f)))
+                        g.DrawEllipse(corePen, -coreR, -coreR, coreR * 2f, coreR * 2f);
+                }
+            }
+
+            g.Restore(st);
         }
     }
 
@@ -141,6 +196,7 @@ namespace ZapretManager
                 animTimer.Stop();
                 return;
             }
+            if (UiAnim.IsWindowDragging) return;
             if (!Visible)
             {
                 if (currentState != TrayIconState.Busy && currentState != TrayIconState.Running)
@@ -224,6 +280,42 @@ namespace ZapretManager
                 g.FillEllipse(bg, ox + pad, oy + pad, d, d);
 
             float ringStroke = Math.Max(1.8f, s * 0.055f);
+            bool isNewYear = Theme.Current != null && Theme.Current.IsNewYear;
+            if (isNewYear)
+            {
+                float cx = ox + s * 0.5f;
+                float cy = oy + s * 0.5f;
+                float flakeStroke = Math.Max(1.35f, s * 0.044f);
+                if (currentState == TrayIconState.Busy)
+                {
+                    using (Pen track = new Pen(Color.FromArgb(60, col), ringStroke * 0.85f) { DashStyle = DashStyle.Dot })
+                        g.DrawEllipse(track, ox + pad, oy + pad, d, d);
+
+                    float glowR = d * 0.18f;
+                    using (SolidBrush gb = new SolidBrush(Color.FromArgb(40, Color.White)))
+                        g.FillEllipse(gb, cx - glowR, cy - glowR, glowR * 2f, glowR * 2f);
+
+                    UiAnim.DrawSnowflake(g, cx, cy, d * 0.36f, spinAngle, col, flakeStroke, detailed: true);
+                }
+                else
+                {
+                    int ringAlpha = (int)(135 + hoverT * 95);
+                    using (Pen ringPen = new Pen(Color.FromArgb(Math.Min(255, ringAlpha), col), ringStroke * 0.92f))
+                        g.DrawEllipse(ringPen, ox + pad, oy + pad, d, d);
+
+                    float flakeAngle = hoverT * 18f + (currentState == TrayIconState.Running ? (float)Math.Sin(pulsePhase) * 4f : 0f);
+                    UiAnim.DrawSnowflake(g, cx, cy, d * 0.34f, flakeAngle, col, flakeStroke, detailed: true);
+
+                    if (currentState == TrayIconState.Warning)
+                    {
+                        float dotR = s * 0.06f;
+                        using (SolidBrush wb = new SolidBrush(Color.White))
+                            g.FillEllipse(wb, cx - dotR, cy - dotR, dotR * 2f, dotR * 2f);
+                    }
+                }
+                return;
+            }
+
             if (currentState == TrayIconState.Busy)
             {
                 using (Pen track = new Pen(Color.FromArgb(45, col), ringStroke))
@@ -302,6 +394,283 @@ namespace ZapretManager
                 animTimer.Dispose();
             }
             base.Dispose(disposing);
+        }
+    }
+
+    public enum PingChannelState
+    {
+        IdleEmpty,
+        ProbingHoldPlus,
+        ProbingAnticipation,
+        RollingFromProbe,
+        RollingLiveChange,
+        SettledOk,
+        SettledFailed
+    }
+
+    public sealed class PingRollChannel
+    {
+        public const long CeilingValue = 9999;
+        public const double HoldPlusMs = 150.0;
+        public const double ProbeRollDurationMs = 680.0;
+        public const double LiveRollDurationMs = 420.0;
+
+        double probeStartMs;
+        double rollStartMs;
+        double rollDurationMs = ProbeRollDurationMs;
+        double rollFromValue = CeilingValue;
+        double currentDisplayValue = -1.0;
+
+        public PingChannelState State { get; private set; } = PingChannelState.IdleEmpty;
+        public bool IsAnimating { get; private set; }
+        public bool IsShowingPlus { get; private set; }
+        public long TargetMs { get; private set; } = -1;
+
+        public bool IsProbing
+        {
+            get { return State == PingChannelState.ProbingHoldPlus || State == PingChannelState.ProbingAnticipation; }
+        }
+
+        public bool IsRolling
+        {
+            get { return State == PingChannelState.RollingFromProbe || State == PingChannelState.RollingLiveChange; }
+        }
+
+        public long DisplayedMs
+        {
+            get
+            {
+                if (IsShowingPlus) return CeilingValue + 1;
+                if (currentDisplayValue < 0.0) return -1;
+                return (long)Math.Round(currentDisplayValue);
+            }
+        }
+
+        static double SmoothStep(double t)
+        {
+            if (t <= 0.0) return 0.0;
+            if (t >= 1.0) return 1.0;
+            return t * t * (3.0 - 2.0 * t);
+        }
+
+        public void BeginProbe(double nowMs)
+        {
+            State = PingChannelState.ProbingHoldPlus;
+            probeStartMs = nowMs;
+            currentDisplayValue = 10000.0;
+            IsShowingPlus = true;
+            TargetMs = -1;
+            IsAnimating = true;
+        }
+
+        public void SetProbeResult(bool ok, long measuredMs, double nowMs)
+        {
+            if (!ok || measuredMs < 0)
+            {
+                State = PingChannelState.SettledFailed;
+                IsShowingPlus = false;
+                TargetMs = -1;
+                currentDisplayValue = -1.0;
+                IsAnimating = false;
+                return;
+            }
+
+            if ((State == PingChannelState.RollingFromProbe || State == PingChannelState.SettledOk) && TargetMs == measuredMs)
+                return;
+
+            if (measuredMs > CeilingValue)
+            {
+                State = PingChannelState.SettledOk;
+                IsShowingPlus = true;
+                TargetMs = measuredMs;
+                currentDisplayValue = 10000.0;
+                IsAnimating = false;
+                return;
+            }
+
+            if (IsProbing)
+            {
+                rollStartMs = Math.Max(nowMs, probeStartMs + HoldPlusMs);
+                rollFromValue = IsShowingPlus ? 9999.0 : Math.Max((double)measuredMs, currentDisplayValue);
+                rollDurationMs = ProbeRollDurationMs;
+                TargetMs = measuredMs;
+                State = PingChannelState.RollingFromProbe;
+                IsAnimating = true;
+                return;
+            }
+
+            SetLiveValue(true, measuredMs, nowMs);
+        }
+
+        public void SetLiveValue(bool ok, long measuredMs, double nowMs)
+        {
+            if (!ok || measuredMs < 0)
+            {
+                State = PingChannelState.SettledFailed;
+                IsShowingPlus = false;
+                TargetMs = -1;
+                currentDisplayValue = -1.0;
+                IsAnimating = false;
+                return;
+            }
+
+            if (measuredMs > CeilingValue)
+            {
+                State = PingChannelState.SettledOk;
+                IsShowingPlus = true;
+                TargetMs = measuredMs;
+                currentDisplayValue = 10000.0;
+                IsAnimating = false;
+                return;
+            }
+
+            if (State == PingChannelState.IdleEmpty || State == PingChannelState.SettledFailed)
+            {
+                BeginProbe(nowMs);
+                SetProbeResult(true, measuredMs, nowMs);
+                return;
+            }
+
+            if (TargetMs == measuredMs && (State == PingChannelState.SettledOk || IsRolling))
+                return;
+
+            IsShowingPlus = false;
+            rollFromValue = currentDisplayValue < 0.0 ? 9999.0 : Math.Min(9999.0, currentDisplayValue);
+            TargetMs = measuredMs;
+            rollStartMs = nowMs;
+            rollDurationMs = LiveRollDurationMs;
+            State = PingChannelState.RollingLiveChange;
+            IsAnimating = true;
+        }
+
+        public void CancelProbe(bool restorePrevious = false, bool prevOk = false, long prevMs = -1)
+        {
+            if (!IsProbing) return;
+            IsAnimating = false;
+            IsShowingPlus = false;
+            if (restorePrevious)
+            {
+                if (prevOk && prevMs >= 0)
+                {
+                    State = PingChannelState.SettledOk;
+                    TargetMs = prevMs;
+                    IsShowingPlus = prevMs > CeilingValue;
+                    currentDisplayValue = IsShowingPlus ? 10000.0 : prevMs;
+                }
+                else if (prevOk)
+                {
+                    State = PingChannelState.IdleEmpty;
+                    TargetMs = -1;
+                    currentDisplayValue = -1.0;
+                }
+                else
+                {
+                    State = PingChannelState.SettledFailed;
+                    TargetMs = -1;
+                    currentDisplayValue = -1.0;
+                }
+            }
+            else
+            {
+                State = PingChannelState.IdleEmpty;
+                TargetMs = -1;
+                currentDisplayValue = -1.0;
+            }
+        }
+
+        public bool Step(double nowMs)
+        {
+            switch (State)
+            {
+                case PingChannelState.ProbingHoldPlus:
+                    if (nowMs - probeStartMs < HoldPlusMs)
+                    {
+                        IsShowingPlus = true;
+                        currentDisplayValue = 10000.0;
+                        IsAnimating = true;
+                        return true;
+                    }
+                    IsShowingPlus = false;
+                    State = PingChannelState.ProbingAnticipation;
+                    goto case PingChannelState.ProbingAnticipation;
+
+                case PingChannelState.ProbingAnticipation:
+                    double antElapsed = Math.Max(0.0, (nowMs - probeStartMs) - HoldPlusMs);
+                    double decay = 1.0 - Math.Exp(-antElapsed / 1400.0);
+                    currentDisplayValue = 9999.0 - (9999.0 - 6200.0) * decay;
+                    IsAnimating = true;
+                    return true;
+
+                case PingChannelState.RollingFromProbe:
+                    if (nowMs < rollStartMs)
+                    {
+                        IsShowingPlus = true;
+                        currentDisplayValue = 10000.0;
+                        IsAnimating = true;
+                        return true;
+                    }
+                    if (IsShowingPlus)
+                    {
+                        IsShowingPlus = false;
+                        rollFromValue = 9999.0;
+                    }
+                    double tp = (nowMs - rollStartMs) / rollDurationMs;
+                    if (tp >= 1.0)
+                    {
+                        currentDisplayValue = TargetMs;
+                        State = PingChannelState.SettledOk;
+                        IsAnimating = false;
+                        return false;
+                    }
+                    currentDisplayValue = rollFromValue + (TargetMs - rollFromValue) * SmoothStep(tp);
+                    IsAnimating = true;
+                    return true;
+
+                case PingChannelState.RollingLiveChange:
+                    double tl = (nowMs - rollStartMs) / rollDurationMs;
+                    if (tl >= 1.0)
+                    {
+                        currentDisplayValue = TargetMs;
+                        State = PingChannelState.SettledOk;
+                        IsAnimating = false;
+                        return false;
+                    }
+                    currentDisplayValue = rollFromValue + (TargetMs - rollFromValue) * SmoothStep(tl);
+                    IsAnimating = true;
+                    return true;
+
+                default:
+                    IsAnimating = false;
+                    return false;
+            }
+        }
+
+        public string FormatCellPing(string emptyText = "—", string failText = "нет")
+        {
+            if (State == PingChannelState.IdleEmpty) return emptyText;
+            if (State == PingChannelState.SettledFailed) return failText;
+            if (IsShowingPlus || DisplayedMs > CeilingValue) return "9999+ мс";
+            return DisplayedMs + " мс";
+        }
+
+        public static string FormatHeaderPillText(string serviceName, bool showPing, bool isProbing, bool hasSnapshot, bool isOk, PingRollChannel channel)
+        {
+            if (!showPing)
+            {
+                if (isProbing) return serviceName + ": Проверка…";
+                if (!hasSnapshot) return serviceName + ": …";
+                return isOk ? (serviceName + ": Доступен") : (serviceName + ": Недоступен");
+            }
+
+            if (channel != null && (channel.IsProbing || channel.IsRolling))
+                return serviceName + ": " + channel.FormatCellPing("…", "Недоступен");
+            if (!hasSnapshot)
+                return serviceName + ": …";
+            if (!isOk)
+                return serviceName + ": Недоступен";
+            if (channel != null && channel.State == PingChannelState.SettledOk)
+                return serviceName + ": " + channel.FormatCellPing("Доступен", "Недоступен");
+            return serviceName + ": Доступен";
         }
     }
 }

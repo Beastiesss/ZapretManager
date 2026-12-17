@@ -25,7 +25,8 @@ namespace ZapretManager
         InternetDown,
         BypassFailureDiscord,
         BypassFailureDiscordLogs,
-        BypassFailureYouTube
+        BypassFailureYouTube,
+        ExternalServiceOutage
     }
 
     public sealed class WatchdogReport
@@ -90,7 +91,7 @@ namespace ZapretManager
             @"(?:media server:|Creating connection to)\s+(\d{1,3}(?:\.\d{1,3}){3}):(\d{4,5})",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-        public static WatchdogReport Evaluate(IList<ProbeResult> results)
+        public static WatchdogReport Evaluate(IList<ProbeResult> results, OutageSnapshot externalOutage = null)
         {
             if (results == null || results.Count == 0)
                 return new WatchdogReport { Verdict = WatchdogVerdict.AllHealthy };
@@ -139,10 +140,34 @@ namespace ZapretManager
                 };
             }
 
+            bool extDiscordDown = externalOutage != null && externalOutage.Discord != null && externalOutage.Discord.IsGlobalServerOutage;
+            bool extYouTubeDown = externalOutage != null && externalOutage.YouTube != null && externalOutage.YouTube.IsGlobalServerOutage;
+            string extDiscordReason = "Внешний сбой на серверах Discord"
+                + (externalOutage != null && externalOutage.Discord != null && !string.IsNullOrWhiteSpace(externalOutage.Discord.OfficialSummary)
+                    ? (" (" + externalOutage.Discord.OfficialSummary + ")")
+                    : "");
+
             string discordLogHit = ScanRecentDiscordLogs(TimeSpan.FromMinutes(10));
 
             bool discordDown = dcTotal > 0 && dcOk == 0;
             bool youtubeDown = ytTotal > 0 && ytOk == 0;
+
+            if (discordDown && extDiscordDown)
+            {
+                if (youtubeDown && !extYouTubeDown)
+                {
+                    return new WatchdogReport
+                    {
+                        Verdict = WatchdogVerdict.BypassFailureYouTube,
+                        Reason = "YouTube недоступен при рабочем интернете"
+                    };
+                }
+                return new WatchdogReport
+                {
+                    Verdict = WatchdogVerdict.ExternalServiceOutage,
+                    Reason = extDiscordReason
+                };
+            }
 
             if (discordDown && !string.IsNullOrEmpty(discordLogHit))
             {
@@ -164,6 +189,14 @@ namespace ZapretManager
 
             if (youtubeDown)
             {
+                if (extYouTubeDown)
+                {
+                    return new WatchdogReport
+                    {
+                        Verdict = WatchdogVerdict.ExternalServiceOutage,
+                        Reason = "Внешний сбой на серверах YouTube"
+                    };
+                }
                 return new WatchdogReport
                 {
                     Verdict = WatchdogVerdict.BypassFailureYouTube,
@@ -173,6 +206,14 @@ namespace ZapretManager
 
             if (dcTotal > 0 && dcOk < dcTotal && !string.IsNullOrEmpty(ScanRecentDiscordLogs(TimeSpan.FromMinutes(3))))
             {
+                if (extDiscordDown)
+                {
+                    return new WatchdogReport
+                    {
+                        Verdict = WatchdogVerdict.ExternalServiceOutage,
+                        Reason = extDiscordReason
+                    };
+                }
                 return new WatchdogReport
                 {
                     Verdict = WatchdogVerdict.BypassFailureDiscordLogs,
@@ -183,6 +224,14 @@ namespace ZapretManager
             int voiceDrops = CountRecentVoiceDisconnects(TimeSpan.FromMinutes(2));
             if (voiceDrops >= 2)
             {
+                if (extDiscordDown)
+                {
+                    return new WatchdogReport
+                    {
+                        Verdict = WatchdogVerdict.ExternalServiceOutage,
+                        Reason = extDiscordReason
+                    };
+                }
                 return new WatchdogReport
                 {
                     Verdict = WatchdogVerdict.BypassFailureDiscordLogs,

@@ -736,6 +736,7 @@ namespace ZapretManager
 
         void FlushLog()
         {
+            if (IsWindowDragActive) return;
             string chunk;
             lock (logBuffer)
             {

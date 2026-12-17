@@ -37,7 +37,7 @@ namespace ZapretManager
 
         static readonly object sync = new object();
         static readonly SoundChannel chPat = new SoundChannel("pat_pat.mp3", "zm_pat_", 3, 55);
-        static readonly SoundChannel chPop = new SoundChannel("pop_bubble.mp3", "zm_pop_", 3, 28);
+        static readonly SoundChannel chPop = new SoundChannel("pop_bubble.mp3", "zm_pop_", 5, 28);
         static readonly SoundChannel chSad = new SoundChannel("cat_sad.mp3", "zm_sad_", 2, 55);
         static readonly SoundChannel chBoom = new SoundChannel("cat_boom.mp3", "zm_boom_", 2, 60);
 
@@ -541,6 +541,9 @@ namespace ZapretManager
                             g.FillEllipse(wb, 5.2f, headTop - 0.8f, 1.7f, 1.7f);
                         }
                     }
+
+                    if (p.IsNewYear && !banished)
+                        CatOverlayWindow.DrawCatSantaHat(g, 0f, headTop - 5.5f, -10.5f, 0f, furOut);
                 }
             }
 
@@ -621,46 +624,6 @@ namespace ZapretManager
         const int WS_EX_LAYERED = 0x80000;
         const int WS_EX_NOACTIVATE = 0x08000000;
         const int WS_EX_TOOLWINDOW = 0x80;
-        const byte AC_SRC_OVER = 0x00;
-        const byte AC_SRC_ALPHA = 0x01;
-        const int ULW_ALPHA = 0x02;
-
-        [StructLayout(LayoutKind.Sequential)]
-        struct POINT { public int X, Y; }
-
-        [StructLayout(LayoutKind.Sequential)]
-        struct SIZE { public int CX, CY; }
-
-        [StructLayout(LayoutKind.Sequential, Pack = 1)]
-        struct BLENDFUNCTION
-        {
-            public byte BlendOp;
-            public byte BlendFlags;
-            public byte SourceConstantAlpha;
-            public byte AlphaFormat;
-        }
-
-        [DllImport("user32.dll", SetLastError = true)]
-        static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr hdcDst, ref POINT pptDst, ref SIZE psize,
-            IntPtr hdcSrc, ref POINT pptSrc, int crKey, ref BLENDFUNCTION pblend, int dwFlags);
-
-        [DllImport("user32.dll")]
-        static extern IntPtr GetDC(IntPtr hWnd);
-
-        [DllImport("user32.dll")]
-        static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
-
-        [DllImport("gdi32.dll")]
-        static extern IntPtr CreateCompatibleDC(IntPtr hdc);
-
-        [DllImport("gdi32.dll")]
-        static extern bool DeleteDC(IntPtr hdc);
-
-        [DllImport("gdi32.dll")]
-        static extern IntPtr SelectObject(IntPtr hdc, IntPtr hgdiobj);
-
-        [DllImport("gdi32.dll")]
-        static extern bool DeleteObject(IntPtr hObject);
 
         enum CatState
         {
@@ -695,7 +658,7 @@ namespace ZapretManager
         readonly Random rng = new Random();
         readonly System.Windows.Forms.Timer animTimer;
         readonly Stopwatch clock = new Stopwatch();
-        readonly Bitmap surface;
+        readonly LayeredDibSurface dib = new LayeredDibSurface();
         readonly List<HeartParticle> hearts = new List<HeartParticle>();
         long lastTicks;
 
@@ -758,13 +721,13 @@ namespace ZapretManager
             Cursor = Cursors.Hand;
             Owner = ownerForm;
 
-            surface = new Bitmap(CanvasSize, CanvasSize, PixelFormat.Format32bppPArgb);
+            dib.EnsureSize(CanvasSize, CanvasSize);
 
-            animTimer = new System.Windows.Forms.Timer { Interval = 8 };
+            animTimer = new System.Windows.Forms.Timer { Interval = 16 };
             animTimer.Tick += delegate { Step(); };
 
             box.BoxOpened += SpawnFromBox;
-            ownerForm.LocationChanged += delegate { if (!dragSuspended && state != CatState.Hidden) RenderFrame(); };
+            ownerForm.LocationChanged += delegate { SyncPositionOnly(); };
             ownerForm.SizeChanged += delegate { ClampToFloor(); if (!dragSuspended && state != CatState.Hidden) RenderFrame(); };
             ownerForm.VisibleChanged += delegate { SyncVisibility(); };
 
@@ -778,16 +741,40 @@ namespace ZapretManager
             get { return Math.Max(72f, ownerForm.ClientSize.Height - 54f); }
         }
 
+        void SyncPositionOnly()
+        {
+            if (dragSuspended || state == CatState.Hidden || IsDisposed || !Visible || !IsHandleCreated || ownerForm.IsDisposed)
+                return;
+            Point origin = ownerForm.PointToScreen(Point.Empty);
+            int screenX = origin.X + (int)Math.Round(catX) - CanvasSize / 2;
+            int screenY = origin.Y + (int)Math.Round(catY) - CanvasSize / 2 - 14;
+            LayeredDibSurface.MoveLayeredWindow(Handle, screenX, screenY);
+        }
+
         public void SetDragSuspended(bool suspended)
         {
             if (dragSuspended == suspended) return;
             dragSuspended = suspended;
             if (suspended)
             {
+                if (animTimer.Enabled) animTimer.Stop();
                 if (Visible) Hide();
             }
             else
             {
+                if (state != CatState.Hidden)
+                {
+                    if (!clock.IsRunning)
+                    {
+                        clock.Restart();
+                        lastTicks = 0;
+                    }
+                    else
+                    {
+                        lastTicks = clock.ElapsedTicks;
+                    }
+                    if (!animTimer.Enabled) animTimer.Start();
+                }
                 SyncVisibility();
             }
         }
@@ -1026,6 +1013,7 @@ namespace ZapretManager
                 clock.Stop();
                 return;
             }
+            if (dragSuspended) return;
             if (!ownerForm.Visible || ownerForm.WindowState == FormWindowState.Minimized)
             {
                 SyncVisibility();
@@ -1035,7 +1023,7 @@ namespace ZapretManager
             long now = clock.ElapsedTicks;
             float dt = (float)((double)(now - lastTicks) / Stopwatch.Frequency);
             lastTicks = now;
-            if (dt <= 0f || dt > 0.06f) dt = 1f / 120f;
+            if (dt <= 0f || dt > 0.06f) dt = 1f / 60f;
 
             tailPhase += dt * 4.5f;
             if (huntCooldown > 0f) huntCooldown -= dt;
@@ -1327,14 +1315,15 @@ namespace ZapretManager
 
         void RenderFrame()
         {
-            if (IsDisposed || !IsHandleCreated || surface == null) return;
+            if (IsDisposed || dragSuspended || !IsHandleCreated || ownerForm.IsDisposed) return;
+            if (!dib.EnsureSize(CanvasSize, CanvasSize)) return;
             ThemePalette p = Theme.Current;
 
-            using (Graphics g = Graphics.FromImage(surface))
+            dib.Clear();
+            using (Graphics g = Graphics.FromImage(dib.Canvas))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                g.Clear(Color.Transparent);
 
                 GraphicsState rootSt = g.Save();
                 float shakeOx = 0f, shakeOy = 0f;
@@ -1390,34 +1379,7 @@ namespace ZapretManager
             Point origin = ownerForm.PointToScreen(Point.Empty);
             int screenX = origin.X + (int)Math.Round(catX) - CanvasSize / 2;
             int screenY = origin.Y + (int)Math.Round(catY) - CanvasSize / 2 - 14;
-
-            IntPtr screenDc = GetDC(IntPtr.Zero);
-            IntPtr memDc = CreateCompatibleDC(screenDc);
-            IntPtr hBitmap = IntPtr.Zero;
-            IntPtr oldBitmap = IntPtr.Zero;
-            try
-            {
-                hBitmap = surface.GetHbitmap(Color.FromArgb(0));
-                oldBitmap = SelectObject(memDc, hBitmap);
-                SIZE sz = new SIZE { CX = CanvasSize, CY = CanvasSize };
-                POINT src = new POINT { X = 0, Y = 0 };
-                POINT dst = new POINT { X = screenX, Y = screenY };
-                BLENDFUNCTION blend = new BLENDFUNCTION
-                {
-                    BlendOp = AC_SRC_OVER,
-                    BlendFlags = 0,
-                    SourceConstantAlpha = 255,
-                    AlphaFormat = AC_SRC_ALPHA
-                };
-                UpdateLayeredWindow(Handle, screenDc, ref dst, ref sz, memDc, ref src, 0, ref blend, ULW_ALPHA);
-            }
-            finally
-            {
-                if (oldBitmap != IntPtr.Zero) SelectObject(memDc, oldBitmap);
-                if (hBitmap != IntPtr.Zero) DeleteObject(hBitmap);
-                DeleteDC(memDc);
-                ReleaseDC(IntPtr.Zero, screenDc);
-            }
+            dib.PushToLayeredWindow(Handle, screenX, screenY, 255);
         }
 
         void DrawCatSad(Graphics g, ThemePalette p)
@@ -1450,6 +1412,12 @@ namespace ZapretManager
                 g.FillEllipse(sb, 1.5f, 9f, 7f, 7f); g.DrawEllipse(op, 1.5f, 9f, 7f, 7f);
             }
 
+            if (p.IsNewYear)
+            {
+                DrawCatBoot(g, -9.0f, 10.8f, 7.6f, 5.6f, p.Accent, outline, pointRight: false);
+                DrawCatBoot(g, 1.4f, 10.8f, 7.6f, 5.6f, p.Accent, outline, pointRight: true);
+            }
+
             float headY = -12.5f;
             PointF[] leftEar = { new PointF(-12f, headY - 2f), new PointF(-18.5f, headY - 9f), new PointF(-4f, headY - 10f) };
             PointF[] rightEar = { new PointF(4f, headY - 10f), new PointF(18.5f, headY - 9f), new PointF(12f, headY - 2f) };
@@ -1472,6 +1440,9 @@ namespace ZapretManager
                 g.FillEllipse(stripe, -4.2f, headY - 9.8f, 1.8f, 3.4f);
                 g.FillEllipse(stripe, 2.4f, headY - 9.8f, 1.8f, 3.4f);
             }
+
+            if (p.IsNewYear)
+                DrawCatSantaHat(g, 0f, headY - 10.0f, -12.5f, 0f, outline);
 
             using (SolidBrush bb = new SolidBrush(blush))
             {
@@ -1544,6 +1515,12 @@ namespace ZapretManager
                 g.FillEllipse(fb, 1.5f, 9f, 7.5f, 7.5f); g.DrawEllipse(op, 1.5f, 9f, 7.5f, 7.5f);
             }
 
+            if (p.IsNewYear)
+            {
+                DrawCatBoot(g, -9.5f, 11.0f, 8.0f, 5.8f, p.Accent, outline, pointRight: false);
+                DrawCatBoot(g, 1.5f, 11.0f, 8.0f, 5.8f, p.Accent, outline, pointRight: true);
+            }
+
             float headY = -14f;
             PointF[] leftEar = { new PointF(-12f, headY - 2f), new PointF(-19f, headY - 10f), new PointF(-4f, headY - 10f) };
             PointF[] rightEar = { new PointF(4f, headY - 10f), new PointF(19f, headY - 10f), new PointF(12f, headY - 2f) };
@@ -1561,6 +1538,9 @@ namespace ZapretManager
                 g.FillEllipse(fb, head);
                 g.DrawEllipse(op, head);
             }
+
+            if (p.IsNewYear)
+                DrawCatSantaHat(g, 0f, headY - 10.2f, -12.5f, 0f, outline);
 
             using (SolidBrush bb = new SolidBrush(blush))
             {
@@ -1613,6 +1593,8 @@ namespace ZapretManager
 
             bool grabbed = state == CatState.Grabbed || state == CatState.ThrownOut;
             bool jumping = state == CatState.Jumping || state == CatState.Emerging;
+            Color bootFront = p.Accent;
+            Color bootBack = UiAnim.LerpColor(p.Accent, Color.Black, 0.24f);
 
             float wag = (float)Math.Sin(tailPhase) * (state == CatState.Crouching ? 9f : 5.5f);
             using (Pen tailPen = new Pen(fur, 4.8f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
@@ -1642,6 +1624,20 @@ namespace ZapretManager
                     g.DrawEllipse(op, -7.8f + legSwing, 9.2f, 6.8f, 7.8f);
                     g.FillEllipse(fb, 2.0f - legSwing, 9.2f, 6.8f, 7.8f);
                     g.DrawEllipse(op, 2.0f - legSwing, 9.2f, 6.8f, 7.8f);
+                }
+            }
+
+            if (p.IsNewYear)
+            {
+                if (grabbed)
+                {
+                    DrawCatBoot(g, -9.2f, 19.2f, 6.4f, 6.2f, bootBack, outline, pointRight: true);
+                    DrawCatBoot(g, 2.8f, 20.2f, 6.4f, 6.2f, bootBack, outline, pointRight: true);
+                }
+                else if (!jumping)
+                {
+                    DrawCatBoot(g, -7.9f + legSwing, 11.6f, 7.2f, 5.8f, bootBack, outline, pointRight: true);
+                    DrawCatBoot(g, 1.9f - legSwing, 11.6f, 7.2f, 5.8f, bootBack, outline, pointRight: true);
                 }
             }
 
@@ -1685,6 +1681,25 @@ namespace ZapretManager
                 }
             }
 
+            if (p.IsNewYear)
+            {
+                if (grabbed)
+                {
+                    DrawCatBoot(g, -13.2f, 3.6f, 6.4f, 5.8f, bootFront, outline, pointRight: false);
+                    DrawCatBoot(g, 6.8f, 3.6f, 6.4f, 5.8f, bootFront, outline, pointRight: true);
+                }
+                else if (jumping)
+                {
+                    DrawCatBoot(g, -18.5f, 6.2f, 6.8f, 5.4f, bootBack, outline, pointRight: false);
+                    DrawCatBoot(g, -15.5f, 8.2f, 6.8f, 5.4f, bootFront, outline, pointRight: false);
+                }
+                else
+                {
+                    DrawCatBoot(g, -12.6f - legSwing, 12.2f, 7.6f, 6.0f, bootFront, outline, pointRight: true);
+                    DrawCatBoot(g, 6.1f + legSwing, 12.2f, 7.6f, 6.0f, bootFront, outline, pointRight: true);
+                }
+            }
+
             float headX = grabbed ? 0f : 9f;
             float headY = grabbed ? -16f : -12f;
 
@@ -1708,6 +1723,9 @@ namespace ZapretManager
                 g.FillEllipse(stripe, headX - 3.6f, headY - 10.3f, 1.7f, 3.0f);
                 g.FillEllipse(stripe, headX + 2.2f, headY - 10.3f, 1.7f, 3.0f);
             }
+
+            if (p.IsNewYear)
+                DrawCatSantaHat(g, headX, headY - 10.2f, grabbed ? -11.5f : -13.5f, (float)Math.Sin(tailPhase) * 1.1f, outline);
 
             using (SolidBrush bb = new SolidBrush(blush))
             {
@@ -1789,6 +1807,8 @@ namespace ZapretManager
                     g.RotateTransform(-34f);
                     g.FillEllipse(fbBack, -5.5f, -3.2f, 11f, 6.4f);
                     g.DrawEllipse(op, -5.5f, -3.2f, 11f, 6.4f);
+                    if (p.IsNewYear)
+                        DrawCatBoot(g, 0.2f, -3.3f, 6.2f, 6.4f, bootBack, outline, pointRight: true);
                     g.Restore(p1);
 
                     GraphicsState p2 = g.Save();
@@ -1796,8 +1816,100 @@ namespace ZapretManager
                     g.RotateTransform(-18f);
                     g.FillEllipse(fb, -5.5f, -3.2f, 11f, 6.4f);
                     g.DrawEllipse(op, -5.5f, -3.2f, 11f, 6.4f);
+                    if (p.IsNewYear)
+                        DrawCatBoot(g, 0.2f, -3.3f, 6.2f, 6.4f, bootFront, outline, pointRight: true);
                     g.Restore(p2);
                 }
+            }
+        }
+
+        internal static void DrawCatBoot(Graphics g, float x, float y, float w, float h, Color bootFill, Color outlineCol, bool pointRight = true)
+        {
+            float toeShift = pointRight ? 0f : -1.5f;
+            RectangleF bootRect = new RectangleF(x + toeShift, y + 0.5f, w + 1.5f, Math.Max(3f, h - 0.5f));
+            Color soleCol = UiAnim.LerpColor(bootFill, Color.Black, 0.45f);
+            Color hiCol = UiAnim.LerpColor(bootFill, Color.White, 0.28f);
+
+            using (GraphicsPath bp = CatBoxControl.CreateRoundedRectPath(bootRect.X, bootRect.Y, bootRect.Width, bootRect.Height, 2.3f))
+            using (SolidBrush bb = new SolidBrush(bootFill))
+            using (SolidBrush sb = new SolidBrush(soleCol))
+            using (SolidBrush hb = new SolidBrush(hiCol))
+            using (Pen op = new Pen(outlineCol, 1.15f))
+            {
+                g.FillPath(bb, bp);
+                GraphicsState st = g.Save();
+                g.SetClip(bp, CombineMode.Intersect);
+                g.FillRectangle(sb, bootRect.X, bootRect.Bottom - 1.6f, bootRect.Width, 1.8f);
+                g.FillEllipse(hb, pointRight ? (bootRect.Right - 3.6f) : (bootRect.Left + 0.6f), bootRect.Y + 1.2f, 2.4f, 1.8f);
+                g.Restore(st);
+                g.DrawPath(op, bp);
+            }
+
+            RectangleF cuffRect = new RectangleF(x - 0.5f, y - 1.3f, w + 1.0f, 2.8f);
+            using (GraphicsPath cp = CatBoxControl.CreateRoundedRectPath(cuffRect.X, cuffRect.Y, cuffRect.Width, cuffRect.Height, 1.3f))
+            using (SolidBrush cb = new SolidBrush(Color.FromArgb(248, 250, 252)))
+            using (Pen op = new Pen(outlineCol, 1.0f))
+            {
+                g.FillPath(cb, cp);
+                g.DrawPath(op, cp);
+            }
+        }
+
+        internal static void DrawCatSantaHat(Graphics g, float cx, float crownY, float tiltX, float bobY, Color outlineCol)
+        {
+            float tipX = cx + tiltX;
+            float tipY = crownY - 9.5f + bobY;
+            float baseL = cx - 9.5f;
+            float baseR = cx + 9.5f;
+            float baseY = crownY + 1.4f;
+
+            using (GraphicsPath cone = new GraphicsPath())
+            {
+                cone.AddBezier(
+                    baseL, baseY,
+                    cx - 7.5f, crownY - 8.5f,
+                    cx + tiltX * 0.45f, crownY - 12.2f + bobY * 0.5f,
+                    tipX, tipY);
+                cone.AddBezier(
+                    tipX, tipY,
+                    cx + tiltX * 0.35f + 5.5f, crownY - 7.0f + bobY * 0.4f,
+                    baseR - 0.5f, crownY - 3.5f,
+                    baseR, baseY);
+                cone.CloseFigure();
+
+                using (SolidBrush red = new SolidBrush(Color.FromArgb(220, 38, 38)))
+                using (Pen op = new Pen(outlineCol, 1.2f) { LineJoin = LineJoin.Round })
+                {
+                    g.FillPath(red, cone);
+                    g.DrawPath(op, cone);
+                }
+            }
+
+            using (Pen hi = new Pen(Color.FromArgb(145, 254, 150, 150), 1.3f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            {
+                g.DrawCurve(hi, new[]
+                {
+                    new PointF(cx - 4.5f, crownY - 1.5f),
+                    new PointF(cx + tiltX * 0.25f, crownY - 7.8f + bobY * 0.3f),
+                    new PointF(cx + tiltX * 0.65f, crownY - 8.8f + bobY * 0.7f)
+                });
+            }
+
+            RectangleF brim = new RectangleF(cx - 10.8f, crownY - 1.7f, 21.6f, 4.4f);
+            using (GraphicsPath bp = CatBoxControl.CreateRoundedRectPath(brim.X, brim.Y, brim.Width, brim.Height, 2.2f))
+            using (SolidBrush fur = new SolidBrush(Color.FromArgb(248, 250, 252)))
+            using (Pen op = new Pen(outlineCol, 1.1f))
+            {
+                g.FillPath(fur, bp);
+                g.DrawPath(op, bp);
+            }
+
+            float pomD = 5.4f;
+            using (SolidBrush pb = new SolidBrush(Color.FromArgb(250, 252, 255)))
+            using (Pen op = new Pen(outlineCol, 1.05f))
+            {
+                g.FillEllipse(pb, tipX - pomD * 0.5f, tipY - pomD * 0.5f, pomD, pomD);
+                g.DrawEllipse(op, tipX - pomD * 0.5f, tipY - pomD * 0.5f, pomD, pomD);
             }
         }
 
@@ -1820,7 +1932,7 @@ namespace ZapretManager
                 animTimer.Stop();
                 animTimer.Dispose();
                 clock.Stop();
-                surface.Dispose();
+                dib.Dispose();
                 CatSoundPlayer.Shutdown();
             }
             base.Dispose(disposing);

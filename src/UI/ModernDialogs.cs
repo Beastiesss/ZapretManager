@@ -106,23 +106,23 @@ namespace ZapretManager
     {
         public static readonly (string Title, string Body)[] CurrentChanges = new[]
         {
-            ("Иконка в цвет вашего акцента",
-             "Значок программы в панели задач, трее, шапке окна, на стартовом экране и в диалогах теперь автоматически перекрашивается под выбранный цвет оформления."),
-            ("Обновлённый внешний вид",
-             "Все карточки, верхние индикаторы пинга, поля ввода и галочки приведены к единому аккуратному стилю со скруглениями и чёткими рамками в тёмной и светлой темах."),
-            ("Исправлена вёрстка окон и вкладок",
-             "Убраны светлые полосы прокрутки на тёмной теме, обрезание строк в меню версии, окне выбора DNS и таблице тестирования, а также выровнены кнопки и списки."),
-            ("Чистое окно «Что нового»",
-             "Внутри программы теперь отображается только сам список изменений без лишних технических таблиц со страницы GitHub.")
+            ("Праздничная «Новогодняя» тема",
+             "Зимнее оформление с падающим снегом и сугробами внизу окна, гирляндой сверху (лампочки можно лопать кликом со звуком), шапочкой на иконке, снежинками на кнопках запуска и котиком в шапке и сапожках под цвет акцента."),
+            ("Мониторинг массовых сбоев Discord и YouTube",
+             "Программа сверяется со статусом серверов и отчётами о сбоях: предупреждает о глобальных неполадках на стороне сервисов и не меняет рабочую стратегию зря, если проблема не в обходе."),
+            ("Компактный статус сервисов и живой счётчик пинга",
+             "Индикаторы Discord и YouTube в шапке показывают доступность сервиса (пинг виден при наведении и закрепляется кликом), а при проверке задержка плавно отсчитывается от 9999+ до реального значения."),
+            ("Плавное перетаскивание окна и оптимизация",
+             "Устранены подтормаживания и замедление курсора при перемещении окна на любых мышах, а фоновая отрисовка эффектов и уведомлений стала заметно легче.")
         };
 
         public const string BuiltInReleaseNotes =
-            "## Что нового в 2.5.0\n" +
+            "## Что нового в 2.5.1\n" +
             "---\n" +
-            "- **Иконка в цвет вашего акцента.** Значок программы в панели задач, трее, шапке окна, на стартовом экране и в диалогах теперь автоматически перекрашивается под выбранный цвет оформления.\n" +
-            "- **Обновлённый внешний вид.** Все карточки, верхние индикаторы пинга, поля ввода и галочки приведены к единому аккуратному стилю со скруглениями и чёткими рамками в тёмной и светлой темах.\n" +
-            "- **Исправлена вёрстка окон и вкладок.** Убраны светлые полосы прокрутки на тёмной теме, обрезание строк в меню версии, окне выбора DNS и таблице тестирования, а также выровнены кнопки и списки.\n" +
-            "- **Чистое окно «Что нового».** Внутри программы теперь отображается только сам список изменений без лишних технических таблиц со страницы GitHub.";
+            "- **Праздничная «Новогодняя» тема.** Зимнее оформление с падающим снегом и сугробами внизу окна, гирляндой сверху (лампочки можно лопать кликом со звуком), шапочкой на иконке, снежинками на кнопках запуска и котиком в шапке и сапожках под цвет акцента.\n" +
+            "- **Мониторинг массовых сбоев Discord и YouTube.** Программа сверяется со статусом серверов и отчётами о сбоях: предупреждает о глобальных неполадках на стороне сервисов и не меняет рабочую стратегию зря, если проблема не в обходе.\n" +
+            "- **Компактный статус сервисов и живой счётчик пинга.** Индикаторы Discord и YouTube в шапке показывают доступность сервиса (пинг виден при наведении и закрепляется кликом), а при проверке задержка плавно отсчитывается от 9999+ до реального значения.\n" +
+            "- **Плавное перетаскивание окна и оптимизация.** Устранены подтормаживания и замедление курсора при перемещении окна на любых мышах, а фоновая отрисовка эффектов и уведомлений стала заметно легче.";
 
         public static string ResolveCurrentReleaseNotes(string explicitNotes = null)
         {
@@ -992,7 +992,7 @@ namespace ZapretManager
         readonly Rectangle particlesPanelRect;
         readonly Rectangle particlesResetRect;
         readonly Rectangle[] sliderTrackRects = new Rectangle[3];
-        readonly Rectangle[] cardRects = new Rectangle[4];
+        readonly Rectangle[] cardRects = new Rectangle[5];
         readonly Rectangle[] swatchRects = new Rectangle[8];
         static readonly Color[] AccentPresets = new[]
         {
@@ -1010,7 +1010,8 @@ namespace ZapretManager
             (AppThemeMode.Dark,        "Тёмная",         "Классическая тёмная"),
             (AppThemeMode.Light,       "Светлая",        "Чистая светлая"),
             (AppThemeMode.NeuralDark,  "Сеть (Тёмная)",  "Тёмная с частицами"),
-            (AppThemeMode.NeuralLight, "Сеть (Светлая)", "Светлая с частицами")
+            (AppThemeMode.NeuralLight, "Сеть (Светлая)", "Светлая с частицами"),
+            (AppThemeMode.NewYear,     "Новогодняя",     "Снег, гирлянда, шапочка и праздник")
         };
 
         public ThemePickerOverlay(Form owner, Action<AppThemeMode> selectCallback)
@@ -1048,19 +1049,21 @@ namespace ZapretManager
             blurredBackdrop = Theme.CaptureBlurredClientBackdrop(ownerForm);
 
             int dw = Math.Min(sc(792), Math.Max(sc(560), clientSz.Width - sc(36)));
-            int dh = Math.Min(sc(508), Math.Max(sc(380), clientSz.Height - sc(32)));
+            int dh = Math.Min(sc(588), Math.Max(sc(440), clientSz.Height - sc(28)));
             dw = Math.Min(dw, Math.Max(260, clientSz.Width - sc(16)));
             dh = Math.Min(dh, Math.Max(240, clientSz.Height - sc(16)));
             dialogRect = new Rectangle((clientSz.Width - dw) / 2, (clientSz.Height - dh) / 2, dw, dh);
             closeBtnRect = new Rectangle(dialogRect.Right - sc(36), dialogRect.Top + sc(12), sc(24), sc(24));
             applyBtnRect = new Rectangle(dialogRect.Left + (dw - sc(164)) / 2, dialogRect.Bottom - sc(48), sc(164), sc(34));
 
-            int padX = sc(20), padTop = sc(54), padBottom = sc(132), gapX = sc(14), gapY = sc(12);
+            int padX = sc(20), padTop = sc(50), padBottom = sc(126), gapX = sc(12), gapY = sc(10);
             int rightColW = sc(224);
             int colGap = sc(14);
             int leftW = dw - padX * 2 - rightColW - colGap;
+            int totalCardsH = dh - padTop - padBottom;
+            int nyCardH = Math.Max(sc(88), (int)Math.Round(totalCardsH * 0.30));
+            int ch = (totalCardsH - nyCardH - gapY * 2) / 2;
             int cw = (leftW - gapX) / 2;
-            int ch = (dh - padTop - padBottom - gapY) / 2;
             for (int i = 0; i < 4; i++)
             {
                 int col = i % 2;
@@ -1070,6 +1073,10 @@ namespace ZapretManager
                     dialogRect.Top + padTop + row * (ch + gapY),
                     cw, ch);
             }
+            cardRects[4] = new Rectangle(
+                dialogRect.Left + padX,
+                dialogRect.Top + padTop + 2 * (ch + gapY),
+                leftW, nyCardH);
 
             int barY = dialogRect.Bottom - sc(120);
             paletteBarRect = new Rectangle(dialogRect.Left + padX, barY, leftW, sc(60));
@@ -1093,7 +1100,7 @@ namespace ZapretManager
                 sliderTrackRects[i] = new Rectangle(slX, slBaseY + i * slStep, slW, slH);
             particlesResetRect = new Rectangle(particlesPanelRect.Left + sc(14), particlesPanelRect.Bottom - sc(44), particlesPanelRect.Width - sc(28), sc(30));
 
-            animTimer = new System.Windows.Forms.Timer { Interval = 8 };
+            animTimer = new System.Windows.Forms.Timer { Interval = 16 };
             animTimer.Tick += delegate { StepAnim(); };
 
             KeyDown += delegate(object s, KeyEventArgs e)
@@ -1124,6 +1131,13 @@ namespace ZapretManager
         }
 
         bool SelectedHasParticles()
+        {
+            return selectedMode == AppThemeMode.NeuralDark
+                || selectedMode == AppThemeMode.NeuralLight
+                || selectedMode == AppThemeMode.NewYear;
+        }
+
+        bool SelectedUsesCursorRadius()
         {
             return selectedMode == AppThemeMode.NeuralDark || selectedMode == AppThemeMode.NeuralLight;
         }
@@ -1157,6 +1171,7 @@ namespace ZapretManager
             int slHitY = Math.Max(10, (int)Math.Round(12 * dpiScale));
             for (int i = 0; i < 3; i++)
             {
+                if (i == 2 && !SelectedUsesCursorRadius()) continue;
                 Rectangle hit = Rectangle.Inflate(sliderTrackRects[i], slHitX, slHitY);
                 if (hit.Contains(e.Location))
                 {
@@ -1255,7 +1270,7 @@ namespace ZapretManager
                 return;
             }
             int nextHover = -1;
-            for (int i = 0; i < 4; i++)
+            for (int i = 0; i < Themes.Length; i++)
             {
                 if (cardRects[i].Contains(e.Location)) { nextHover = i; break; }
             }
@@ -1268,12 +1283,14 @@ namespace ZapretManager
             }
             int nextSlider = -1;
             bool particlesActive = SelectedHasParticles();
+            bool usesRad = SelectedUsesCursorRadius();
             if (particlesActive)
             {
                 int slHitX = Math.Max(6, (int)Math.Round(8 * dpiScale));
                 int slHitY = Math.Max(10, (int)Math.Round(12 * dpiScale));
                 for (int i = 0; i < 3; i++)
                 {
+                    if (i == 2 && !usesRad) continue;
                     if (Rectangle.Inflate(sliderTrackRects[i], slHitX, slHitY).Contains(e.Location))
                     {
                         nextSlider = i;
@@ -1285,7 +1302,8 @@ namespace ZapretManager
             bool nextApply = HasChanges() && applyBtnRect.Contains(e.Location);
             bool nextPal = paletteBtnRect.Contains(e.Location);
             bool nextReset = selectedAccent.HasValue && resetAccentRect.Contains(e.Location);
-            bool nextPReset = particlesActive && (neuralCount != 46 || neuralOpacity != 54 || neuralRadius != 115) && particlesResetRect.Contains(e.Location);
+            bool particleModified = neuralCount != 46 || neuralOpacity != 54 || (usesRad && neuralRadius != 115);
+            bool nextPReset = particlesActive && particleModified && particlesResetRect.Contains(e.Location);
             if (nextHover != hoveredIndex || nextSwatch != hoveredSwatch || nextSlider != hoveredSlider
                 || nextClose != closeHovered || nextApply != applyHovered || nextPal != paletteHovered
                 || nextReset != resetHovered || nextPReset != particlesResetHovered)
@@ -1334,11 +1352,13 @@ namespace ZapretManager
             }
             if (particlesResetRect.Contains(e.Location))
             {
-                if (SelectedHasParticles() && (neuralCount != 46 || neuralOpacity != 54 || neuralRadius != 115))
+                bool usesRad = SelectedUsesCursorRadius();
+                bool particleModified = neuralCount != 46 || neuralOpacity != 54 || (usesRad && neuralRadius != 115);
+                if (SelectedHasParticles() && particleModified)
                 {
                     neuralCount = 46;
                     neuralOpacity = 54;
-                    neuralRadius = 115;
+                    if (usesRad) neuralRadius = 115;
                     Invalidate();
                 }
                 return;
@@ -1354,7 +1374,7 @@ namespace ZapretManager
                     return;
                 }
             }
-            for (int i = 0; i < 4; i++)
+            for (int i = 0; i < Themes.Length; i++)
             {
                 if (cardRects[i].Contains(e.Location))
                 {
@@ -1410,7 +1430,7 @@ namespace ZapretManager
                 g.DrawLine(xp, xMid + arm, yMid - arm, xMid - arm, yMid + arm);
             }
 
-            for (int i = 0; i < 4; i++)
+            for (int i = 0; i < Themes.Length; i++)
                 DrawThemePreviewCard(g, cardRects[i], Themes[i].Mode, selectedAccent, Themes[i].Title, Themes[i].Sub, selectedMode == Themes[i].Mode, i == hoveredIndex, dpiScale);
 
             using (GraphicsPath barPath = RoundedRect(paletteBarRect, 9f * dpiScale))
@@ -1507,6 +1527,8 @@ namespace ZapretManager
         {
             Func<int, int> sc = px => (int)Math.Round(px * dpiScale);
             bool active = SelectedHasParticles();
+            bool isNy = selectedMode == AppThemeMode.NewYear;
+            bool usesRad = SelectedUsesCursorRadius();
             using (GraphicsPath pp = RoundedRect(particlesPanelRect, 9f * dpiScale))
             {
                 using (SolidBrush bg = new SolidBrush(p.BgCard))
@@ -1516,19 +1538,21 @@ namespace ZapretManager
             }
 
             using (Font fHead = new Font("Segoe UI Semibold", 9.6f))
-                TextRenderer.DrawText(g, "Настройка частиц", fHead,
+                TextRenderer.DrawText(g, isNy ? "Настройка снега" : "Настройка частиц", fHead,
                     new Point(particlesPanelRect.Left + sc(14), particlesPanelRect.Top + sc(12)),
                     active ? p.TextPrimary : p.TextSecondary);
 
             using (Font fSub = new Font("Segoe UI", 8f))
-                TextRenderer.DrawText(g, active ? "Параметры фона «Сеть»" : "Доступно для тем «Сеть»", fSub,
+                TextRenderer.DrawText(g,
+                    isNy ? "Курсор не влияет на падающий снег" : (active ? "Параметры фона «Сеть»" : "Доступно для тем «Сеть»"),
+                    fSub,
                     new Point(particlesPanelRect.Left + sc(14), particlesPanelRect.Top + sc(32)), p.TextMuted);
 
-            DrawCustomSlider(g, p, active, activeAccent, 0, "Количество точек", neuralCount.ToString(), neuralCount, 15, 80);
-            DrawCustomSlider(g, p, active, activeAccent, 1, "Прозрачность", neuralOpacity + "%", neuralOpacity, 15, 90);
-            DrawCustomSlider(g, p, active, activeAccent, 2, "Радиус курсора", neuralRadius + " px", neuralRadius, 60, 200);
+            DrawCustomSlider(g, p, active, activeAccent, 0, isNy ? "Количество снежинок" : "Количество точек", neuralCount.ToString(), neuralCount, 15, 80);
+            DrawCustomSlider(g, p, active, activeAccent, 1, isNy ? "Прозрачность снега" : "Прозрачность", neuralOpacity + "%", neuralOpacity, 15, 90);
+            DrawCustomSlider(g, p, active && usesRad, activeAccent, 2, "Радиус курсора", usesRad ? (neuralRadius + " px") : "выкл", neuralRadius, 60, 200);
 
-            bool canPReset = active && (neuralCount != 46 || neuralOpacity != 54 || neuralRadius != 115);
+            bool canPReset = active && (neuralCount != 46 || neuralOpacity != 54 || (usesRad && neuralRadius != 115));
             using (GraphicsPath rp = RoundedRect(particlesResetRect, 6f * dpiScale))
             {
                 using (SolidBrush rb = new SolidBrush(canPReset && particlesResetHovered ? p.BgHover : p.BgInput))
@@ -1537,7 +1561,7 @@ namespace ZapretManager
                     g.DrawPath(rpen, rp);
             }
             using (Font rf = new Font("Segoe UI Semibold", 8.5f))
-                TextRenderer.DrawText(g, "Сбросить частицы", rf, particlesResetRect,
+                TextRenderer.DrawText(g, isNy ? "Сбросить настройки" : "Сбросить частицы", rf, particlesResetRect,
                     canPReset ? p.TextPrimary : p.TextMuted,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         }
@@ -1633,7 +1657,65 @@ namespace ZapretManager
                         g.DrawRectangle(cardPen, c2);
                     }
 
-                    if (tp.HasParticles)
+                    if (tp.IsNewYear)
+                    {
+                        Color[] gCols =
+                        {
+                            Color.FromArgb(251, 191, 36),
+                            Color.FromArgb(244, 63, 94),
+                            Color.FromArgb(34, 197, 94),
+                            Color.FromArgb(56, 189, 248),
+                            Color.FromArgb(232, 121, 249)
+                        };
+                        int gx0 = prev.X + sbW + sc(6);
+                        int gx1 = prev.Right - sc(6);
+                        int gy = prev.Y + sc(4);
+                        using (Pen wp = new Pen(Color.FromArgb(140, 56, 120, 82), Math.Max(1f, 1.1f * dpiScale)))
+                            g.DrawArc(wp, gx0, gy - sc(4), Math.Max(12, gx1 - gx0), sc(9), 0, 180);
+                        int bulbCount = 6;
+                        for (int b = 0; b < bulbCount; b++)
+                        {
+                            float t = (b + 0.5f) / bulbCount;
+                            float bx = gx0 + (gx1 - gx0) * t;
+                            float by = gy + (float)Math.Sin(Math.PI * t) * sc(4);
+                            Color bc = gCols[b % gCols.Length];
+                            float br = Math.Max(1.8f, 2.2f * dpiScale);
+                            using (SolidBrush halo = new SolidBrush(Color.FromArgb(75, bc)))
+                                g.FillEllipse(halo, bx - br * 1.7f, by - br * 1.7f, br * 3.4f, br * 3.4f);
+                            using (SolidBrush bb = new SolidBrush(bc))
+                                g.FillEllipse(bb, bx - br, by - br, br * 2f, br * 2f);
+                        }
+
+                        PointF[] flakes =
+                        {
+                            new PointF(prev.X + prev.Width * 0.14f, prev.Y + prev.Height * 0.28f),
+                            new PointF(prev.X + prev.Width * 0.34f, prev.Y + prev.Height * 0.42f),
+                            new PointF(prev.X + prev.Width * 0.50f, prev.Y + prev.Height * 0.30f),
+                            new PointF(prev.X + prev.Width * 0.68f, prev.Y + prev.Height * 0.46f),
+                            new PointF(prev.X + prev.Width * 0.85f, prev.Y + prev.Height * 0.34f),
+                            new PointF(prev.X + prev.Width * 0.42f, prev.Y + prev.Height * 0.72f),
+                            new PointF(prev.X + prev.Width * 0.78f, prev.Y + prev.Height * 0.74f)
+                        };
+                        for (int f = 0; f < flakes.Length; f++)
+                        {
+                            if (f % 2 == 0)
+                            {
+                                UiAnim.DrawSnowflake(g, flakes[f].X, flakes[f].Y, 3.3f * dpiScale, f * 17f,
+                                    Color.FromArgb(215, 240, 248, 255), Math.Max(0.8f, 0.9f * dpiScale), detailed: false);
+                            }
+                            else
+                            {
+                                float r = 1.6f * dpiScale;
+                                using (SolidBrush sb = new SolidBrush(Color.FromArgb(195, Color.White)))
+                                    g.FillEllipse(sb, flakes[f].X - r, flakes[f].Y - r, r * 2f, r * 2f);
+                            }
+                        }
+
+                        float driftH = Math.Max(4f, sc(5));
+                        using (SolidBrush db = new SolidBrush(Color.FromArgb(190, 236, 245, 255)))
+                            g.FillRectangle(db, prev.X, prev.Bottom - driftH, prev.Width, driftH + 1f);
+                    }
+                    else if (tp.HasParticles)
                     {
                         Color ptCol = tp.IsDark ? Color.FromArgb(195, 255, 255, 255) : Color.FromArgb(165, 15, 23, 42);
                         Color lnCol = tp.IsDark ? Color.FromArgb(75, 203, 213, 225) : Color.FromArgb(65, 51, 65, 85);

@@ -24,46 +24,9 @@ namespace ZapretManager
             const int WS_EX_LAYERED = 0x80000;
             const int WS_EX_NOACTIVATE = 0x08000000;
             const int WS_EX_TOOLWINDOW = 0x80;
-            const byte AC_SRC_OVER = 0x00;
-            const byte AC_SRC_ALPHA = 0x01;
-            const int ULW_ALPHA = 0x02;
 
-            [StructLayout(LayoutKind.Sequential)]
-            struct POINT { public int X, Y; }
-
-            [StructLayout(LayoutKind.Sequential)]
-            struct SIZE { public int CX, CY; }
-
-            [StructLayout(LayoutKind.Sequential, Pack = 1)]
-            struct BLENDFUNCTION
-            {
-                public byte BlendOp;
-                public byte BlendFlags;
-                public byte SourceConstantAlpha;
-                public byte AlphaFormat;
-            }
-
-            [DllImport("user32.dll", SetLastError = true)]
-            static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr hdcDst, ref POINT pptDst, ref SIZE psize,
-                IntPtr hdcSrc, ref POINT pptSrc, int crKey, ref BLENDFUNCTION pblend, int dwFlags);
-
-            [DllImport("user32.dll")]
-            static extern IntPtr GetDC(IntPtr hWnd);
-
-            [DllImport("user32.dll")]
-            static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
-
-            [DllImport("gdi32.dll")]
-            static extern IntPtr CreateCompatibleDC(IntPtr hDC);
-
-            [DllImport("gdi32.dll")]
-            static extern bool DeleteDC(IntPtr hdc);
-
-            [DllImport("gdi32.dll")]
-            static extern IntPtr SelectObject(IntPtr hDC, IntPtr hObject);
-
-            [DllImport("gdi32.dll")]
-            static extern bool DeleteObject(IntPtr hObject);
+            static readonly Font MessageFont = new Font("Segoe UI", 9f);
+            static readonly Font ButtonFont = new Font("Segoe UI Semibold", 8.5f);
 
             public readonly ToastKind Kind;
             public readonly string Message;
@@ -83,7 +46,16 @@ namespace ZapretManager
             readonly Form ownerRef;
             readonly Rectangle actionRect;
             readonly bool hasAction;
-            Bitmap surface;
+            readonly LayeredDibSurface dib = new LayeredDibSurface();
+            bool hasRendered;
+            int lastBarW = -1;
+            bool lastHovered;
+            bool lastActionHovered;
+            int lastAccentArgb;
+            bool lastIsDark;
+            int lastScreenX = int.MinValue;
+            int lastScreenY = int.MinValue;
+            byte lastAlphaByte = 255;
 
             int S(int px) { return Theme.Scale(ownerRef, px); }
 
@@ -121,7 +93,7 @@ namespace ZapretManager
                 if (hasAction)
                     actionRect = new Rectangle(S(46), CardHeight - S(38), CardWidth - S(62), S(26));
 
-                surface = new Bitmap(CardWidth, CardHeight, PixelFormat.Format32bppPArgb);
+                dib.EnsureSize(CardWidth, CardHeight);
 
                 MouseEnter += delegate { Hovered = true; };
                 MouseLeave += delegate { Hovered = false; ActionHovered = false; };
@@ -183,129 +155,130 @@ namespace ZapretManager
                 }
             }
 
-            public void RenderAt(int screenX, int screenY, float alpha01)
+            public void MoveOnly(int screenX, int screenY)
             {
-                if (IsDisposed || !IsHandleCreated || surface == null) return;
+                if (IsDisposed || !IsHandleCreated) return;
+                if (screenX == lastScreenX && screenY == lastScreenY) return;
+                lastScreenX = screenX;
+                lastScreenY = screenY;
+                LayeredDibSurface.MoveLayeredWindow(Handle, screenX, screenY);
+            }
+
+            public void RenderAt(int screenX, int screenY, float alpha01, bool forceRedraw = false)
+            {
+                if (IsDisposed || !IsHandleCreated || !dib.EnsureSize(CardWidth, CardHeight)) return;
                 byte alphaByte = (byte)Math.Max(0, Math.Min(255, (int)(alpha01 * 255f)));
 
                 ThemePalette p = Theme.Current;
                 Color acc = AccentColor(p);
-                Color bgCol = p.IsDark
-                    ? (Hovered ? Color.FromArgb(255, 36, 41, 54) : Color.FromArgb(255, 28, 32, 42))
-                    : (Hovered ? Color.FromArgb(255, 248, 250, 253) : Color.FromArgb(255, 255, 255, 255));
+                float remain = (float)Math.Max(0.0, 1.0 - ElapsedSec / Math.Max(0.1, LifetimeSec));
+                int barW = (int)((CardWidth - S(6)) * remain);
+                int accArgb = acc.ToArgb();
+                bool needGdi = forceRedraw || !hasRendered || barW != lastBarW || Hovered != lastHovered
+                    || ActionHovered != lastActionHovered || accArgb != lastAccentArgb || p.IsDark != lastIsDark;
 
-                using (Graphics g = Graphics.FromImage(surface))
+                if (needGdi)
                 {
-                    g.SmoothingMode = SmoothingMode.AntiAlias;
-                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                    g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-                    g.Clear(Color.Transparent);
+                    Color bgCol = p.IsDark
+                        ? (Hovered ? Color.FromArgb(255, 36, 41, 54) : Color.FromArgb(255, 28, 32, 42))
+                        : (Hovered ? Color.FromArgb(255, 248, 250, 253) : Color.FromArgb(255, 255, 255, 255));
 
-                    RectangleF rect = new RectangleF(1f, 1f, CardWidth - 2.5f, CardHeight - 2.5f);
-                    float dScale = Theme.GetDpiFactor(ownerRef);
-                    using (GraphicsPath path = RoundedRect(rect, 9f * dScale))
+                    dib.Clear();
+                    using (Graphics g = Graphics.FromImage(dib.Canvas))
                     {
-                        using (SolidBrush bg = new SolidBrush(bgCol))
-                            g.FillPath(bg, path);
+                        g.SmoothingMode = SmoothingMode.AntiAlias;
+                        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
 
-                        Region prevClip = g.Clip;
-                        g.SetClip(path, CombineMode.Intersect);
-
-                        using (SolidBrush bar = new SolidBrush(acc))
-                            g.FillRectangle(bar, 1, 1, S(4), CardHeight - 2);
-
-                        float remain = (float)Math.Max(0.0, 1.0 - ElapsedSec / Math.Max(0.1, LifetimeSec));
-                        int barW = (int)((CardWidth - S(6)) * remain);
-                        if (barW > 0)
+                        RectangleF rect = new RectangleF(1f, 1f, CardWidth - 2.5f, CardHeight - 2.5f);
+                        float dScale = Theme.GetDpiFactor(ownerRef);
+                        using (GraphicsPath path = RoundedRect(rect, 9f * dScale))
                         {
-                            int barH = Math.Max(2, S(3));
-                            using (SolidBrush pb = new SolidBrush(Color.FromArgb(165, acc)))
-                                g.FillRectangle(pb, S(5), CardHeight - barH - 1, barW, barH);
+                            using (SolidBrush bg = new SolidBrush(bgCol))
+                                g.FillPath(bg, path);
+
+                            Region prevClip = g.Clip;
+                            g.SetClip(path, CombineMode.Intersect);
+
+                            using (SolidBrush bar = new SolidBrush(acc))
+                                g.FillRectangle(bar, 1, 1, S(4), CardHeight - 2);
+
+                            if (barW > 0)
+                            {
+                                int barH = Math.Max(2, S(3));
+                                using (SolidBrush pb = new SolidBrush(Color.FromArgb(165, acc)))
+                                    g.FillRectangle(pb, S(5), CardHeight - barH - 1, barW, barH);
+                            }
+
+                            g.Clip = prevClip;
+
+                            using (Pen border = new Pen(Hovered ? acc : p.Border, 1f))
+                                g.DrawPath(border, path);
                         }
 
-                        g.Clip = prevClip;
+                        int iconX = S(15);
+                        int iconY = hasAction ? S(16) : (CardHeight - S(20)) / 2;
+                        GlyphKind glyph = Kind == ToastKind.Success ? GlyphKind.Check
+                                        : Kind == ToastKind.Warning ? GlyphKind.Warning
+                                        : Kind == ToastKind.Error ? GlyphKind.Power
+                                        : GlyphKind.Shield;
+                        int circlePad = S(4);
+                        int circleSz = S(28);
+                        int glyphSz = S(16);
+                        int glyphPad = S(2);
+                        using (SolidBrush circle = new SolidBrush(Color.FromArgb(34, acc)))
+                            g.FillEllipse(circle, iconX - circlePad, iconY - circlePad, circleSz, circleSz);
+                        using (Bitmap bmp = AppIcons.RenderGlyph(glyph, glyphSz, acc))
+                            g.DrawImage(bmp, iconX + glyphPad, iconY + glyphPad, glyphSz, glyphSz);
 
-                        using (Pen border = new Pen(Hovered ? acc : p.Border, 1f))
-                            g.DrawPath(border, path);
-                    }
-
-                    int iconX = S(15);
-                    int iconY = hasAction ? S(16) : (CardHeight - S(20)) / 2;
-                    GlyphKind glyph = Kind == ToastKind.Success ? GlyphKind.Check
-                                    : Kind == ToastKind.Warning ? GlyphKind.Warning
-                                    : Kind == ToastKind.Error ? GlyphKind.Power
-                                    : GlyphKind.Shield;
-                    int circlePad = S(4);
-                    int circleSz = S(28);
-                    int glyphSz = S(16);
-                    int glyphPad = S(2);
-                    using (SolidBrush circle = new SolidBrush(Color.FromArgb(34, acc)))
-                        g.FillEllipse(circle, iconX - circlePad, iconY - circlePad, circleSz, circleSz);
-                    using (Bitmap bmp = AppIcons.RenderGlyph(glyph, glyphSz, acc))
-                        g.DrawImage(bmp, iconX + glyphPad, iconY + glyphPad, glyphSz, glyphSz);
-
-                    Rectangle textRect = new Rectangle(S(46), S(10), CardWidth - S(74), hasAction ? CardHeight - S(52) : CardHeight - S(20));
-                    using (Font f = new Font("Segoe UI", 9f))
-                    {
-                        DrawCrispText(g, Message, f, p.TextPrimary, bgCol, textRect,
+                        Rectangle textRect = new Rectangle(S(46), S(10), CardWidth - S(74), hasAction ? CardHeight - S(52) : CardHeight - S(20));
+                        DrawCrispText(g, Message, MessageFont, p.TextPrimary, bgCol, textRect,
                             TextFormatFlags.WordBreak | TextFormatFlags.VerticalCenter | TextFormatFlags.TextBoxControl | TextFormatFlags.WordEllipsis | TextFormatFlags.NoPadding);
-                    }
 
-                    if (hasAction)
-                    {
-                        Color btnFill = ActionHovered ? acc : BlendOver(bgCol, acc, 0.16f);
-                        Color btnText = ActionHovered ? Color.White : acc;
-                        using (GraphicsPath bp = RoundedRect(actionRect, 5f * dScale))
+                        if (hasAction)
                         {
-                            using (SolidBrush bb = new SolidBrush(btnFill))
-                                g.FillPath(bb, bp);
-                            using (Pen bpen = new Pen(Color.FromArgb(150, acc), 1f))
-                                g.DrawPath(bpen, bp);
-                        }
-                        Rectangle btnTextRect = new Rectangle(actionRect.X + S(4), actionRect.Y + S(2), actionRect.Width - S(8), actionRect.Height - S(4));
-                        using (Font bf = new Font("Segoe UI Semibold", 8.5f))
-                        {
-                            DrawCrispText(g, ActionText, bf, btnText, btnFill, btnTextRect,
+                            Color btnFill = ActionHovered ? acc : BlendOver(bgCol, acc, 0.16f);
+                            Color btnText = ActionHovered ? Color.White : acc;
+                            using (GraphicsPath bp = RoundedRect(actionRect, 5f * dScale))
+                            {
+                                using (SolidBrush bb = new SolidBrush(btnFill))
+                                    g.FillPath(bb, bp);
+                                using (Pen bpen = new Pen(Color.FromArgb(150, acc), 1f))
+                                    g.DrawPath(bpen, bp);
+                            }
+                            Rectangle btnTextRect = new Rectangle(actionRect.X + S(4), actionRect.Y + S(2), actionRect.Width - S(8), actionRect.Height - S(4));
+                            DrawCrispText(g, ActionText, ButtonFont, btnText, btnFill, btnTextRect,
                                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
                         }
+
+                        using (Pen xp = new Pen(Hovered ? p.TextPrimary : p.TextMuted, Math.Max(1.2f, 1.4f * dScale)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                        {
+                            int cx = CardWidth - S(18);
+                            int cy = S(15);
+                            int xr = Math.Max(3, S(3));
+                            g.DrawLine(xp, cx - xr, cy - xr, cx + xr, cy + xr);
+                            g.DrawLine(xp, cx + xr, cy - xr, cx - xr, cy + xr);
+                        }
                     }
 
-                    using (Pen xp = new Pen(Hovered ? p.TextPrimary : p.TextMuted, Math.Max(1.2f, 1.4f * dScale)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-                    {
-                        int cx = CardWidth - S(18);
-                        int cy = S(15);
-                        int xr = Math.Max(3, S(3));
-                        g.DrawLine(xp, cx - xr, cy - xr, cx + xr, cy + xr);
-                        g.DrawLine(xp, cx + xr, cy - xr, cx - xr, cy + xr);
-                    }
+                    hasRendered = true;
+                    lastBarW = barW;
+                    lastHovered = Hovered;
+                    lastActionHovered = ActionHovered;
+                    lastAccentArgb = accArgb;
+                    lastIsDark = p.IsDark;
                 }
 
-                IntPtr screenDc = GetDC(IntPtr.Zero);
-                IntPtr memDc = CreateCompatibleDC(screenDc);
-                IntPtr hBitmap = IntPtr.Zero;
-                IntPtr oldBitmap = IntPtr.Zero;
-                try
+                if (needGdi || alphaByte != lastAlphaByte)
                 {
-                    hBitmap = surface.GetHbitmap(Color.FromArgb(0));
-                    oldBitmap = SelectObject(memDc, hBitmap);
-                    SIZE sz = new SIZE { CX = CardWidth, CY = CardHeight };
-                    POINT ptSrc = new POINT { X = 0, Y = 0 };
-                    POINT ptDst = new POINT { X = screenX, Y = screenY };
-                    BLENDFUNCTION blend = new BLENDFUNCTION
-                    {
-                        BlendOp = AC_SRC_OVER,
-                        BlendFlags = 0,
-                        SourceConstantAlpha = alphaByte,
-                        AlphaFormat = AC_SRC_ALPHA
-                    };
-                    UpdateLayeredWindow(Handle, screenDc, ref ptDst, ref sz, memDc, ref ptSrc, 0, ref blend, ULW_ALPHA);
+                    lastScreenX = screenX;
+                    lastScreenY = screenY;
+                    lastAlphaByte = alphaByte;
+                    dib.PushToLayeredWindow(Handle, screenX, screenY, alphaByte);
                 }
-                finally
+                else
                 {
-                    if (oldBitmap != IntPtr.Zero) SelectObject(memDc, oldBitmap);
-                    if (hBitmap != IntPtr.Zero) DeleteObject(hBitmap);
-                    DeleteDC(memDc);
-                    ReleaseDC(IntPtr.Zero, screenDc);
+                    MoveOnly(screenX, screenY);
                 }
             }
 
@@ -323,7 +296,7 @@ namespace ZapretManager
 
             protected override void Dispose(bool disposing)
             {
-                if (disposing && surface != null) { surface.Dispose(); surface = null; }
+                if (disposing) dib.Dispose();
                 base.Dispose(disposing);
             }
         }
@@ -334,6 +307,7 @@ namespace ZapretManager
         readonly System.Windows.Forms.Timer animTimer;
         readonly Stopwatch clock = new Stopwatch();
         long lastTicks;
+        bool dragSuspended;
 
         const int RightMargin = 16;
         const int StackGap = 8;
@@ -344,11 +318,34 @@ namespace ZapretManager
         {
             ownerForm = host;
             baseBottomOffset = bottomOffset;
-            animTimer = new System.Windows.Forms.Timer { Interval = 8 };
+            animTimer = new System.Windows.Forms.Timer { Interval = 16 };
             animTimer.Tick += delegate { Step(); };
-            ownerForm.LocationChanged += delegate { RepositionAll(snap: true); };
+            ownerForm.LocationChanged += delegate { MoveAllFast(); };
             ownerForm.SizeChanged += delegate { RepositionAll(snap: true); };
             ownerForm.VisibleChanged += delegate { SyncVisibility(); };
+        }
+
+        public void SetDragSuspended(bool suspended)
+        {
+            if (dragSuspended == suspended) return;
+            dragSuspended = suspended;
+            if (suspended)
+            {
+                if (animTimer.Enabled) animTimer.Stop();
+            }
+            else if (active.Count > 0)
+            {
+                if (!clock.IsRunning)
+                {
+                    clock.Restart();
+                    lastTicks = 0;
+                }
+                else
+                {
+                    lastTicks = clock.ElapsedTicks;
+                }
+                if (!animTimer.Enabled) animTimer.Start();
+            }
         }
 
         public void Show(string message, ToastKind kind = ToastKind.Info, int durationMs = 0, string actionText = null, Action onAction = null)
@@ -387,12 +384,12 @@ namespace ZapretManager
                 clock.Restart();
                 lastTicks = 0;
             }
-            if (!animTimer.Enabled) animTimer.Start();
+            if (!dragSuspended && !animTimer.Enabled) animTimer.Start();
         }
 
         public void RefreshTheme()
         {
-            RepositionAll(snap: false);
+            RepositionAll(snap: false, forceRedraw: true);
         }
 
         void SyncVisibility()
@@ -418,7 +415,25 @@ namespace ZapretManager
             }
         }
 
-        void RepositionAll(bool snap)
+        void MoveAllFast()
+        {
+            if (active.Count == 0 || ownerForm.IsDisposed || !ownerForm.IsHandleCreated) return;
+            if (!ownerForm.Visible || ownerForm.WindowState == FormWindowState.Minimized) { SyncVisibility(); return; }
+
+            Point origin = ownerForm.PointToScreen(Point.Empty);
+            int baseRight = origin.X + ownerForm.ClientSize.Width - S(RightMargin);
+            float slideOffset = S(42);
+
+            foreach (ToastWindow w in active)
+            {
+                float ease = EaseOutQuint(w.Progress);
+                int targetX = baseRight - w.CardWidth;
+                int x = (int)Math.Round(targetX + slideOffset * (1f - ease));
+                w.MoveOnly(x, origin.Y + (int)Math.Round(w.CurrentY));
+            }
+        }
+
+        void RepositionAll(bool snap, bool forceRedraw = false)
         {
             if (active.Count == 0 || ownerForm.IsDisposed || !ownerForm.IsHandleCreated) return;
             if (!ownerForm.Visible || ownerForm.WindowState == FormWindowState.Minimized) { SyncVisibility(); return; }
@@ -434,7 +449,7 @@ namespace ZapretManager
                 float ease = EaseOutQuint(w.Progress);
                 int targetX = baseRight - w.CardWidth;
                 int x = (int)Math.Round(targetX + slideOffset * (1f - ease));
-                w.RenderAt(x, origin.Y + (int)Math.Round(w.CurrentY), ease);
+                w.RenderAt(x, origin.Y + (int)Math.Round(w.CurrentY), ease, forceRedraw);
             }
         }
 
@@ -446,6 +461,7 @@ namespace ZapretManager
                 clock.Stop();
                 return;
             }
+            if (dragSuspended) return;
             if (!ownerForm.Visible || ownerForm.WindowState == FormWindowState.Minimized)
             {
                 SyncVisibility();
@@ -455,7 +471,7 @@ namespace ZapretManager
             long nowTicks = clock.ElapsedTicks;
             double dt = (double)(nowTicks - lastTicks) / Stopwatch.Frequency;
             lastTicks = nowTicks;
-            if (dt <= 0.0 || dt > 0.08) dt = 1.0 / 120.0;
+            if (dt <= 0.0 || dt > 0.08) dt = 1.0 / 60.0;
 
             RecalcTargets();
             Point origin = ownerForm.PointToScreen(Point.Empty);

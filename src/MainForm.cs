@@ -84,6 +84,7 @@ namespace ZapretManager
         HelpTooltipPopup probeDetailPopup;
         string probeDetailLastKey;
         readonly Dictionary<ListViewItem, ProbeResult> probeRowResults = new Dictionary<ListViewItem, ProbeResult>();
+        readonly Dictionary<ListViewItem, PingRollChannel> probeRowPingChannels = new Dictionary<ListViewItem, PingRollChannel>();
         Panel pageBypass;
         AnimatedPowerButton btnHeroPower;
         Label lblHeroStatus;
@@ -156,6 +157,15 @@ namespace ZapretManager
         long lastDiscordMs = -1, lastYouTubeMs = -1;
         bool lastDiscordOk, lastYouTubeOk;
         bool hasPingSnapshot;
+        bool pinDiscordPing;
+        bool pinYouTubePing;
+        readonly PingRollChannel discordHeaderPingChannel = new PingRollChannel();
+        readonly PingRollChannel youtubeHeaderPingChannel = new PingRollChannel();
+        readonly Stopwatch pingAnimClock = Stopwatch.StartNew();
+        System.Windows.Forms.Timer pingAnimTimer;
+        AppThemeMode lastAppliedThemeMode = Theme.Current.Mode;
+
+        double NowAnimMs { get { return pingAnimClock.Elapsed.TotalMilliseconds; } }
 
         Panel pageLists;
         TextBox txtGeneralUser;
@@ -205,6 +215,19 @@ namespace ZapretManager
         bool watchdogEvaluating;
         DateTime lastWatchdogNotify = DateTime.MinValue;
         string pendingSuggestedStrategy;
+
+        Panel pnlOutageBanner;
+        BaseNetHeaderPanel pnlOutageBannerInner;
+        bool outageBannerLinkHovered;
+        bool outageBannerCloseHovered;
+        string activeOutageBannerText = "";
+        string activeOutageBannerUrl = "";
+        bool activeOutageBannerDanger;
+        readonly List<string> activeOutageSignatures = new List<string>();
+        readonly HashSet<string> dismissedOutageSignatures = new HashSet<string>(StringComparer.Ordinal);
+        HelpTooltipPopup headerPillTooltipPopup;
+        System.Windows.Forms.Timer outageTimer;
+        DateTime lastExternalOutageNotify = DateTime.MinValue;
 
         Panel pageLog;
         RichTextBox txtLog;
@@ -377,11 +400,15 @@ namespace ZapretManager
         const int WS_MINIMIZEBOX = 0x00020000;
         const int WS_MAXIMIZEBOX = 0x00010000;
         const int CS_DBLCLKS = 0x0008;
+        const int WM_SETTINGCHANGE = 0x001A;
         const int WM_GETMINMAXINFO = 0x0024;
-        const int WM_SIZING = 0x0214;
+        const int WM_DISPLAYCHANGE = 0x007E;
         const int WM_NCHITTEST = 0x0084;
+        const int WM_SIZING = 0x0214;
+        const int WM_CAPTURECHANGED = 0x0215;
         const int WM_ENTERSIZEMOVE = 0x0231;
         const int WM_EXITSIZEMOVE = 0x0232;
+        const int WM_DPICHANGED = 0x02E0;
         const int WMSZ_LEFT = 1;
         const int WMSZ_RIGHT = 2;
         const int WMSZ_TOP = 3;
@@ -391,7 +418,6 @@ namespace ZapretManager
         const int WMSZ_BOTTOMLEFT = 7;
         const int WMSZ_BOTTOMRIGHT = 8;
         const int HTCLIENT = 1;
-        const int HTCAPTION = 2;
         const int HTLEFT = 10;
         const int HTRIGHT = 11;
         const int HTTOP = 12;
@@ -403,9 +429,37 @@ namespace ZapretManager
         const int HTTRANSPARENT = -1;
         const uint RDW_UPDATENOW = 0x0100;
         const uint RDW_ALLCHILDREN = 0x0080;
+        const uint MONITOR_DEFAULTTONEAREST = 2;
+        const uint SWP_NOSIZE = 0x0001;
+        const uint SWP_NOZORDER = 0x0004;
+        const uint SWP_NOACTIVATE = 0x0010;
+        const uint SWP_NOOWNERZORDER = 0x0200;
+
+        bool customTitleDragActive;
+        bool nativeSizeMoveActive;
+        IntPtr cachedMinMaxMonitor;
+        RECT cachedWorkRect;
+        RECT cachedMonRect;
+
+        internal bool IsWindowDragActive { get { return customTitleDragActive || nativeSizeMoveActive; } }
 
         [DllImport("user32.dll")]
         static extern bool RedrawWindow(IntPtr hWnd, IntPtr lprcUpdate, IntPtr hrgnUpdate, uint flags);
+
+        [DllImport("user32.dll")]
+        static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+        [DllImport("user32.dll")]
+        static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
+
+        [DllImport("user32.dll")]
+        static extern bool GetCursorPos(out POINT lpPoint);
+
+        [DllImport("user32.dll")]
+        static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
         [StructLayout(LayoutKind.Sequential)]
         struct RECT
@@ -424,6 +478,15 @@ namespace ZapretManager
         }
 
         [StructLayout(LayoutKind.Sequential)]
+        struct MONITORINFO
+        {
+            public int cbSize;
+            public RECT rcMonitor;
+            public RECT rcWork;
+            public uint dwFlags;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
         struct MINMAXINFO
         {
             public POINT ptReserved;
@@ -437,6 +500,10 @@ namespace ZapretManager
         {
             bool hovered;
             public Color DotColor { get; set; }
+            public OutageSeverity OutageLevel { get; set; }
+            public bool IsHovered { get { return hovered; } }
+            public bool SuppressHoverPingUntilLeave { get; set; }
+            public event EventHandler HoverStateChanged;
 
             public HeaderPillLabel()
             {
@@ -448,9 +515,15 @@ namespace ZapretManager
                     | ControlStyles.OptimizedDoubleBuffer
                     | ControlStyles.ResizeRedraw, true);
 
-                MouseEnter += delegate { hovered = true; Invalidate(); };
-                MouseLeave += delegate { hovered = false; Invalidate(); };
-                VisibleChanged += delegate { if (!Visible) hovered = false; else Invalidate(); };
+                MouseEnter += delegate { hovered = true; Invalidate(); RaiseHoverChanged(); };
+                MouseLeave += delegate { hovered = false; SuppressHoverPingUntilLeave = false; Invalidate(); RaiseHoverChanged(); };
+                VisibleChanged += delegate { if (!Visible) { hovered = false; SuppressHoverPingUntilLeave = false; } else Invalidate(); };
+            }
+
+            void RaiseHoverChanged()
+            {
+                EventHandler h = HoverStateChanged;
+                if (h != null) h(this, EventArgs.Empty);
             }
 
             bool IsPointerInside()
@@ -474,7 +547,10 @@ namespace ZapretManager
                 if (w <= 4 || h <= 4) return;
 
                 if (hovered && !IsPointerInside())
+                {
                     hovered = false;
+                    SuppressHoverPingUntilLeave = false;
+                }
 
                 SmoothingMode prevSmooth = g.SmoothingMode;
                 PixelOffsetMode prevOffset = g.PixelOffsetMode;
@@ -484,7 +560,13 @@ namespace ZapretManager
                 RectangleF rect = new RectangleF(0.5f, 0.5f, w - 1f, h - 1f);
                 float rad = Math.Min(Theme.Scale(this, 6), Math.Min(rect.Width, rect.Height) / 2f);
                 Color fill = hovered ? p.BgHover : p.BgCard;
-                Color border = hovered ? p.Accent : p.Border;
+                Color border = p.Border;
+                if (OutageLevel == OutageSeverity.GlobalServerOutage)
+                    border = hovered ? p.Danger : UiAnim.LerpColor(p.Border, p.Danger, 0.72f);
+                else if (OutageLevel == OutageSeverity.RegionalMassSpike)
+                    border = hovered ? p.Warning : UiAnim.LerpColor(p.Border, p.Warning, 0.65f);
+                else if (hovered)
+                    border = p.Accent;
 
                 using (GraphicsPath gp = Theme.CreateRoundedPath(rect, rad))
                 {
@@ -498,6 +580,13 @@ namespace ZapretManager
                 int dotX = Theme.Scale(this, 10);
                 int dotY = (h - dotSz) / 2;
                 Color dCol = DotColor != Color.Empty ? DotColor : ForeColor;
+                if (OutageLevel >= OutageSeverity.RegionalMassSpike)
+                {
+                    int glowPad = Math.Max(2, Theme.Scale(this, 3));
+                    Color haloCol = Color.FromArgb(60, OutageLevel == OutageSeverity.GlobalServerOutage ? p.Danger : p.Warning);
+                    using (SolidBrush hbr = new SolidBrush(haloCol))
+                        g.FillEllipse(hbr, dotX - glowPad, dotY - glowPad, dotSz + glowPad * 2, dotSz + glowPad * 2);
+                }
                 using (SolidBrush dbr = new SolidBrush(dCol))
                     g.FillEllipse(dbr, dotX, dotY, dotSz, dotSz);
 
@@ -513,12 +602,80 @@ namespace ZapretManager
 
         sealed class WindowTitleBar : Control
         {
+            struct GarlandBulb
+            {
+                public float X;
+                public float CordY;
+                public float BulbCenterY;
+                public float Radius;
+                public int ColorIdx;
+            }
+
+            struct BulbSpark
+            {
+                public float X, Y, Vx, Vy, Radius, Life, MaxLife;
+                public Color Color;
+            }
+
+            static readonly Color[] GarlandColors =
+            {
+                Color.FromArgb(251, 191, 36),
+                Color.FromArgb(244, 63, 94),
+                Color.FromArgb(34, 197, 94),
+                Color.FromArgb(56, 189, 248),
+                Color.FromArgb(232, 121, 249)
+            };
+
+            const double DragMinStepMs = 6.2;
+
             readonly Form owner;
+            readonly Random rng = new Random();
+            readonly Font titleFont = new Font("Segoe UI Semibold", 8.8f);
+            readonly System.Windows.Forms.Timer garlandTimer;
+            readonly System.Windows.Forms.Timer dragFlushTimer;
+            readonly Stopwatch dragClock = Stopwatch.StartNew();
+            readonly bool[] poppedBulbs = new bool[96];
+            readonly List<GarlandBulb> activeBulbs = new List<GarlandBulb>(32);
+            readonly List<BulbSpark> bulbSparks = new List<BulbSpark>(32);
             int hoverIdx = -1;
             int pressedIdx = -1;
+            int hoverBulbIdx = -1;
+            double twinklePhase;
+            bool dragSuspended;
+            bool dragArmed;
+            bool isDraggingWindow;
+            bool suppressCaptureLoss;
+            Point dragDownScreen;
+            Point dragDownLocal;
+            Point dragStartWinPos;
+            Point pendingWinPos;
+            Point lastAppliedWinPos = new Point(int.MinValue, int.MinValue);
+            double lastDragApplyMs;
+            float garlandStartX;
+            float garlandArchW;
+            int garlandArchCount;
+            int lastGarlandWidth = -1;
+            float lastGarlandStartX = -1f;
+            int lastGarlandEndX = -1;
             Bitmap cachedBrandBmp;
             int cachedBrandSize;
             int cachedBrandAccent;
+            bool cachedBrandHat;
+
+            public int ActiveBulbCount
+            {
+                get
+                {
+                    if (lastGarlandWidth != ClientSize.Width || activeBulbs.Count == 0)
+                        RebuildGarlandLayout();
+                    return activeBulbs.Count;
+                }
+            }
+
+            public bool IsBulbPopped(int idx)
+            {
+                return idx >= 0 && idx < poppedBulbs.Length && poppedBulbs[idx];
+            }
 
             int Sc(int px) { return Theme.Scale(this, px); }
 
@@ -528,47 +685,121 @@ namespace ZapretManager
                 DoubleBuffered = true;
                 TabStop = false;
                 Dock = DockStyle.Top;
-                Height = 34;
+                Height = Theme.Current.IsNewYear ? 38 : 34;
                 BackColor = Theme.Current.BgMain;
                 SetStyle(ControlStyles.AllPaintingInWmPaint
                     | ControlStyles.UserPaint
                     | ControlStyles.OptimizedDoubleBuffer
-                    | ControlStyles.ResizeRedraw, true);
+                    | ControlStyles.ResizeRedraw
+                    | ControlStyles.StandardClick
+                    | ControlStyles.StandardDoubleClick, true);
+
+                garlandTimer = new System.Windows.Forms.Timer { Interval = 33 };
+                garlandTimer.Tick += delegate { StepGarland(); };
+                dragFlushTimer = new System.Windows.Forms.Timer { Interval = 10 };
+                dragFlushTimer.Tick += delegate
+                {
+                    if (isDraggingWindow)
+                    {
+                        POINT cur;
+                        if (GetCursorPos(out cur))
+                        {
+                            pendingWinPos = new Point(
+                                dragStartWinPos.X + (cur.x - dragDownScreen.X),
+                                dragStartWinPos.Y + (cur.y - dragDownScreen.Y));
+                        }
+                        FlushDragPosition();
+                    }
+                };
+                if (owner != null)
+                    owner.VisibleChanged += delegate { SyncFestiveState(resetPopped: false); };
 
                 MouseMove += delegate(object s, MouseEventArgs e)
                 {
+                    if (dragArmed)
+                    {
+                        if ((e.Button & MouseButtons.Left) == 0 && (Control.MouseButtons & MouseButtons.Left) == 0)
+                        {
+                            EndWindowDrag(allowTopSnap: false);
+                            return;
+                        }
+                        UpdateWindowDrag(e.Location, forceFlush: false);
+                        return;
+                    }
                     int hit = HitButton(e.Location);
-                    if (hit != hoverIdx)
+                    int bHit = hit < 0 ? HitGarlandBulb(e.Location) : -1;
+                    if (hit != hoverIdx || bHit != hoverBulbIdx)
                     {
                         hoverIdx = hit;
+                        hoverBulbIdx = bHit;
+                        Cursor = (bHit >= 0) ? Cursors.Hand : Cursors.Default;
                         Invalidate();
                     }
                 };
                 MouseLeave += delegate
                 {
-                    if (hoverIdx != -1 || pressedIdx != -1)
+                    if (dragArmed || isDraggingWindow) return;
+                    if (hoverIdx != -1 || pressedIdx != -1 || hoverBulbIdx != -1)
                     {
                         hoverIdx = -1;
                         pressedIdx = -1;
+                        hoverBulbIdx = -1;
+                        Cursor = Cursors.Default;
                         Invalidate();
                     }
                 };
                 MouseDown += delegate(object s, MouseEventArgs e)
                 {
-                    if (e.Button != MouseButtons.Left || owner == null) return;
+                    if (e.Button != MouseButtons.Left || owner == null || owner.IsDisposed) return;
                     int hit = HitButton(e.Location);
                     if (hit >= 0)
                     {
                         pressedIdx = hit;
                         Invalidate();
+                        return;
                     }
+                    int bHit = HitGarlandBulb(e.Location);
+                    if (bHit >= 0)
+                    {
+                        PopBulb(bHit);
+                        return;
+                    }
+                    if (e.Clicks >= 2)
+                    {
+                        dragArmed = false;
+                        isDraggingWindow = false;
+                        if (dragFlushTimer.Enabled) dragFlushTimer.Stop();
+                        if (Capture) Capture = false;
+                        MainForm mf = owner as MainForm;
+                        if (mf != null) mf.SetWindowDragState(false, mf.nativeSizeMoveActive);
+                        owner.WindowState = owner.WindowState == FormWindowState.Maximized
+                            ? FormWindowState.Normal
+                            : FormWindowState.Maximized;
+                        return;
+                    }
+                    dragArmed = true;
+                    isDraggingWindow = false;
+                    dragDownScreen = GetDragScreenPoint(e.Location);
+                    dragDownLocal = e.Location;
+                    lastAppliedWinPos = new Point(int.MinValue, int.MinValue);
+                    RECT wr;
+                    if (GetWindowRect(owner.Handle, out wr))
+                        dragStartWinPos = new Point(wr.Left, wr.Top);
+                    else
+                        dragStartWinPos = owner.Location;
+                    Capture = true;
                 };
                 MouseUp += delegate(object s, MouseEventArgs e)
                 {
+                    if (e.Button == MouseButtons.Left && (dragArmed || isDraggingWindow))
+                    {
+                        EndWindowDrag(allowTopSnap: true);
+                        return;
+                    }
                     int pIdx = pressedIdx;
                     int hit = HitButton(e.Location);
                     pressedIdx = -1;
-                    Invalidate();
+                    if (pIdx >= 0) Invalidate();
                     if (e.Button != MouseButtons.Left || owner == null || pIdx < 0 || pIdx != hit)
                         return;
                     if (hit == 0)
@@ -580,6 +811,425 @@ namespace ZapretManager
                     else if (hit == 2)
                         owner.Close();
                 };
+                SizeChanged += delegate
+                {
+                    if (Theme.Current.IsNewYear)
+                        RebuildGarlandLayout();
+                };
+            }
+
+            Point GetDragScreenPoint(Point localPt)
+            {
+                POINT cur;
+                if (GetCursorPos(out cur))
+                    return new Point(cur.x, cur.y);
+                return PointToScreen(localPt);
+            }
+
+            void UpdateWindowDrag(Point localPt, bool forceFlush)
+            {
+                if (!dragArmed || owner == null || owner.IsDisposed || !owner.IsHandleCreated) return;
+                Point cur = GetDragScreenPoint(localPt);
+
+                if (!isDraggingWindow)
+                {
+                    int dx0 = cur.X - dragDownScreen.X;
+                    int dy0 = cur.Y - dragDownScreen.Y;
+                    if (dx0 * dx0 + dy0 * dy0 < 16) return;
+
+                    isDraggingWindow = true;
+                    lastAppliedWinPos = new Point(int.MinValue, int.MinValue);
+                    MainForm mf = owner as MainForm;
+                    if (mf != null) mf.SetWindowDragState(true, mf.nativeSizeMoveActive);
+
+                    if (owner.WindowState == FormWindowState.Maximized)
+                    {
+                        int maxW = Math.Max(1, owner.ClientSize.Width);
+                        double relX = Math.Max(0.08, Math.Min(0.85, (double)dragDownLocal.X / maxW));
+                        int localY = Math.Max(4, Math.Min(Math.Max(8, ClientSize.Height - 4), dragDownLocal.Y));
+                        suppressCaptureLoss = true;
+                        try { owner.WindowState = FormWindowState.Normal; }
+                        finally { suppressCaptureLoss = false; }
+                        if (!Capture) Capture = true;
+                        RECT normWr;
+                        int normW = GetWindowRect(owner.Handle, out normWr) ? (normWr.Right - normWr.Left) : owner.Width;
+                        int maxTitleX = Math.Max(Sc(24), normW - Sc(128));
+                        int anchorOffsetX = Math.Max(Sc(24), Math.Min(maxTitleX, (int)Math.Round(normW * relX)));
+                        dragStartWinPos = new Point(cur.X - anchorOffsetX, cur.Y - localY);
+                        dragDownScreen = cur;
+                    }
+                    else
+                    {
+                        RECT wr;
+                        if (GetWindowRect(owner.Handle, out wr))
+                            dragStartWinPos = new Point(wr.Left, wr.Top);
+                        else
+                            dragStartWinPos = owner.Location;
+                    }
+
+                    pendingWinPos = new Point(
+                        dragStartWinPos.X + (cur.X - dragDownScreen.X),
+                        dragStartWinPos.Y + (cur.Y - dragDownScreen.Y));
+                    FlushDragPosition();
+                    if (!dragFlushTimer.Enabled) dragFlushTimer.Start();
+                    return;
+                }
+
+                pendingWinPos = new Point(
+                    dragStartWinPos.X + (cur.X - dragDownScreen.X),
+                    dragStartWinPos.Y + (cur.Y - dragDownScreen.Y));
+
+                if (forceFlush || (dragClock.Elapsed.TotalMilliseconds - lastDragApplyMs) >= DragMinStepMs)
+                    FlushDragPosition();
+            }
+
+            void FlushDragPosition()
+            {
+                if (!isDraggingWindow || owner == null || owner.IsDisposed || !owner.IsHandleCreated) return;
+                if (pendingWinPos == lastAppliedWinPos) return;
+                lastAppliedWinPos = pendingWinPos;
+                lastDragApplyMs = dragClock.Elapsed.TotalMilliseconds;
+                SetWindowPos(owner.Handle, IntPtr.Zero, pendingWinPos.X, pendingWinPos.Y, 0, 0,
+                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+            }
+
+            void EndWindowDrag(bool allowTopSnap)
+            {
+                bool wasDragging = isDraggingWindow;
+                if (wasDragging)
+                    FlushDragPosition();
+
+                dragArmed = false;
+                isDraggingWindow = false;
+                if (dragFlushTimer.Enabled) dragFlushTimer.Stop();
+                if (Capture) Capture = false;
+
+                MainForm mf = owner as MainForm;
+                if (mf != null) mf.SetWindowDragState(false, mf.nativeSizeMoveActive);
+
+                if (allowTopSnap && wasDragging && owner != null && !owner.IsDisposed && owner.WindowState == FormWindowState.Normal)
+                {
+                    POINT cur;
+                    if (GetCursorPos(out cur))
+                    {
+                        Rectangle wa = Screen.FromPoint(new Point(cur.x, cur.y)).WorkingArea;
+                        if (cur.y <= wa.Top + 3)
+                            owner.WindowState = FormWindowState.Maximized;
+                    }
+                }
+            }
+
+            public void SetDragSuspended(bool suspended)
+            {
+                if (dragSuspended == suspended) return;
+                dragSuspended = suspended;
+                if (suspended)
+                {
+                    if (garlandTimer.Enabled) garlandTimer.Stop();
+                }
+                else
+                {
+                    bool ny = Theme.Current != null && Theme.Current.IsNewYear;
+                    if (ny && !IsDisposed && owner != null && !owner.IsDisposed && owner.Visible && owner.WindowState != FormWindowState.Minimized)
+                    {
+                        garlandTimer.Interval = bulbSparks.Count > 0 ? 16 : 33;
+                        if (!garlandTimer.Enabled) garlandTimer.Start();
+                    }
+                }
+            }
+
+            public void SyncFestiveState(bool resetPopped)
+            {
+                if (resetPopped)
+                {
+                    Array.Clear(poppedBulbs, 0, poppedBulbs.Length);
+                    bulbSparks.Clear();
+                    hoverBulbIdx = -1;
+                    Cursor = Cursors.Default;
+                }
+                bool ny = Theme.Current != null && Theme.Current.IsNewYear;
+                int desiredH = ny ? Sc(38) : Sc(34);
+                if (Height != desiredH) Height = desiredH;
+
+                bool canRun = ny && !dragSuspended && !IsDisposed && owner != null && !owner.IsDisposed && owner.Visible && owner.WindowState != FormWindowState.Minimized;
+                if (canRun)
+                {
+                    RebuildGarlandLayout();
+                    garlandTimer.Interval = bulbSparks.Count > 0 ? 16 : 33;
+                    if (!garlandTimer.Enabled) garlandTimer.Start();
+                }
+                else
+                {
+                    if (garlandTimer.Enabled) garlandTimer.Stop();
+                }
+                Invalidate();
+            }
+
+            void StepGarland()
+            {
+                bool ny = Theme.Current != null && Theme.Current.IsNewYear;
+                if (!ny || dragSuspended || IsDisposed || !Visible || owner == null || owner.IsDisposed || !owner.Visible || owner.WindowState == FormWindowState.Minimized)
+                {
+                    garlandTimer.Stop();
+                    return;
+                }
+
+                twinklePhase = (twinklePhase + 0.09) % (Math.PI * 200.0);
+                float dt = garlandTimer.Interval / 1000f;
+                for (int i = bulbSparks.Count - 1; i >= 0; i--)
+                {
+                    BulbSpark sp = bulbSparks[i];
+                    sp.Life -= dt;
+                    if (sp.Life <= 0f)
+                    {
+                        bulbSparks.RemoveAt(i);
+                        continue;
+                    }
+                    sp.X += sp.Vx * (dt * 60f);
+                    sp.Y += sp.Vy * (dt * 60f);
+                    sp.Vy += 0.14f * (dt * 60f);
+                    sp.Vx *= 0.96f;
+                    bulbSparks[i] = sp;
+                }
+                int desiredInterval = bulbSparks.Count > 0 ? 16 : 33;
+                if (garlandTimer.Interval != desiredInterval)
+                    garlandTimer.Interval = desiredInterval;
+                Invalidate();
+            }
+
+            void RebuildGarlandLayout()
+            {
+                int w = ClientSize.Width;
+                if (w < 100 || Theme.Current == null || !Theme.Current.IsNewYear)
+                {
+                    activeBulbs.Clear();
+                    garlandArchCount = 0;
+                    lastGarlandWidth = w;
+                    return;
+                }
+
+                int iconSz = Math.Max(14, Sc(20));
+                int iconX = Sc(12);
+                int titleX = iconX + iconSz + Sc(8);
+                int titleW = Sc(104);
+                try
+                {
+                    titleW = TextRenderer.MeasureText("Zapret Manager", titleFont, Size.Empty, TextFormatFlags.NoPadding).Width;
+                }
+                catch { }
+
+                Rectangle rMin = GetButtonRect(0);
+                float startX = Math.Max(Sc(164), titleX + titleW + Sc(20));
+                int endX = rMin.Left - Sc(18);
+                lastGarlandWidth = w;
+                lastGarlandStartX = startX;
+                lastGarlandEndX = endX;
+
+                activeBulbs.Clear();
+                float span = endX - startX;
+                if (span < Sc(120))
+                {
+                    garlandArchCount = 0;
+                    return;
+                }
+
+                int arches = Math.Max(2, (int)Math.Round(span / Sc(96)));
+                float archW = span / arches;
+                garlandStartX = startX;
+                garlandArchW = archW;
+                garlandArchCount = arches;
+
+                float topY = Sc(3);
+                float dip = Sc(9);
+                float r = Math.Max(4.2f, Sc(5));
+
+                for (int a = 0; a < arches; a++)
+                {
+                    float ax0 = startX + a * archW;
+                    foreach (float u in new[] { 0.28f, 0.72f })
+                    {
+                        if (activeBulbs.Count >= poppedBulbs.Length) break;
+                        float bx = ax0 + u * archW;
+                        float cordY = topY + dip * (float)Math.Sin(Math.PI * u);
+                        float bulbCy = cordY + Sc(4) + r * 1.15f;
+                        activeBulbs.Add(new GarlandBulb
+                        {
+                            X = bx,
+                            CordY = cordY,
+                            BulbCenterY = bulbCy,
+                            Radius = r,
+                            ColorIdx = activeBulbs.Count % GarlandColors.Length
+                        });
+                    }
+                }
+            }
+
+            int HitGarlandBulb(Point pt)
+            {
+                if (Theme.Current == null || !Theme.Current.IsNewYear || pt.Y < Sc(6)) return -1;
+                if (lastGarlandWidth != ClientSize.Width)
+                    RebuildGarlandLayout();
+
+                float hitPad = Sc(5);
+                for (int i = 0; i < activeBulbs.Count; i++)
+                {
+                    if (i < poppedBulbs.Length && poppedBulbs[i]) continue;
+                    GarlandBulb b = activeBulbs[i];
+                    float dx = pt.X - b.X;
+                    float dy = pt.Y - b.BulbCenterY;
+                    float rr = b.Radius + hitPad;
+                    if (dx * dx + dy * dy <= rr * rr)
+                        return i;
+                }
+                return -1;
+            }
+
+            public bool PopBulb(int idx)
+            {
+                if (Theme.Current == null || !Theme.Current.IsNewYear) return false;
+                if (lastGarlandWidth != ClientSize.Width || activeBulbs.Count == 0)
+                    RebuildGarlandLayout();
+                if (idx < 0 || idx >= activeBulbs.Count || idx >= poppedBulbs.Length || poppedBulbs[idx])
+                    return false;
+
+                poppedBulbs[idx] = true;
+                if (hoverBulbIdx == idx)
+                {
+                    hoverBulbIdx = -1;
+                    Cursor = Cursors.Default;
+                }
+
+                GarlandBulb b = activeBulbs[idx];
+                Color col = GarlandColors[b.ColorIdx];
+                for (int i = 0; i < 14; i++)
+                {
+                    double ang = (Math.PI * 2.0 * i / 14.0) + (rng.NextDouble() - 0.5) * 0.4;
+                    float spd = (float)(1.3 + rng.NextDouble() * 3.1);
+                    float maxLife = (float)(0.26 + rng.NextDouble() * 0.22);
+                    bulbSparks.Add(new BulbSpark
+                    {
+                        X = b.X,
+                        Y = b.BulbCenterY,
+                        Vx = (float)Math.Cos(ang) * spd,
+                        Vy = (float)Math.Sin(ang) * spd - 0.6f,
+                        Radius = (float)(1.2 + rng.NextDouble() * 1.6),
+                        Life = maxLife,
+                        MaxLife = maxLife,
+                        Color = (i % 3 == 0) ? Color.White : col
+                    });
+                }
+
+                CatSoundPlayer.PlayBubblePop();
+                garlandTimer.Interval = 16;
+                if (!garlandTimer.Enabled) garlandTimer.Start();
+                Invalidate();
+                return true;
+            }
+
+            void DrawGarland(Graphics g)
+            {
+                if (lastGarlandWidth != ClientSize.Width || activeBulbs.Count == 0)
+                    RebuildGarlandLayout();
+                if (garlandArchCount <= 0 || activeBulbs.Count == 0) return;
+
+                float topY = Sc(3);
+                float dip = Sc(9);
+                float needleLen = Math.Max(3f, Sc(4));
+
+                using (Pen pineDark = new Pen(Color.FromArgb(26, 86, 52), Math.Max(1.1f, Sc(1))) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                using (Pen pineLight = new Pen(Color.FromArgb(40, 124, 72), Math.Max(1.0f, Sc(1))) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                using (Pen cordPen = new Pen(Color.FromArgb(56, 72, 92), Math.Max(1.2f, Sc(1))) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                {
+                    for (int a = 0; a < garlandArchCount; a++)
+                    {
+                        float ax0 = garlandStartX + a * garlandArchW;
+                        const int steps = 10;
+                        PointF[] pts = new PointF[steps + 1];
+                        for (int s = 0; s <= steps; s++)
+                        {
+                            float u = (float)s / steps;
+                            pts[s] = new PointF(ax0 + u * garlandArchW, topY + dip * (float)Math.Sin(Math.PI * u));
+                        }
+                        for (int s = 1; s < steps; s++)
+                        {
+                            PointF p0 = pts[s];
+                            Pen np = (s % 2 == 0) ? pineLight : pineDark;
+                            g.DrawLine(np, p0.X, p0.Y, p0.X - needleLen * 0.7f, p0.Y - needleLen * 0.6f);
+                            g.DrawLine(np, p0.X, p0.Y, p0.X + needleLen * 0.6f, p0.Y + needleLen * 0.65f);
+                        }
+                        g.DrawCurve(cordPen, pts, 0.55f);
+                    }
+                }
+
+                float sockW = Math.Max(3.5f, Sc(4));
+                float sockH = Math.Max(3.2f, Sc(4));
+                using (SolidBrush sockBr = new SolidBrush(Color.FromArgb(184, 152, 92)))
+                using (Pen deadWirePen = new Pen(Color.FromArgb(135, 118, 128, 142), 1.0f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                using (SolidBrush shardBr = new SolidBrush(Color.FromArgb(115, 148, 163, 184)))
+                {
+                    for (int i = 0; i < activeBulbs.Count; i++)
+                    {
+                        GarlandBulb b = activeBulbs[i];
+                        g.FillRectangle(sockBr, b.X - sockW * 0.5f, b.CordY - 0.5f, sockW, sockH);
+
+                        if (i < poppedBulbs.Length && poppedBulbs[i])
+                        {
+                            float topShardY = b.CordY + sockH - 0.5f;
+                            g.DrawLine(deadWirePen, b.X - 1.1f, topShardY, b.X - 2.0f, topShardY + Sc(3));
+                            g.DrawLine(deadWirePen, b.X + 1.0f, topShardY, b.X + 2.1f, topShardY + Sc(3));
+                            g.FillPolygon(shardBr, new[]
+                            {
+                                new PointF(b.X - sockW * 0.45f, topShardY),
+                                new PointF(b.X - sockW * 0.65f, topShardY + Sc(2)),
+                                new PointF(b.X - 0.4f, topShardY + Sc(1))
+                            });
+                            g.FillPolygon(shardBr, new[]
+                            {
+                                new PointF(b.X + sockW * 0.45f, topShardY),
+                                new PointF(b.X + sockW * 0.65f, topShardY + Sc(2)),
+                                new PointF(b.X + 0.5f, topShardY + Sc(1))
+                            });
+                            continue;
+                        }
+
+                        Color col = GarlandColors[b.ColorIdx];
+                        float tw = (i == hoverBulbIdx) ? 1.0f : (0.72f + 0.28f * (float)Math.Sin(twinklePhase + i * 1.15));
+
+                        float outerR = b.Radius * (i == hoverBulbIdx ? 2.15f : 1.75f);
+                        float innerR = b.Radius * 1.25f;
+                        using (SolidBrush halo1 = new SolidBrush(Color.FromArgb((int)(46 * tw), col)))
+                            g.FillEllipse(halo1, b.X - outerR, b.BulbCenterY - outerR, outerR * 2f, outerR * 2f);
+                        using (SolidBrush halo2 = new SolidBrush(Color.FromArgb((int)(92 * tw), col)))
+                            g.FillEllipse(halo2, b.X - innerR, b.BulbCenterY - innerR, innerR * 2f, innerR * 2f);
+
+                        float bw = b.Radius * 1.68f;
+                        float bh = b.Radius * 2.10f;
+                        RectangleF bulbRect = new RectangleF(b.X - bw * 0.5f, b.BulbCenterY - bh * 0.5f, bw, bh);
+                        Color fillCol = UiAnim.LerpColor(col, Color.White, 0.20f * tw);
+                        Color rimCol = UiAnim.LerpColor(col, Color.White, 0.46f);
+                        using (SolidBrush bb = new SolidBrush(Color.FromArgb(245, fillCol)))
+                        using (Pen bp = new Pen(rimCol, 0.9f))
+                        {
+                            g.FillEllipse(bb, bulbRect);
+                            g.DrawEllipse(bp, bulbRect);
+                        }
+
+                        float spSize = Math.Max(1.6f, b.Radius * 0.42f);
+                        using (SolidBrush sp = new SolidBrush(Color.FromArgb(215, Color.White)))
+                            g.FillEllipse(sp, bulbRect.X + bw * 0.24f, bulbRect.Y + bh * 0.22f, spSize, spSize * 1.25f);
+                    }
+                }
+
+                for (int i = 0; i < bulbSparks.Count; i++)
+                {
+                    BulbSpark sp = bulbSparks[i];
+                    float t = Math.Max(0f, Math.Min(1f, sp.Life / Math.Max(0.01f, sp.MaxLife)));
+                    int alpha = (int)(240f * t * t);
+                    if (alpha <= 2) continue;
+                    float sr = Math.Max(0.6f, sp.Radius * (0.4f + 0.6f * t));
+                    using (SolidBrush sb = new SolidBrush(Color.FromArgb(alpha, sp.Color)))
+                        g.FillEllipse(sb, sp.X - sr, sp.Y - sr, sr * 2f, sr * 2f);
+                }
             }
 
             Rectangle GetButtonRect(int idx)
@@ -611,16 +1261,25 @@ namespace ZapretManager
             {
                 if (m.Msg == WM_NCHITTEST)
                 {
-                    Point pt = PointToClient(new Point(
-                        (int)(short)(m.LParam.ToInt64() & 0xFFFF),
-                        (int)(short)((m.LParam.ToInt64() >> 16) & 0xFFFF)));
-                    if (HitButton(pt) < 0)
+                    if (owner != null && owner.WindowState != FormWindowState.Maximized)
                     {
-                        m.Result = (IntPtr)HTTRANSPARENT;
-                        return;
+                        Point pt = PointToClient(new Point(
+                            (int)(short)(m.LParam.ToInt64() & 0xFFFF),
+                            (int)(short)((m.LParam.ToInt64() >> 16) & 0xFFFF)));
+                        int grip = Math.Max(4, Sc(6));
+                        if ((pt.Y <= grip || pt.X <= grip || pt.X >= ClientSize.Width - grip)
+                            && HitButton(pt) < 0 && HitGarlandBulb(pt) < 0)
+                        {
+                            m.Result = (IntPtr)HTTRANSPARENT;
+                            return;
+                        }
                     }
+                    base.WndProc(ref m);
+                    return;
                 }
                 base.WndProc(ref m);
+                if (m.Msg == WM_CAPTURECHANGED && !suppressCaptureLoss && (dragArmed || isDraggingWindow))
+                    EndWindowDrag(allowTopSnap: false);
             }
 
             static GraphicsPath RoundedRect(Rectangle r, float radius)
@@ -646,14 +1305,16 @@ namespace ZapretManager
                 int h = ClientSize.Height;
                 if (w <= 4 || h <= 4) return;
 
-                int iconSz = Math.Max(14, Sc(18));
+                int iconSz = Math.Max(14, Sc(p.IsNewYear ? 20 : 18));
                 int curArgb = p.Accent.ToArgb();
-                if (cachedBrandBmp == null || cachedBrandSize != iconSz || cachedBrandAccent != curArgb)
+                bool curHat = p.IsNewYear;
+                if (cachedBrandBmp == null || cachedBrandSize != iconSz || cachedBrandAccent != curArgb || cachedBrandHat != curHat)
                 {
                     if (cachedBrandBmp != null) cachedBrandBmp.Dispose();
                     cachedBrandBmp = AppIcons.GetBrandBitmap(iconSz);
                     cachedBrandSize = iconSz;
                     cachedBrandAccent = curArgb;
+                    cachedBrandHat = curHat;
                 }
 
                 int iconX = Sc(12);
@@ -663,13 +1324,14 @@ namespace ZapretManager
 
                 Rectangle rMin = GetButtonRect(0);
                 int titleX = iconX + iconSz + Sc(8);
-                using (Font tf = new Font("Segoe UI Semibold", 8.8f))
-                {
-                    TextRenderer.DrawText(g, "Zapret Manager", tf,
-                        new Rectangle(titleX, 0, Math.Max(40, rMin.Left - titleX - Sc(10)), h),
-                        p.TextSecondary,
-                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
-                }
+                int maxTitleW = Math.Max(40, rMin.Left - titleX - Sc(10));
+                TextRenderer.DrawText(g, "Zapret Manager", titleFont,
+                    new Rectangle(titleX, 0, maxTitleW, h),
+                    p.TextSecondary,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+
+                if (p.IsNewYear)
+                    DrawGarland(g);
 
                 float dpiF = Theme.GetDpiFactor(this);
                 float strokeW = Math.Max(1.4f, 1.55f * dpiF);
@@ -751,10 +1413,24 @@ namespace ZapretManager
 
             protected override void Dispose(bool disposing)
             {
-                if (disposing && cachedBrandBmp != null)
+                if (disposing)
                 {
-                    cachedBrandBmp.Dispose();
-                    cachedBrandBmp = null;
+                    if (garlandTimer != null)
+                    {
+                        garlandTimer.Stop();
+                        garlandTimer.Dispose();
+                    }
+                    if (dragFlushTimer != null)
+                    {
+                        dragFlushTimer.Stop();
+                        dragFlushTimer.Dispose();
+                    }
+                    titleFont.Dispose();
+                    if (cachedBrandBmp != null)
+                    {
+                        cachedBrandBmp.Dispose();
+                        cachedBrandBmp = null;
+                    }
                 }
                 base.Dispose(disposing);
             }
@@ -771,31 +1447,83 @@ namespace ZapretManager
             }
         }
 
+        void SetWindowDragState(bool customDrag, bool nativeSizeMove)
+        {
+            bool wasActive = IsWindowDragActive;
+            customTitleDragActive = customDrag;
+            nativeSizeMoveActive = nativeSizeMove;
+            bool nowActive = IsWindowDragActive;
+            if (wasActive == nowActive) return;
+
+            UiAnim.IsWindowDragging = nowActive;
+            if (nowActive)
+            {
+                if (updateDropdown != null) CloseUpdateDropdown(immediate: true);
+                if (presetDropdown != null) ClosePresetDropdown(immediate: true);
+                if (presetTooltipPopup != null) ClosePresetTooltip();
+                CloseHeaderPillTooltip();
+                CloseProbeDetailPopup();
+                CloseCompareDetailPopup();
+                CloseBypassStrategyPopup();
+
+                particles.SetDragSuspended(true);
+                if (particleOverlay != null && !particleOverlay.IsDisposed) particleOverlay.SetDragSuspended(true);
+                if (catOverlay != null && !catOverlay.IsDisposed) catOverlay.SetDragSuspended(true);
+                if (titleBar != null && !titleBar.IsDisposed) titleBar.SetDragSuspended(true);
+                if (toasts != null) toasts.SetDragSuspended(true);
+            }
+            else
+            {
+                particles.SetDragSuspended(false);
+                if (particleOverlay != null && !particleOverlay.IsDisposed) particleOverlay.SetDragSuspended(false);
+                if (catOverlay != null && !catOverlay.IsDisposed) catOverlay.SetDragSuspended(false);
+                if (titleBar != null && !titleBar.IsDisposed) titleBar.SetDragSuspended(false);
+                if (toasts != null) toasts.SetDragSuspended(false);
+                FlushLog();
+                if (pingAnimTimer != null && pingAnimTimer.Enabled) StepPingAnimations();
+            }
+        }
+
         void WmGetMinMaxInfo(IntPtr hwnd, IntPtr lParam)
         {
             if (hwnd == IntPtr.Zero) return;
-            Screen scr = Screen.FromHandle(hwnd);
-            Rectangle wa = scr.WorkingArea;
-            Rectangle bnd = scr.Bounds;
+            IntPtr hMon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            if (hMon != IntPtr.Zero && hMon != cachedMinMaxMonitor)
+            {
+                MONITORINFO mi = new MONITORINFO { cbSize = Marshal.SizeOf(typeof(MONITORINFO)) };
+                if (GetMonitorInfo(hMon, ref mi))
+                {
+                    cachedMinMaxMonitor = hMon;
+                    cachedWorkRect = mi.rcWork;
+                    cachedMonRect = mi.rcMonitor;
+                }
+            }
+            if (cachedMinMaxMonitor == IntPtr.Zero) return;
+
+            int waW = Math.Max(640, cachedWorkRect.Right - cachedWorkRect.Left);
+            int waH = Math.Max(480, cachedWorkRect.Bottom - cachedWorkRect.Top);
             MINMAXINFO mmi = Marshal.PtrToStructure<MINMAXINFO>(lParam);
-            mmi.ptMaxPosition.x = Math.Abs(wa.Left - bnd.Left);
-            mmi.ptMaxPosition.y = Math.Abs(wa.Top - bnd.Top);
-            mmi.ptMaxSize.x = wa.Width;
-            mmi.ptMaxSize.y = wa.Height;
+            mmi.ptMaxPosition.x = Math.Abs(cachedWorkRect.Left - cachedMonRect.Left);
+            mmi.ptMaxPosition.y = Math.Abs(cachedWorkRect.Top - cachedMonRect.Top);
+            mmi.ptMaxSize.x = waW;
+            mmi.ptMaxSize.y = waH;
             int minW = MinimumSize.Width > 0 ? MinimumSize.Width : S(BaseMinWidth);
             int minH = MinimumSize.Height > 0 ? MinimumSize.Height : S(BaseMinHeight);
-            minW = Math.Min(minW, Math.Max(640, wa.Width - 24));
-            minH = Math.Min(minH, Math.Max(480, wa.Height - 24));
+            minW = Math.Min(minW, Math.Max(640, waW - 24));
+            minH = Math.Min(minH, Math.Max(480, waH - 24));
             mmi.ptMinTrackSize.x = minW;
             mmi.ptMinTrackSize.y = minH;
-            Marshal.StructureToPtr(mmi, lParam, true);
+            Marshal.StructureToPtr(mmi, lParam, false);
         }
 
         protected override void WndProc(ref Message m)
         {
+            if (m.Msg == WM_DISPLAYCHANGE || m.Msg == WM_SETTINGCHANGE || m.Msg == WM_DPICHANGED)
+            {
+                cachedMinMaxMonitor = IntPtr.Zero;
+            }
             if (m.Msg == WM_GETMINMAXINFO)
             {
-                base.WndProc(ref m);
                 WmGetMinMaxInfo(m.HWnd, m.LParam);
                 m.Result = IntPtr.Zero;
                 return;
@@ -824,47 +1552,37 @@ namespace ZapretManager
             }
             if (m.Msg == WM_ENTERSIZEMOVE)
             {
-                if (updateDropdown != null) CloseUpdateDropdown(immediate: true);
-                if (presetDropdown != null) ClosePresetDropdown(immediate: true);
-                if (presetTooltipPopup != null) ClosePresetTooltip();
-                if (particleOverlay != null && !particleOverlay.IsDisposed) particleOverlay.SetDragSuspended(true);
-                if (catOverlay != null && !catOverlay.IsDisposed) catOverlay.SetDragSuspended(true);
+                SetWindowDragState(customTitleDragActive, true);
                 base.WndProc(ref m);
                 return;
             }
             if (m.Msg == WM_EXITSIZEMOVE)
             {
                 base.WndProc(ref m);
-                if (particleOverlay != null && !particleOverlay.IsDisposed) particleOverlay.SetDragSuspended(false);
-                if (catOverlay != null && !catOverlay.IsDisposed) catOverlay.SetDragSuspended(false);
+                SetWindowDragState(customTitleDragActive, false);
                 return;
             }
             if (m.Msg == WM_NCHITTEST)
             {
                 base.WndProc(ref m);
-                if ((int)m.Result == HTCLIENT)
+                if ((int)m.Result == HTCLIENT && WindowState != FormWindowState.Maximized)
                 {
                     Point pt = PointToClient(new Point(
                         (int)(short)(m.LParam.ToInt64() & 0xFFFF),
                         (int)(short)((m.LParam.ToInt64() >> 16) & 0xFFFF)));
-                    if (WindowState != FormWindowState.Maximized)
-                    {
-                        int grip = Math.Max(4, S(6));
-                        bool left = pt.X <= grip;
-                        bool right = pt.X >= ClientSize.Width - grip;
-                        bool top = pt.Y <= grip;
-                        bool bottom = pt.Y >= ClientSize.Height - grip;
-                        if (top && left) m.Result = (IntPtr)HTTOPLEFT;
-                        else if (top && right) m.Result = (IntPtr)HTTOPRIGHT;
-                        else if (bottom && left) m.Result = (IntPtr)HTBOTTOMLEFT;
-                        else if (bottom && right) m.Result = (IntPtr)HTBOTTOMRIGHT;
-                        else if (left) m.Result = (IntPtr)HTLEFT;
-                        else if (right) m.Result = (IntPtr)HTRIGHT;
-                        else if (top) m.Result = (IntPtr)HTTOP;
-                        else if (bottom) m.Result = (IntPtr)HTBOTTOM;
-                    }
-                    if ((int)m.Result == HTCLIENT && titleBar != null && !titleBar.IsDisposed && pt.Y < titleBar.Bottom)
-                        m.Result = (IntPtr)HTCAPTION;
+                    int grip = Math.Max(4, S(6));
+                    bool left = pt.X <= grip;
+                    bool right = pt.X >= ClientSize.Width - grip;
+                    bool top = pt.Y <= grip;
+                    bool bottom = pt.Y >= ClientSize.Height - grip;
+                    if (top && left) m.Result = (IntPtr)HTTOPLEFT;
+                    else if (top && right) m.Result = (IntPtr)HTTOPRIGHT;
+                    else if (bottom && left) m.Result = (IntPtr)HTBOTTOMLEFT;
+                    else if (bottom && right) m.Result = (IntPtr)HTBOTTOMRIGHT;
+                    else if (left) m.Result = (IntPtr)HTLEFT;
+                    else if (right) m.Result = (IntPtr)HTRIGHT;
+                    else if (top) m.Result = (IntPtr)HTTOP;
+                    else if (bottom) m.Result = (IntPtr)HTBOTTOM;
                 }
                 return;
             }
@@ -899,20 +1617,31 @@ namespace ZapretManager
             DoubleBuffered = true;
             try { Icon = AppIcons.GetAppIcon(); } catch { }
 
+            pinDiscordPing = Settings.GetBool("HeaderPinPingDiscord", false);
+            pinYouTubePing = Settings.GetBool("HeaderPinPingYouTube", false);
+
             BuildLayout();
             SizeChanged += delegate
             {
                 Padding = WindowState == FormWindowState.Maximized ? Padding.Empty : new Padding(2);
-                if (titleBar != null && !titleBar.IsDisposed) titleBar.Invalidate();
+                if (titleBar != null && !titleBar.IsDisposed) titleBar.SyncFestiveState(resetPopped: false);
                 Invalidate();
             };
             Move += delegate
             {
+                if (IsWindowDragActive) return;
                 if (updateDropdown != null) CloseUpdateDropdown(immediate: true);
                 if (presetDropdown != null) ClosePresetDropdown(immediate: true);
                 if (presetTooltipPopup != null) ClosePresetTooltip();
+                CloseHeaderPillTooltip();
             };
-            Resize += delegate { CloseUpdateDropdown(immediate: true); ClosePresetDropdown(immediate: true); ClosePresetTooltip(); };
+            Resize += delegate
+            {
+                CloseUpdateDropdown(immediate: true);
+                ClosePresetDropdown(immediate: true);
+                ClosePresetTooltip();
+                CloseHeaderPillTooltip();
+            };
             toasts = new ToastManager(this, bottomOffset: 14);
             BuildPages();
             RegisterNavPages();
@@ -977,12 +1706,19 @@ namespace ZapretManager
             probeAutoTimer.Start();
 
             statusTimer = new System.Windows.Forms.Timer { Interval = 3000 };
-            statusTimer.Tick += delegate { RefreshStatus(); };
+            statusTimer.Tick += delegate { if (!IsWindowDragActive) RefreshStatus(); };
             statusTimer.Start();
 
             livePingTimer = new System.Windows.Forms.Timer { Interval = 25000 };
             livePingTimer.Tick += delegate { TickLivePing(); };
             UpdateLivePingSchedule();
+
+            outageTimer = new System.Windows.Forms.Timer { Interval = 10 * 60 * 1000 };
+            outageTimer.Tick += delegate { RefreshOutageStatusAsync(TimeSpan.FromMinutes(9)); };
+            outageTimer.Start();
+
+            pingAnimTimer = new System.Windows.Forms.Timer { Interval = 16 };
+            pingAnimTimer.Tick += delegate { StepPingAnimations(); };
 
             HandleCreated += delegate { Theme.ApplyTitleBar(this, Theme.Current); };
             Load += OnFormLoad;
@@ -1020,6 +1756,8 @@ namespace ZapretManager
 
             PositionHeaderPills();
             UpdateProbeAreaLayout();
+            if (titleBar != null && !titleBar.IsDisposed)
+                titleBar.SyncFestiveState(resetPopped: false);
         }
 
         void OnFormLoad(object sender, EventArgs e)
@@ -1159,6 +1897,7 @@ namespace ZapretManager
             CloseUpdateDropdown(immediate: true);
             CloseBypassStrategyPopup();
             ClosePresetTooltip();
+            CloseHeaderPillTooltip();
             ClosePresetDropdown(immediate: true);
             try
             {
@@ -1232,7 +1971,7 @@ namespace ZapretManager
                     }
                 }
             };
-            navAnimTimer = new System.Windows.Forms.Timer { Interval = 8 };
+            navAnimTimer = new System.Windows.Forms.Timer { Interval = 16 };
             navAnimTimer.Tick += delegate
             {
                 long now = navAnimClock.ElapsedTicks;
@@ -1282,23 +2021,31 @@ namespace ZapretManager
             {
                 Text = "YouTube: …",
                 Font = new Font("Segoe UI Semibold", 8.6f),
-                Size = new Size(134, 28),
+                Size = new Size(168, 28),
                 TextAlign = ContentAlignment.MiddleCenter,
                 Anchor = AnchorStyles.Top | AnchorStyles.Right,
                 Cursor = Cursors.Hand
             };
-            lblPillYouTube.Click += delegate { SwitchPage(1); StartProbe(); };
+            lblPillYouTube.HoverStateChanged += delegate { UpdatePingPills(); };
+            lblPillYouTube.MouseEnter += delegate { ShowHeaderPillTooltip(lblPillYouTube, isDiscord: false); };
+            lblPillYouTube.MouseLeave += delegate { CloseHeaderPillTooltip(); };
+            lblPillYouTube.MouseDown += delegate { CloseHeaderPillTooltip(); };
+            lblPillYouTube.Click += delegate { ToggleHeaderPillPin(isDiscord: false); };
 
             lblPillDiscord = new HeaderPillLabel
             {
                 Text = "Discord: …",
                 Font = new Font("Segoe UI Semibold", 8.6f),
-                Size = new Size(134, 28),
+                Size = new Size(168, 28),
                 TextAlign = ContentAlignment.MiddleCenter,
                 Anchor = AnchorStyles.Top | AnchorStyles.Right,
                 Cursor = Cursors.Hand
             };
-            lblPillDiscord.Click += delegate { SwitchPage(1); StartProbe(); };
+            lblPillDiscord.HoverStateChanged += delegate { UpdatePingPills(); };
+            lblPillDiscord.MouseEnter += delegate { ShowHeaderPillTooltip(lblPillDiscord, isDiscord: true); };
+            lblPillDiscord.MouseLeave += delegate { CloseHeaderPillTooltip(); };
+            lblPillDiscord.MouseDown += delegate { CloseHeaderPillTooltip(); };
+            lblPillDiscord.Click += delegate { ToggleHeaderPillPin(isDiscord: true); };
 
             btnHeaderUpdate = new BaseNetHeaderPanel
             {
@@ -1319,10 +2066,35 @@ namespace ZapretManager
             headerPanel.Controls.Add(lblPillYouTube);
             headerPanel.Resize += delegate { PositionHeaderPills(); };
 
+            pnlOutageBanner = new ParticleHostPanel
+            {
+                Dock = DockStyle.Top,
+                Height = 36,
+                Padding = new Padding(18, 0, 18, 4),
+                Visible = false,
+                BackColor = Theme.Current.BgMain
+            };
+            pnlOutageBannerInner = new BaseNetHeaderPanel { Dock = DockStyle.Fill, Cursor = Cursors.Default };
+            pnlOutageBannerInner.Paint += OnPaintOutageBanner;
+            pnlOutageBannerInner.MouseMove += OnOutageBannerMouseMove;
+            pnlOutageBannerInner.MouseLeave += delegate
+            {
+                if (outageBannerLinkHovered || outageBannerCloseHovered)
+                {
+                    outageBannerLinkHovered = false;
+                    outageBannerCloseHovered = false;
+                    pnlOutageBannerInner.Cursor = Cursors.Default;
+                    pnlOutageBannerInner.Invalidate();
+                }
+            };
+            pnlOutageBannerInner.MouseClick += OnOutageBannerMouseClick;
+            pnlOutageBanner.Controls.Add(pnlOutageBannerInner);
+
             contentHost = new ParticleHostPanel { Dock = DockStyle.Fill, Padding = new Padding(18, 12, 18, 14) };
             particleOverlay = new ParticleOverlayForm(this, particles) { OverlayOpacity = 0.54f };
 
             rightWrap.Controls.Add(contentHost);
+            rightWrap.Controls.Add(pnlOutageBanner);
             rightWrap.Controls.Add(headerPanel);
 
             Panel bodyWrap = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent };
@@ -1467,6 +2239,7 @@ namespace ZapretManager
             CloseCompareDetailPopup();
             CloseBypassStrategyPopup();
             ClosePresetTooltip();
+            CloseHeaderPillTooltip();
             ClosePresetDropdown(immediate: true);
             CloseUpdateDropdown(immediate: true);
             currentPageIndex = index;
@@ -1581,6 +2354,9 @@ namespace ZapretManager
         void ApplyTheme()
         {
             ThemePalette p = Theme.Current;
+            bool enteringNewYear = p.IsNewYear && lastAppliedThemeMode != AppThemeMode.NewYear;
+            lastAppliedThemeMode = p.Mode;
+
             Theme.ApplyTitleBar(this, p);
             Theme.ApplyNativeScrollbars(this, p);
 
@@ -1592,7 +2368,7 @@ namespace ZapretManager
             if (titleBar != null && !titleBar.IsDisposed)
             {
                 titleBar.BackColor = p.BgMain;
-                titleBar.Invalidate();
+                titleBar.SyncFestiveState(resetPopped: enteringNewYear);
             }
             if (picAboutLogo != null && !picAboutLogo.IsDisposed)
             {
@@ -1611,6 +2387,11 @@ namespace ZapretManager
             sidebarFooter.BackColor = p.BgSidebar;
 
             headerPanel.BackColor = p.BgMain;
+            if (pnlOutageBanner != null)
+            {
+                pnlOutageBanner.BackColor = p.BgMain;
+                if (pnlOutageBannerInner != null) pnlOutageBannerInner.Invalidate();
+            }
             contentHost.BackColor = p.BgMain;
 
             foreach (NavEntry e in navEntries)
@@ -1667,6 +2448,7 @@ namespace ZapretManager
             if (lblCurrentThemeName != null)
                 lblCurrentThemeName.Text = "Текущая: " + ThemeDisplayName(p.Mode);
 
+            particles.SetSnowMode(p.IsNewYear);
             if (p.HasParticles)
             {
                 bool wasEnabled = particles.Enabled;
@@ -1689,6 +2471,8 @@ namespace ZapretManager
             }
 
             foreach (Button b in allButtons) Theme.StyleButton(b, p);
+            if (btnHeroPower != null && !btnHeroPower.IsDisposed) btnHeroPower.Invalidate();
+            if (btnSidePower != null && !btnSidePower.IsDisposed) btnSidePower.Invalidate();
             if (lvProbeDiscord != null) lvProbeDiscord.Invalidate();
             if (lvProbeYouTube != null) lvProbeYouTube.Invalidate();
             if (lvProbeBase != null) lvProbeBase.Invalidate();
@@ -1738,6 +2522,13 @@ namespace ZapretManager
                 LoadUserListsIntoUi();
                 BuildProbeList(preloadedVoice: bootResult != null ? bootResult.PreloadedVoiceEndpoint : null);
                 RefreshSettingsActiveDirAndWizard();
+                OutageMonitor.LoadCached();
+                UpdateOutageUi();
+                Task.Run(async delegate
+                {
+                    await Task.Delay(3500).ConfigureAwait(false);
+                    await RefreshOutageStatusAsync(TimeSpan.FromMinutes(5)).ConfigureAwait(false);
+                });
             }
             finally
             {
@@ -1837,6 +2628,9 @@ namespace ZapretManager
                 if (chkSelfAutoUpdate != null) chkSelfAutoUpdate.Checked = Settings.GetBool("SelfAutoUpdate", true);
                 if (chkWatchdog != null) chkWatchdog.Checked = Settings.GetBool("SmartWatchdog", true);
                 if (chkLivePing != null) chkLivePing.Checked = Settings.GetBool("LivePingEnabled", true);
+                pinDiscordPing = Settings.GetBool("HeaderPinPingDiscord", false);
+                pinYouTubePing = Settings.GetBool("HeaderPinPingYouTube", false);
+                UpdatePingPills();
                 UpdateLivePingSchedule();
                 ApplyNeuralSettingsFromStore();
                 if (!isInitialLoad)
@@ -1980,37 +2774,79 @@ namespace ZapretManager
             tray.Text = tip;
         }
 
-        void UpdatePingPills()
+        void ToggleHeaderPillPin(bool isDiscord)
         {
-            ThemePalette p = Theme.Current;
-            ApplyPillStyle(lblPillDiscord, "Discord", hasPingSnapshot, lastDiscordOk, lastDiscordMs, p);
-            ApplyPillStyle(lblPillYouTube, "YouTube", hasPingSnapshot, lastYouTubeOk, lastYouTubeMs, p);
-        }
-
-        static void ApplyPillStyle(HeaderPillLabel pill, string name, bool ready, bool ok, long ms, ThemePalette p)
-        {
-            if (pill == null) return;
-            pill.BackColor = p.BgCard;
-            if (!ready)
+            if (isDiscord)
             {
-                pill.Text = name + ": …";
-                pill.ForeColor = p.TextMuted;
-                pill.DotColor = p.TextMuted;
-            }
-            else if (ok)
-            {
-                Color col = ms > 250 ? p.Warning : p.Success;
-                pill.Text = name + ": " + (ms >= 0 ? ms + " мс" : "OK");
-                pill.ForeColor = col;
-                pill.DotColor = col;
+                pinDiscordPing = !pinDiscordPing;
+                Settings.SetBool("HeaderPinPingDiscord", pinDiscordPing);
+                if (lblPillDiscord != null)
+                    lblPillDiscord.SuppressHoverPingUntilLeave = !pinDiscordPing;
             }
             else
             {
-                pill.Text = name + ": нет";
-                pill.ForeColor = p.Danger;
-                pill.DotColor = p.Danger;
+                pinYouTubePing = !pinYouTubePing;
+                Settings.SetBool("HeaderPinPingYouTube", pinYouTubePing);
+                if (lblPillYouTube != null)
+                    lblPillYouTube.SuppressHoverPingUntilLeave = !pinYouTubePing;
             }
-            pill.Invalidate();
+            UpdatePingPills();
+        }
+
+        void UpdatePingPills()
+        {
+            ThemePalette p = Theme.Current;
+            bool showDcPing = pinDiscordPing || (lblPillDiscord != null && lblPillDiscord.IsHovered && !lblPillDiscord.SuppressHoverPingUntilLeave);
+            bool showYtPing = pinYouTubePing || (lblPillYouTube != null && lblPillYouTube.IsHovered && !lblPillYouTube.SuppressHoverPingUntilLeave);
+            bool dcProbing = probeCts != null && discordHeaderPingChannel.IsProbing;
+            bool ytProbing = probeCts != null && youtubeHeaderPingChannel.IsProbing;
+            ApplyPillStyle(lblPillDiscord, "Discord", showDcPing, dcProbing, hasPingSnapshot, lastDiscordOk, lastDiscordMs, discordHeaderPingChannel, p);
+            ApplyPillStyle(lblPillYouTube, "YouTube", showYtPing, ytProbing, hasPingSnapshot, lastYouTubeOk, lastYouTubeMs, youtubeHeaderPingChannel, p);
+        }
+
+        static void ApplyPillStyle(HeaderPillLabel pill, string name, bool showPing, bool isProbing, bool ready, bool ok, long rawMs, PingRollChannel channel, ThemePalette p)
+        {
+            if (pill == null) return;
+            string newText = PingRollChannel.FormatHeaderPillText(name, showPing, isProbing, ready, ok, channel);
+            Color fgCol;
+            Color dotCol;
+
+            if (isProbing)
+            {
+                fgCol = p.TextSecondary;
+                dotCol = p.Warning;
+            }
+            else if (!ready && (channel == null || channel.State == PingChannelState.IdleEmpty))
+            {
+                fgCol = p.TextMuted;
+                dotCol = p.TextMuted;
+            }
+            else if (!ok)
+            {
+                fgCol = p.Danger;
+                dotCol = p.Danger;
+            }
+            else if (!showPing)
+            {
+                fgCol = p.Success;
+                dotCol = p.Success;
+            }
+            else
+            {
+                long dispMs = (channel != null && channel.DisplayedMs >= 0) ? channel.DisplayedMs : rawMs;
+                Color pingCol = dispMs < 0 ? p.Success : UiAnim.LerpColor(p.Success, p.Warning, UiAnim.Clamp01((dispMs - 220f) / 120f));
+                fgCol = pingCol;
+                dotCol = pingCol;
+            }
+
+            if (pill.Text != newText || pill.ForeColor != fgCol || pill.DotColor != dotCol || pill.BackColor != p.BgCard)
+            {
+                pill.BackColor = p.BgCard;
+                pill.Text = newText;
+                pill.ForeColor = fgCol;
+                pill.DotColor = dotCol;
+                pill.Invalidate();
+            }
         }
 
         void RebuildTrayStrategiesMenu(ToolStripMenuItem targetMenu, int maxItems)
@@ -2061,6 +2897,7 @@ namespace ZapretManager
                 case AppThemeMode.Light: return "Светлая";
                 case AppThemeMode.NeuralDark: return "Сеть (Тёмная)";
                 case AppThemeMode.NeuralLight: return "Сеть (Светлая)";
+                case AppThemeMode.NewYear: return "Новогодняя";
                 default: return "Тёмная";
             }
         }
@@ -2176,6 +3013,7 @@ namespace ZapretManager
             particles.Pause();
             if (particleOverlay != null) particleOverlay.Hide();
             Hide();
+            if (titleBar != null && !titleBar.IsDisposed) titleBar.SyncFestiveState(resetPopped: false);
             ShowInTaskbar = false;
             if (!trayHintShown)
             {
@@ -2191,6 +3029,7 @@ namespace ZapretManager
             WindowState = FormWindowState.Normal;
             BringToFront();
             Activate();
+            if (titleBar != null && !titleBar.IsDisposed) titleBar.SyncFestiveState(resetPopped: false);
             if (Theme.Current.HasParticles)
             {
                 particles.Start();
@@ -2208,6 +3047,7 @@ namespace ZapretManager
                 HideToTray();
                 return;
             }
+            UiAnim.IsWindowDragging = false;
             if (probeCts != null) probeCts.Cancel();
             if (compareCts != null) compareCts.Cancel();
             if (updateCts != null) updateCts.Cancel();
@@ -2218,6 +3058,7 @@ namespace ZapretManager
             CloseCompareDetailPopup();
             CloseBypassStrategyPopup();
             ClosePresetTooltip();
+            CloseHeaderPillTooltip();
             ClosePresetDropdown(immediate: true);
             CloseUpdateDropdown(immediate: true);
             if (sidebarTip != null) { sidebarTip.Dispose(); sidebarTip = null; }
@@ -2229,6 +3070,8 @@ namespace ZapretManager
             logTimer.Stop();
             probeAutoTimer.Stop();
             livePingTimer.Stop();
+            if (outageTimer != null) { outageTimer.Stop(); outageTimer.Dispose(); }
+            if (pingAnimTimer != null) { pingAnimTimer.Stop(); pingAnimTimer.Dispose(); }
             tray.Visible = false;
             tray.Dispose();
         }
@@ -2251,9 +3094,237 @@ namespace ZapretManager
 
         bool Confirm(string text) { return ModernConfirmDialog.Show(this, text); }
         void Warn(string text) { Notify(text, ToastKind.Warning); }
-        void Notify(string text, ToastKind kind = ToastKind.Info)
+        void Notify(string text, ToastKind kind = ToastKind.Info, int durationMs = 5500)
         {
-            if (toasts != null) toasts.Show(text, kind);
+            if (toasts != null) toasts.Show(text, kind, durationMs);
+        }
+
+        Task RefreshOutageStatusAsync(TimeSpan minInterval)
+        {
+            return Task.Run(async delegate
+            {
+                try
+                {
+                    await OutageMonitor.RefreshIfStaleAsync(minInterval, CancellationToken.None).ConfigureAwait(false);
+                    BeginUi(UpdateOutageUi);
+                }
+                catch
+                {
+                }
+            });
+        }
+
+        void UpdateOutageUi()
+        {
+            if (IsDisposed) return;
+            OutageSnapshot snap = OutageMonitor.Current;
+            if (lblPillDiscord != null && !lblPillDiscord.IsDisposed)
+            {
+                lblPillDiscord.OutageLevel = snap != null && snap.Discord != null ? snap.Discord.Severity : OutageSeverity.Normal;
+                lblPillDiscord.Invalidate();
+            }
+            if (lblPillYouTube != null && !lblPillYouTube.IsDisposed)
+            {
+                lblPillYouTube.OutageLevel = snap != null && snap.YouTube != null ? snap.YouTube.Severity : OutageSeverity.Normal;
+                lblPillYouTube.Invalidate();
+            }
+
+            if (pnlOutageBanner == null || pnlOutageBanner.IsDisposed) return;
+
+            string text = "";
+            bool isDanger = false;
+            string url = "";
+            List<string> sigs = null;
+            bool show = snap != null && snap.TryBuildActiveBanner(dismissedOutageSignatures, out text, out isDanger, out url, out sigs);
+
+            activeOutageBannerText = text ?? "";
+            activeOutageBannerDanger = isDanger;
+            activeOutageBannerUrl = url ?? "";
+            activeOutageSignatures.Clear();
+            if (sigs != null) activeOutageSignatures.AddRange(sigs);
+
+            if (pnlOutageBanner.Visible != show)
+                pnlOutageBanner.Visible = show;
+            if (show && pnlOutageBannerInner != null && !pnlOutageBannerInner.IsDisposed)
+                pnlOutageBannerInner.Invalidate();
+        }
+
+        Rectangle GetOutageBannerCloseRect()
+        {
+            if (pnlOutageBannerInner == null) return Rectangle.Empty;
+            int w = pnlOutageBannerInner.Width;
+            int h = pnlOutageBannerInner.Height;
+            int bw = S(24);
+            int bh = S(22);
+            return new Rectangle(Math.Max(0, w - bw - S(6)), Math.Max(0, (h - bh) / 2), bw, bh);
+        }
+
+        Rectangle GetOutageBannerLinkRect()
+        {
+            if (pnlOutageBannerInner == null) return Rectangle.Empty;
+            Rectangle closeRect = GetOutageBannerCloseRect();
+            int lw = S(96);
+            int lh = S(22);
+            int h = pnlOutageBannerInner.Height;
+            return new Rectangle(Math.Max(0, closeRect.Left - lw - S(6)), Math.Max(0, (h - lh) / 2), lw, lh);
+        }
+
+        void OnOutageBannerMouseMove(object sender, MouseEventArgs e)
+        {
+            if (pnlOutageBannerInner == null || pnlOutageBannerInner.IsDisposed) return;
+            bool linkHov = !string.IsNullOrEmpty(activeOutageBannerUrl) && GetOutageBannerLinkRect().Contains(e.Location);
+            bool closeHov = GetOutageBannerCloseRect().Contains(e.Location);
+            if (linkHov != outageBannerLinkHovered || closeHov != outageBannerCloseHovered)
+            {
+                outageBannerLinkHovered = linkHov;
+                outageBannerCloseHovered = closeHov;
+                pnlOutageBannerInner.Cursor = (linkHov || closeHov) ? Cursors.Hand : Cursors.Default;
+                pnlOutageBannerInner.Invalidate();
+            }
+        }
+
+        void OnOutageBannerMouseClick(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left) return;
+            if (GetOutageBannerCloseRect().Contains(e.Location))
+            {
+                foreach (string sig in activeOutageSignatures)
+                    dismissedOutageSignatures.Add(sig);
+                outageBannerLinkHovered = false;
+                outageBannerCloseHovered = false;
+                UpdateOutageUi();
+                return;
+            }
+            if (!string.IsNullOrEmpty(activeOutageBannerUrl) && GetOutageBannerLinkRect().Contains(e.Location))
+                OpenUrl(activeOutageBannerUrl);
+        }
+
+        void OnPaintOutageBanner(object sender, PaintEventArgs e)
+        {
+            if (pnlOutageBannerInner == null || pnlOutageBannerInner.IsDisposed) return;
+            ThemePalette p = Theme.Current;
+            Graphics g = e.Graphics;
+            Color parentBg = Theme.ResolveParentBg(pnlOutageBannerInner, p.BgMain);
+            using (SolidBrush clr = new SolidBrush(parentBg))
+                g.FillRectangle(clr, pnlOutageBannerInner.ClientRectangle);
+
+            int w = pnlOutageBannerInner.Width;
+            int h = pnlOutageBannerInner.Height;
+            if (w <= 20 || h <= 10) return;
+
+            Color accentCol = activeOutageBannerDanger ? p.Danger : p.Warning;
+            Color fill = UiAnim.LerpColor(p.BgCard, accentCol, p.IsDark ? 0.18f : 0.12f);
+            Color border = UiAnim.LerpColor(p.Border, accentCol, 0.65f);
+
+            SmoothingMode prevSmooth = g.SmoothingMode;
+            PixelOffsetMode prevOffset = g.PixelOffsetMode;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+
+            RectangleF rect = new RectangleF(0.5f, 0.5f, w - 1f, h - 1f);
+            float rad = Math.Min(S(6), Math.Min(rect.Width, rect.Height) / 2f);
+            using (GraphicsPath gp = Theme.CreateRoundedPath(rect, rad))
+            {
+                using (SolidBrush br = new SolidBrush(fill))
+                    g.FillPath(br, gp);
+
+                GraphicsState st = g.Save();
+                g.SetClip(gp, CombineMode.Intersect);
+                using (SolidBrush stripe = new SolidBrush(accentCol))
+                    g.FillRectangle(stripe, 0, 0, S(4), h);
+                g.Restore(st);
+
+                using (Pen pen = new Pen(border, 1f))
+                    g.DrawPath(pen, gp);
+            }
+
+            int iconSz = Math.Max(12, S(15));
+            using (Bitmap warnBmp = AppIcons.RenderGlyph(GlyphKind.Warning, iconSz, accentCol))
+                g.DrawImage(warnBmp, S(12), Math.Max(0, (h - iconSz) / 2), iconSz, iconSz);
+
+            Rectangle closeRect = GetOutageBannerCloseRect();
+            if (outageBannerCloseHovered)
+            {
+                using (GraphicsPath cp = Theme.CreateRoundedPath(closeRect, Math.Max(3f, S(4))))
+                using (SolidBrush cbr = new SolidBrush(Color.FromArgb(40, accentCol)))
+                    g.FillPath(cbr, cp);
+            }
+
+            g.SmoothingMode = prevSmooth;
+            g.PixelOffsetMode = prevOffset;
+
+            using (Font fc = new Font("Segoe UI Semibold", 9.6f))
+            {
+                TextRenderer.DrawText(g, "×", fc, closeRect, outageBannerCloseHovered ? p.TextPrimary : p.TextSecondary,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            }
+
+            Rectangle linkRect = GetOutageBannerLinkRect();
+            int rightLimit = closeRect.Left - S(8);
+            if (!string.IsNullOrEmpty(activeOutageBannerUrl) && linkRect.Left > S(140))
+            {
+                using (Font fl = new Font("Segoe UI Semibold", 8.4f))
+                {
+                    TextRenderer.DrawText(g, "Подробнее ↗", fl, linkRect, outageBannerLinkHovered ? p.TextPrimary : accentCol,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                }
+                rightLimit = linkRect.Left - S(8);
+            }
+
+            int textLeft = S(34);
+            Rectangle textRect = new Rectangle(textLeft, 0, Math.Max(40, rightLimit - textLeft), h);
+            using (Font ft = new Font("Segoe UI Semibold", 8.5f))
+            {
+                TextRenderer.DrawText(g, activeOutageBannerText, ft, textRect, p.TextPrimary,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            }
+        }
+
+        void CloseHeaderPillTooltip()
+        {
+            if (headerPillTooltipPopup != null)
+            {
+                try { headerPillTooltipPopup.Close(); headerPillTooltipPopup.Dispose(); } catch { }
+                headerPillTooltipPopup = null;
+            }
+        }
+
+        void ShowHeaderPillTooltip(Control pill, bool isDiscord)
+        {
+            if (pill == null || pill.IsDisposed || !pill.IsHandleCreated) return;
+            CloseHeaderPillTooltip();
+
+            OutageSnapshot snap = OutageMonitor.Current;
+            ServiceOutageStatus status = isDiscord
+                ? (snap != null ? snap.Discord : null)
+                : (snap != null ? snap.YouTube : null);
+            if (status == null)
+                status = new ServiceOutageStatus { ServiceName = isDiscord ? "Discord" : "YouTube" };
+
+            string title = isDiscord
+                ? "Discord — доступность и мониторинг сбоев"
+                : "YouTube — доступность и мониторинг сбоев";
+            string body = status.BuildTooltipBody(
+                hasPingSnapshot,
+                isDiscord ? lastDiscordOk : lastYouTubeOk,
+                isDiscord ? lastDiscordMs : lastYouTubeMs);
+            bool isPinned = isDiscord ? pinDiscordPing : pinYouTubePing;
+            body = body + "\n• Клик по индикатору: " + (isPinned ? "показывать только статус" : "закрепить показ пинга");
+
+            headerPillTooltipPopup = new HelpTooltipPopup(title, body);
+
+            int gap = S(6);
+            int margin = S(8);
+            Point rightBottom = pill.PointToScreen(new Point(pill.Width, pill.Height + gap));
+            Rectangle wa = Screen.FromControl(pill).WorkingArea;
+            int x = Math.Max(wa.Left + margin, Math.Min(rightBottom.X - headerPillTooltipPopup.Width, wa.Right - headerPillTooltipPopup.Width - margin));
+            int y = rightBottom.Y;
+            if (y + headerPillTooltipPopup.Height > wa.Bottom - margin)
+                y = pill.PointToScreen(Point.Empty).Y - headerPillTooltipPopup.Height - gap;
+            if (y < wa.Top + margin)
+                y = wa.Top + margin;
+
+            headerPillTooltipPopup.ShowNoActivateAt(new Point(x, y));
         }
 
         static void OpenUrl(string url)
@@ -2360,6 +3431,7 @@ namespace ZapretManager
 
         void ToggleUpdateDropdown()
         {
+            CloseHeaderPillTooltip();
             if (updateDropdown != null && !updateDropdown.IsDisposed)
             {
                 updateDropdown.BeginClose();
@@ -2420,6 +3492,7 @@ namespace ZapretManager
                 updateBadgeTimer = new System.Windows.Forms.Timer { Interval = 25 };
                 updateBadgeTimer.Tick += delegate
                 {
+                    if (IsWindowDragActive) return;
                     if ((pendingSelfUpdate == null && !WhatsNewDialog.HasUnseen()) || IsDisposed)
                     {
                         updateBadgeTimer.Stop();

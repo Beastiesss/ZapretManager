@@ -303,7 +303,7 @@ namespace ZapretManager
             cmbCompareVersion.SelectedIndexChanged += OnCompareVersionChanged;
             inputControls.Add(cmbCompareVersion);
 
-            lvStrategies = new ListView
+            lvStrategies = new BufferedListView
             {
                 Location = new Point(12, 52),
                 Size = new Size(760, 158),
@@ -354,7 +354,7 @@ namespace ZapretManager
 
             probeArea = new Panel { Dock = DockStyle.Top, BackColor = Color.Transparent };
 
-            lvProbeDiscord = new ListView
+            lvProbeDiscord = new BufferedListView
             {
                 View = View.Details,
                 FullRowSelect = true,
@@ -364,14 +364,14 @@ namespace ZapretManager
                 HeaderStyle = ColumnHeaderStyle.Nonclickable
             };
             lvProbeDiscord.Columns.Add("Discord", 140);
-            lvProbeDiscord.Columns.Add("Ping", 82);
+            lvProbeDiscord.Columns.Add("Ping", 88);
             lvProbeDiscord.Columns.Add("Статус", 190);
             Theme.ConfigureThemedListView(lvProbeDiscord);
             lvProbeDiscord.MouseMove += OnProbeListMouseMove;
             lvProbeDiscord.MouseLeave += delegate { CloseProbeDetailPopup(); };
             inputControls.Add(lvProbeDiscord);
 
-            lvProbeYouTube = new ListView
+            lvProbeYouTube = new BufferedListView
             {
                 View = View.Details,
                 FullRowSelect = true,
@@ -381,7 +381,7 @@ namespace ZapretManager
                 HeaderStyle = ColumnHeaderStyle.Nonclickable
             };
             lvProbeYouTube.Columns.Add("YouTube", 140);
-            lvProbeYouTube.Columns.Add("Ping", 82);
+            lvProbeYouTube.Columns.Add("Ping", 88);
             lvProbeYouTube.Columns.Add("Статус", 190);
             Theme.ConfigureThemedListView(lvProbeYouTube);
             lvProbeYouTube.MouseMove += OnProbeListMouseMove;
@@ -399,7 +399,7 @@ namespace ZapretManager
                 pnlBaseNetBar.Invalidate();
             };
 
-            lvProbeBase = new ListView
+            lvProbeBase = new BufferedListView
             {
                 View = View.Details,
                 FullRowSelect = true,
@@ -470,6 +470,7 @@ namespace ZapretManager
                 lvProbeYouTube.Items.Clear();
                 lvProbeBase.Items.Clear();
                 probeRowResults.Clear();
+                probeRowPingChannels.Clear();
 
                 foreach (ProbeTarget t in targets)
                 {
@@ -508,11 +509,41 @@ namespace ZapretManager
             BuildProbeList(displayTargets);
             probeCts = new CancellationTokenSource();
             CancellationToken token = probeCts.Token;
+
+            double probeStartNow = NowAnimMs;
+            discordHeaderPingChannel.BeginProbe(probeStartNow);
+            youtubeHeaderPingChannel.BeginProbe(probeStartNow);
+            foreach (ListView lv in new[] { lvProbeDiscord, lvProbeYouTube, lvProbeBase })
+            {
+                if (lv == null || lv.IsDisposed) continue;
+                int pingIdx = lv == lvProbeBase ? 2 : 1;
+                lv.BeginUpdate();
+                try
+                {
+                    foreach (ListViewItem li in lv.Items)
+                    {
+                        PingRollChannel ch = new PingRollChannel();
+                        ch.BeginProbe(probeStartNow);
+                        probeRowPingChannels[li] = ch;
+                        if (li.SubItems.Count > pingIdx)
+                            li.SubItems[pingIdx].Text = ch.FormatCellPing("…", "нет");
+                    }
+                }
+                finally
+                {
+                    lv.EndUpdate();
+                }
+            }
+            UpdatePingPills();
+            SyncSparklineAnimatedText();
+            EnsurePingAnimRunning();
+
             btnProbeRun.Enabled = false;
             btnProbeCancel.Enabled = true;
             lblProbeSummary.Text = "Проверка… 0 / " + displayTargets.Count;
             lblProbeSummary.ForeColor = Theme.Current.TextPrimary;
             if (pnlBaseNetBar != null) pnlBaseNetBar.Invalidate();
+            RefreshOutageStatusAsync(TimeSpan.FromMinutes(3));
 
             int total = displayTargets.Count;
             int ok = 0, done = 0;
@@ -675,14 +706,102 @@ namespace ZapretManager
                 body = "Результат проверки подключения к узлу: " + d + ". Если строка подсвечена красным — узел недоступен, попробуйте другую стратегию.";
         }
 
-        static string FormatCombinedPing(ProbeResult r)
+        static bool TryGetCombinedPingMs(ProbeResult r, out long ms)
         {
-            if (r == null || r.Target == null) return "—";
+            ms = -1;
+            if (r == null || r.Target == null) return false;
             if (r.Target.Name == "DiscordVoiceUDP" || r.Target.Name == "DiscordMediaWS")
-                return r.HttpMs >= 0 ? (r.HttpMs + " мс") : "нет";
+            {
+                ms = r.HttpMs;
+                return r.HttpMs >= 0;
+            }
             if (r.Target.PingOnly)
-                return r.PingOk ? (r.PingMs + " мс") : "нет";
-            return r.HttpOk ? (r.HttpMs + " мс") : "нет";
+            {
+                ms = r.PingOk ? r.PingMs : -1;
+                return r.PingOk && r.PingMs >= 0;
+            }
+            ms = r.HttpOk ? r.HttpMs : -1;
+            return r.HttpOk && r.HttpMs >= 0;
+        }
+
+        void EnsurePingAnimRunning()
+        {
+            if (!IsDisposed && pingAnimTimer != null && !pingAnimTimer.Enabled)
+                pingAnimTimer.Start();
+        }
+
+        void SyncSparklineAnimatedText()
+        {
+            if (sparkline == null || sparkline.IsDisposed) return;
+
+            string dcText = null;
+            if (discordHeaderPingChannel.IsProbing || discordHeaderPingChannel.IsRolling)
+                dcText = discordHeaderPingChannel.FormatCellPing("—", "нет");
+            else if (hasPingSnapshot)
+            {
+                if (!lastDiscordOk || lastDiscordMs < 0)
+                    dcText = "нет";
+                else if (discordHeaderPingChannel.State == PingChannelState.SettledOk)
+                    dcText = discordHeaderPingChannel.FormatCellPing("—", "нет");
+                else
+                    dcText = lastDiscordMs + " мс";
+            }
+            bool dcLoss = hasPingSnapshot && (!lastDiscordOk || lastDiscordMs < 0) && !discordHeaderPingChannel.IsProbing;
+
+            string ytText = null;
+            if (youtubeHeaderPingChannel.IsProbing || youtubeHeaderPingChannel.IsRolling)
+                ytText = youtubeHeaderPingChannel.FormatCellPing("—", "нет");
+            else if (hasPingSnapshot)
+            {
+                if (!lastYouTubeOk || lastYouTubeMs < 0)
+                    ytText = "нет";
+                else if (youtubeHeaderPingChannel.State == PingChannelState.SettledOk)
+                    ytText = youtubeHeaderPingChannel.FormatCellPing("—", "нет");
+                else
+                    ytText = lastYouTubeMs + " мс";
+            }
+            bool ytLoss = hasPingSnapshot && (!lastYouTubeOk || lastYouTubeMs < 0) && !youtubeHeaderPingChannel.IsProbing;
+
+            sparkline.SetAnimatedHeaderText(dcText, dcLoss, ytText, ytLoss);
+        }
+
+        void StepPingAnimations()
+        {
+            if (IsDisposed)
+            {
+                if (pingAnimTimer != null) pingAnimTimer.Stop();
+                return;
+            }
+            if (IsWindowDragActive) return;
+
+            double now = NowAnimMs;
+            bool anyActive = false;
+
+            if (discordHeaderPingChannel.IsAnimating && discordHeaderPingChannel.Step(now))
+                anyActive = true;
+            if (youtubeHeaderPingChannel.IsAnimating && youtubeHeaderPingChannel.Step(now))
+                anyActive = true;
+
+            foreach (KeyValuePair<ListViewItem, PingRollChannel> kv in probeRowPingChannels)
+            {
+                ListViewItem it = kv.Key;
+                PingRollChannel ch = kv.Value;
+                if (!ch.IsAnimating) continue;
+                if (ch.Step(now)) anyActive = true;
+                int pingIdx = (it.ListView == lvProbeBase) ? 2 : 1;
+                if (it.ListView != null && !it.ListView.IsDisposed && it.SubItems.Count > pingIdx)
+                {
+                    string nextTxt = ch.FormatCellPing("…", "нет");
+                    if (it.SubItems[pingIdx].Text != nextTxt)
+                        it.SubItems[pingIdx].Text = nextTxt;
+                }
+            }
+
+            UpdatePingPills();
+            SyncSparklineAnimatedText();
+
+            if (!anyActive && pingAnimTimer != null)
+                pingAnimTimer.Stop();
         }
 
         void OnProbeListMouseMove(object sender, MouseEventArgs e)
@@ -797,13 +916,59 @@ namespace ZapretManager
                     }
                     BeginUi(delegate
                     {
+                        double nowLive = NowAnimMs;
                         hasPingSnapshot = true;
                         lastDiscordOk = dcOk;
                         lastDiscordMs = dcMs;
                         lastYouTubeOk = ytOk;
                         lastYouTubeMs = ytMs;
+                        discordHeaderPingChannel.SetLiveValue(dcOk && dcMs >= 0, dcMs, nowLive);
+                        youtubeHeaderPingChannel.SetLiveValue(ytOk && ytMs >= 0, ytMs, nowLive);
+                        if (probeCts == null && res != null)
+                        {
+                            foreach (ProbeResult lr in res)
+                            {
+                                if (lr == null || lr.Target == null) continue;
+                                ListView rowLv = TargetListViewFor(lr.Target);
+                                if (rowLv == null || rowLv.IsDisposed) continue;
+                                ListViewItem matched = null;
+                                foreach (ListViewItem li in rowLv.Items)
+                                {
+                                    ProbeTarget pt = li.Tag as ProbeTarget;
+                                    if (pt != null && string.Equals(pt.Name, lr.Target.Name, StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        matched = li;
+                                        break;
+                                    }
+                                }
+                                if (matched == null) continue;
+                                probeRowResults[matched] = lr;
+                                bool lGood = ProbeReachable(lr);
+                                matched.ForeColor = lGood ? Theme.Current.Success : Theme.Current.Danger;
+                                int pIdx = rowLv == lvProbeBase ? 2 : 1;
+                                if (matched.SubItems.Count > pIdx + 1)
+                                    matched.SubItems[pIdx + 1].Text = lr.Detail ?? "";
+                                long rowMs;
+                                bool hasRowMs = TryGetCombinedPingMs(lr, out rowMs);
+                                PingRollChannel rowCh;
+                                if (!probeRowPingChannels.TryGetValue(matched, out rowCh))
+                                {
+                                    rowCh = new PingRollChannel();
+                                    probeRowPingChannels[matched] = rowCh;
+                                }
+                                rowCh.SetLiveValue(hasRowMs, rowMs, nowLive);
+                                if (matched.SubItems.Count > pIdx)
+                                {
+                                    string rowTxt = rowCh.FormatCellPing("—", "нет");
+                                    if (matched.SubItems[pIdx].Text != rowTxt)
+                                        matched.SubItems[pIdx].Text = rowTxt;
+                                }
+                            }
+                        }
                         UpdatePingPills();
                         if (sparkline != null) sparkline.AddSample(dcMs, dcOk, ytMs, ytOk);
+                        SyncSparklineAnimatedText();
+                        EnsurePingAnimRunning();
                     });
                 }
                 catch { }
@@ -864,16 +1029,21 @@ namespace ZapretManager
             if (it == null) return;
 
             probeRowResults[it] = r;
-            if (targetLv == lvProbeBase)
+            double now = NowAnimMs;
+            long measuredMs;
+            bool hasMs = TryGetCombinedPingMs(r, out measuredMs);
+            PingRollChannel ch;
+            if (!probeRowPingChannels.TryGetValue(it, out ch))
             {
-                it.SubItems[2].Text = FormatCombinedPing(r);
-                it.SubItems[3].Text = r.Detail ?? "";
+                ch = new PingRollChannel();
+                probeRowPingChannels[it] = ch;
             }
-            else
-            {
-                it.SubItems[1].Text = FormatCombinedPing(r);
-                it.SubItems[2].Text = r.Detail ?? "";
-            }
+            ch.SetProbeResult(hasMs, measuredMs, now);
+            int pingIdx = (targetLv == lvProbeBase) ? 2 : 1;
+            string cellTxt = ch.FormatCellPing("—", "нет");
+            if (it.SubItems[pingIdx].Text != cellTxt)
+                it.SubItems[pingIdx].Text = cellTxt;
+            it.SubItems[pingIdx + 1].Text = r.Detail ?? "";
 
             bool good = ProbeReachable(r);
             bool partialVoice = !good
@@ -881,6 +1051,26 @@ namespace ZapretManager
                 && r.HttpMs >= 0;
             it.ForeColor = good ? Theme.Current.Success : (partialVoice ? Theme.Current.Warning : Theme.Current.Danger);
 
+            if (string.Equals(r.Target.Name, "DiscordMain", StringComparison.OrdinalIgnoreCase))
+            {
+                hasPingSnapshot = true;
+                lastDiscordOk = good;
+                lastDiscordMs = EffectivePingMs(r);
+                discordHeaderPingChannel.SetProbeResult(lastDiscordOk && lastDiscordMs >= 0, lastDiscordMs, now);
+                UpdatePingPills();
+                SyncSparklineAnimatedText();
+            }
+            else if (string.Equals(r.Target.Name, "YouTubeWeb", StringComparison.OrdinalIgnoreCase))
+            {
+                hasPingSnapshot = true;
+                lastYouTubeOk = good;
+                lastYouTubeMs = EffectivePingMs(r);
+                youtubeHeaderPingChannel.SetProbeResult(lastYouTubeOk && lastYouTubeMs >= 0, lastYouTubeMs, now);
+                UpdatePingPills();
+                SyncSparklineAnimatedText();
+            }
+
+            EnsurePingAnimRunning();
             if (targetLv == lvProbeBase)
                 UpdateBaseNetStats();
         }
@@ -896,6 +1086,19 @@ namespace ZapretManager
 
             if (all == null)
             {
+                discordHeaderPingChannel.CancelProbe(hasPingSnapshot, lastDiscordOk, lastDiscordMs);
+                youtubeHeaderPingChannel.CancelProbe(hasPingSnapshot, lastYouTubeOk, lastYouTubeMs);
+                foreach (KeyValuePair<ListViewItem, PingRollChannel> kv in probeRowPingChannels)
+                {
+                    if (!kv.Value.IsProbing) continue;
+                    kv.Value.CancelProbe();
+                    int pIdx = (kv.Key.ListView == lvProbeBase) ? 2 : 1;
+                    if (kv.Key.ListView != null && !kv.Key.ListView.IsDisposed && kv.Key.SubItems.Count > pIdx)
+                        kv.Key.SubItems[pIdx].Text = "—";
+                }
+                UpdatePingPills();
+                SyncSparklineAnimatedText();
+                StepPingAnimations();
                 lblProbeSummary.Text = "Проверка прервана";
                 UpdateBaseNetStats();
                 return;
@@ -976,8 +1179,21 @@ namespace ZapretManager
             lastDiscordMs = dcMs;
             lastYouTubeOk = ytOk || okGoogle > 0;
             lastYouTubeMs = ytMs;
+            double nowEnd = NowAnimMs;
+            discordHeaderPingChannel.SetProbeResult(lastDiscordOk && lastDiscordMs >= 0, lastDiscordMs, nowEnd);
+            youtubeHeaderPingChannel.SetProbeResult(lastYouTubeOk && lastYouTubeMs >= 0, lastYouTubeMs, nowEnd);
+            foreach (KeyValuePair<ListViewItem, PingRollChannel> kv in probeRowPingChannels)
+            {
+                if (!kv.Value.IsProbing) continue;
+                kv.Value.CancelProbe();
+                int pIdx = (kv.Key.ListView == lvProbeBase) ? 2 : 1;
+                if (kv.Key.ListView != null && !kv.Key.ListView.IsDisposed && kv.Key.SubItems.Count > pIdx)
+                    kv.Key.SubItems[pIdx].Text = "—";
+            }
             UpdatePingPills();
             if (sparkline != null) sparkline.AddSample(lastDiscordMs, lastDiscordOk, lastYouTubeMs, lastYouTubeOk);
+            SyncSparklineAnimatedText();
+            EnsurePingAnimRunning();
 
             ThemePalette p = Theme.Current;
             lblProbeSummary.Text = string.Format("Доступно: {0}/{1}   •   Discord: {2}/{3}   •   YouTube: {4}/{5}",
@@ -1045,7 +1261,19 @@ namespace ZapretManager
                     curStatus = Zapret.GetStatus();
                     if (curStatus != null && curStatus.WinwsRunning)
                     {
-                        rep = SmartWatchdog.Evaluate(snapshot);
+                        OutageSnapshot extSnap = OutageMonitor.Current;
+                        rep = SmartWatchdog.Evaluate(snapshot, extSnap);
+                        if (rep != null && (rep.Verdict == WatchdogVerdict.BypassFailureDiscord
+                            || rep.Verdict == WatchdogVerdict.BypassFailureDiscordLogs
+                            || rep.Verdict == WatchdogVerdict.BypassFailureYouTube))
+                        {
+                            try
+                            {
+                                OutageSnapshot freshSnap = OutageMonitor.RefreshIfStaleAsync(TimeSpan.FromMinutes(3), CancellationToken.None).GetAwaiter().GetResult();
+                                rep = SmartWatchdog.Evaluate(snapshot, freshSnap);
+                            }
+                            catch { }
+                        }
                         runningStrat = Zapret.CurrentStrategy(curStatus);
                     }
                 }
@@ -1055,6 +1283,7 @@ namespace ZapretManager
                 BeginUi(delegate
                 {
                     watchdogEvaluating = false;
+                    UpdateOutageUi();
                     if (IsDisposed) return;
                     if (curStatus == null || !curStatus.WinwsRunning || rep == null)
                     {
@@ -1064,6 +1293,17 @@ namespace ZapretManager
                     if (chkWatchdog == null || !chkWatchdog.Checked) return;
                     if (!Zapret.HasActiveVersion || busy || watchdogRunning) return;
 
+                    if (rep.Verdict == WatchdogVerdict.ExternalServiceOutage)
+                    {
+                        watchdogFailStreak = 0;
+                        if ((DateTime.Now - lastExternalOutageNotify).TotalMinutes >= 30)
+                        {
+                            lastExternalOutageNotify = DateTime.Now;
+                            Log.Write("Детектор падений: " + rep.Reason + " — рабочая стратегия сохранена, смена не требуется.", LogKind.Warn);
+                            Notify(rep.Reason + ". Проблема на стороне сервиса — менять стратегию обхода не нужно.", ToastKind.Warning, 9000);
+                        }
+                        return;
+                    }
                     if (rep.Verdict == WatchdogVerdict.InternetDown)
                     {
                         watchdogFailStreak = 0;
@@ -1091,7 +1331,18 @@ namespace ZapretManager
         {
             watchdogRunning = true;
             lastWatchdogNotify = DateTime.Now;
-            Log.Write("Детектор падений: " + rep.Reason + " — тихий поиск рабочей стратегии…", LogKind.Warn);
+            OutageSnapshot snap = OutageMonitor.Current;
+            bool spikeContext = false;
+            if (snap != null)
+            {
+                if (rep.Verdict == WatchdogVerdict.BypassFailureYouTube && snap.YouTube != null && snap.YouTube.IsRegionalMassSpike)
+                    spikeContext = true;
+                else if ((rep.Verdict == WatchdogVerdict.BypassFailureDiscord || rep.Verdict == WatchdogVerdict.BypassFailureDiscordLogs)
+                    && snap.Discord != null && snap.Discord.IsRegionalMassSpike)
+                    spikeContext = true;
+            }
+            string spikeSuffix = spikeContext ? " (в РФ фиксируется массовый всплеск жалоб на сервис)" : "";
+            Log.Write("Детектор падений: " + rep.Reason + spikeSuffix + " — тихий поиск рабочей стратегии…", LogKind.Warn);
 
             Task.Run(async delegate
             {

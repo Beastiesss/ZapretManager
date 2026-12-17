@@ -13,7 +13,8 @@ namespace ZapretManager
         Dark,
         Light,
         NeuralDark,
-        NeuralLight
+        NeuralLight,
+        NewYear
     }
 
     public sealed class ThemePalette
@@ -21,6 +22,7 @@ namespace ZapretManager
         public AppThemeMode Mode;
         public bool IsDark;
         public bool HasParticles;
+        public bool IsNewYear;
         public Color BgMain;
         public Color BgSidebar;
         public Color BgCard;
@@ -340,6 +342,34 @@ namespace ZapretManager
             ParticleCursor = Color.FromArgb(24, 24, 27)
         };
 
+        public static readonly ThemePalette NewYear = new ThemePalette
+        {
+            Mode = AppThemeMode.NewYear,
+            IsDark = true,
+            HasParticles = true,
+            IsNewYear = true,
+            BgMain = Color.FromArgb(17, 22, 31),
+            BgSidebar = Color.FromArgb(22, 28, 39),
+            BgCard = Color.FromArgb(28, 36, 49),
+            BgInput = Color.FromArgb(20, 26, 36),
+            BgHover = Color.FromArgb(39, 49, 66),
+            BgSelected = Color.FromArgb(46, 58, 78),
+            Border = Color.FromArgb(45, 57, 76),
+            TextPrimary = Color.FromArgb(244, 247, 252),
+            TextSecondary = Color.FromArgb(172, 184, 202),
+            TextMuted = Color.FromArgb(120, 133, 153),
+            Accent = Color.FromArgb(225, 29, 72),
+            AccentHover = Color.FromArgb(244, 63, 94),
+            AccentText = Color.White,
+            Success = Color.FromArgb(34, 197, 94),
+            Warning = Color.FromArgb(245, 158, 11),
+            Danger = Color.FromArgb(239, 68, 68),
+            LogBg = Color.FromArgb(14, 18, 26),
+            ParticlePoint = Color.FromArgb(245, 250, 255),
+            ParticleLine = Color.FromArgb(186, 230, 253),
+            ParticleCursor = Color.White
+        };
+
         public static ThemePalette Current { get; private set; } = Dark;
         public static Color? CustomAccent { get; private set; }
 
@@ -350,6 +380,7 @@ namespace ZapretManager
                 case AppThemeMode.Light: return Light;
                 case AppThemeMode.NeuralDark: return NeuralDark;
                 case AppThemeMode.NeuralLight: return NeuralLight;
+                case AppThemeMode.NewYear: return NewYear;
                 default: return Dark;
             }
         }
@@ -376,6 +407,7 @@ namespace ZapretManager
                 Mode = b.Mode,
                 IsDark = b.IsDark,
                 HasParticles = b.HasParticles,
+                IsNewYear = b.IsNewYear,
                 BgMain = b.BgMain,
                 BgSidebar = b.BgSidebar,
                 BgCard = b.BgCard,
@@ -434,6 +466,7 @@ namespace ZapretManager
             if (string.Equals(saved, "light", StringComparison.OrdinalIgnoreCase)) mode = AppThemeMode.Light;
             else if (string.Equals(saved, "neural-dark", StringComparison.OrdinalIgnoreCase)) mode = AppThemeMode.NeuralDark;
             else if (string.Equals(saved, "neural-light", StringComparison.OrdinalIgnoreCase)) mode = AppThemeMode.NeuralLight;
+            else if (string.Equals(saved, "new-year", StringComparison.OrdinalIgnoreCase)) mode = AppThemeMode.NewYear;
 
             Color parsed;
             if (TryParseHex(Settings.Get("ThemeAccent", ""), out parsed))
@@ -451,6 +484,7 @@ namespace ZapretManager
             string key = mode == AppThemeMode.Light ? "light"
                        : mode == AppThemeMode.NeuralDark ? "neural-dark"
                        : mode == AppThemeMode.NeuralLight ? "neural-light"
+                       : mode == AppThemeMode.NewYear ? "new-year"
                        : "dark";
             Settings.Set("Theme", key);
             Settings.Set("ThemeAccent", customAccent.HasValue ? ToHex(customAccent.Value) : "");
@@ -612,6 +646,14 @@ namespace ZapretManager
 
         public static void ConfigureThemedListView(ListView lv, int[] statusDotColumns = null)
         {
+            if (lv == null) return;
+            try
+            {
+                System.Reflection.PropertyInfo dp = typeof(Control).GetProperty("DoubleBuffered",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                if (dp != null) dp.SetValue(lv, true, null);
+            }
+            catch { }
             lv.OwnerDraw = true;
             int[] baseWidths = new int[lv.Columns.Count];
             for (int i = 0; i < lv.Columns.Count; i++)
@@ -1639,6 +1681,14 @@ namespace ZapretManager
                 cur = cur.Parent;
             }
             return new Point(x, y);
+        }
+    }
+
+    public sealed class BufferedListView : ListView
+    {
+        public BufferedListView()
+        {
+            DoubleBuffered = true;
         }
     }
 }
