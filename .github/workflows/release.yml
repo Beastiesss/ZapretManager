@@ -186,33 +186,88 @@ jobs:
           "PORTABLE_EXE_SHA256=$portableExeSha" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           Write-Host "Packaged $portableZipName and $lightZipName"
 
-      - name: Upload to VirusTotal (optional if VT_API_KEY secret is set)
+      - name: Upload to VirusTotal (if VT_API_KEY secret is set)
         shell: pwsh
         env:
           VT_API_KEY: ${{ secrets.VT_API_KEY }}
         run: |
-          if ([string]::IsNullOrWhiteSpace($env:VT_API_KEY)) {
-            Write-Host "VT_API_KEY secret is not configured; skipping automatic VirusTotal upload."
-            Write-Host "You can check SHA-256 or upload the archives manually before publishing the draft release."
+          $ErrorActionPreference = 'Stop'
+          $vtKey = if ($null -ne $env:VT_API_KEY) { $env:VT_API_KEY.Trim() } else { '' }
+          $targets = @(
+            @{ Path = $env:PORTABLE_ZIP_PATH; EnvFlag = 'VT_PORTABLE_ZIP_OK' },
+            @{ Path = $env:LIGHT_ZIP_PATH;    EnvFlag = 'VT_LIGHT_ZIP_OK' },
+            @{ Path = $env:PORTABLE_EXE_PATH; EnvFlag = 'VT_PORTABLE_EXE_OK' },
+            @{ Path = $env:LIGHT_EXE_PATH;    EnvFlag = 'VT_LIGHT_EXE_OK' }
+          )
+          if ([string]::IsNullOrWhiteSpace($vtKey)) {
+            Write-Warning "VT_API_KEY secret is not configured; skipping automatic VirusTotal upload."
+            foreach ($t in $targets) {
+              "$($t.EnvFlag)=false" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+            }
             return
           }
-          foreach ($f in @($env:PORTABLE_ZIP_PATH, $env:LIGHT_ZIP_PATH, $env:PORTABLE_EXE_PATH, $env:LIGHT_EXE_PATH)) {
+
+          $script:vtCallCount = 0
+          function Invoke-VtApi {
+            param(
+              [string]$Uri,
+              [string]$Method = 'Get',
+              [System.IO.FileInfo]$FileItem = $null
+            )
+            for ($attempt = 1; $attempt -le 2; $attempt++) {
+              if ($script:vtCallCount -gt 0) {
+                Write-Host "Pacing VirusTotal free-tier rate limit (16s)..."
+                Start-Sleep -Seconds 16
+              }
+              $script:vtCallCount++
+              try {
+                $headers = @{ 'x-apikey' = $vtKey }
+                if ($null -ne $FileItem) {
+                  return Invoke-RestMethod -Uri $Uri -Method Post -Headers $headers -Form @{ file = $FileItem } -TimeoutSec 300
+                }
+                else {
+                  return Invoke-RestMethod -Uri $Uri -Method $Method -Headers $headers -TimeoutSec 60
+                }
+              }
+              catch {
+                $statusCode = 0
+                if ($null -ne $_.Exception.Response) {
+                  $statusCode = [int]$_.Exception.Response.StatusCode
+                }
+                if ($statusCode -eq 401 -or $statusCode -eq 403) {
+                  throw "VirusTotal API rejected VT_API_KEY (HTTP $statusCode). Check the VT_API_KEY repository secret."
+                }
+                if ($statusCode -eq 429 -and $attempt -eq 1) {
+                  Write-Warning "VirusTotal rate limit reached (HTTP 429); waiting 65s before retry..."
+                  Start-Sleep -Seconds 65
+                  continue
+                }
+                throw
+              }
+            }
+          }
+
+          foreach ($t in $targets) {
+            $ok = 'false'
             try {
-              $item = Get-Item $f
+              $item = Get-Item -LiteralPath $t.Path
               Write-Host "Uploading $($item.Name) ($([Math]::Round($item.Length / 1MB, 2)) MB) to VirusTotal..."
               $uploadUri = 'https://www.virustotal.com/api/v3/files'
               if ($item.Length -gt 32MB) {
-                $urlResp = Invoke-RestMethod -Uri 'https://www.virustotal.com/api/v3/files/upload_url' -Method Get -Headers @{ 'x-apikey' = $env:VT_API_KEY } -TimeoutSec 30
+                $urlResp = Invoke-VtApi -Uri 'https://www.virustotal.com/api/v3/files/upload_url' -Method 'Get'
                 if (-not [string]::IsNullOrWhiteSpace($urlResp.data)) {
                   $uploadUri = $urlResp.data
                 }
               }
-              $resp = Invoke-RestMethod -Uri $uploadUri -Method Post -Headers @{ 'x-apikey' = $env:VT_API_KEY } -Form @{ file = $item } -TimeoutSec 180
+              $resp = Invoke-VtApi -Uri $uploadUri -Method 'Post' -FileItem $item
               Write-Host "VirusTotal analysis queued for $($item.Name): $($resp.data.id)"
+              $ok = 'true'
             }
             catch {
-              Write-Warning "VirusTotal upload skipped for $(Split-Path $f -Leaf): $_"
+              if ($_.Exception.Message -match 'rejected VT_API_KEY') { throw }
+              Write-Warning "VirusTotal upload failed for $(Split-Path $t.Path -Leaf): $_"
             }
+            "$($t.EnvFlag)=$ok" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           }
 
       - name: Generate release notes
@@ -244,6 +299,17 @@ jobs:
             }
           }
 
+          function Format-VtCell([string]$sha, [string]$okFlag) {
+            if ($okFlag -eq 'true') {
+              return ('[Открыть отчёт](https://www.virustotal.com/gui/file/{0})' -f $sha)
+            }
+            return 'Ожидает загрузки (`VT_API_KEY` не задан)'
+          }
+          $vtPZip = Format-VtCell $pZipSha $env:VT_PORTABLE_ZIP_OK
+          $vtPExe = Format-VtCell $pExeSha $env:VT_PORTABLE_EXE_OK
+          $vtLZip = Format-VtCell $lZipSha $env:VT_LIGHT_ZIP_OK
+          $vtLExe = Format-VtCell $lExeSha $env:VT_LIGHT_EXE_OK
+
           $lines = @(
             $whatsNewBlock
             ''
@@ -262,10 +328,10 @@ jobs:
             ''
             '| Файл | SHA-256 | VirusTotal |'
             '|---|---|---|'
-            ('| `{0}` | `{1}` | [Открыть отчёт](https://www.virustotal.com/gui/file/{1}) |' -f $pZipName, $pZipSha)
-            ('| `ZapretManager.exe` (Portable) | `{0}` | [Открыть отчёт](https://www.virustotal.com/gui/file/{0}) |' -f $pExeSha)
-            ('| `{0}` | `{1}` | [Открыть отчёт](https://www.virustotal.com/gui/file/{1}) |' -f $lZipName, $lZipSha)
-            ('| `ZapretManager.exe` (Light) | `{0}` | [Открыть отчёт](https://www.virustotal.com/gui/file/{0}) |' -f $lExeSha)
+            ('| `{0}` | `{1}` | {2} |' -f $pZipName, $pZipSha, $vtPZip)
+            ('| `ZapretManager.exe` (Portable) | `{0}` | {1} |' -f $pExeSha, $vtPExe)
+            ('| `{0}` | `{1}` | {2} |' -f $lZipName, $lZipSha, $vtLZip)
+            ('| `ZapretManager.exe` (Light) | `{0}` | {1} |' -f $lExeSha, $vtLExe)
             ''
             '---'
             ''
