@@ -35,6 +35,7 @@ namespace ZapretManager.Tests
             Run("PresetManager persists, sorts, and formats bypass presets accurately", TestPresetManagerPersistenceAndFormatting);
             Run("OnboardingEngine prefetch alternates disjoint port blocks cleanly", TestOnboardingPrefetchAlternatingSlots);
             Run("SmartWatchdog ignores stale logs and normal hangups while catching fresh voice failures", TestWatchdogLogTimestampAndFalsePositiveFiltering);
+            Run("AppIcons dynamically tints brand shield and tray/app icons from accent color", TestDynamicAccentAppIcons);
 
             Console.WriteLine();
             Console.WriteLine(string.Format("TOTAL: {0} passed, {1} failed", passed, failed));
@@ -381,11 +382,33 @@ namespace ZapretManager.Tests
             AssertTrue(formatted.Contains("• Item 2"), "Converts asterisk bullet to dot bullet");
 
             AssertTrue(WhatsNewDialog.BuiltInReleaseNotes.Contains("Что нового в " + SelfUpdater.CurrentVersion), "BuiltInReleaseNotes contains heading");
-            AssertTrue(WhatsNewDialog.BuiltInReleaseNotes.Contains("Portable"), "BuiltInReleaseNotes mentions Portable");
+            AssertTrue(WhatsNewDialog.BuiltInReleaseNotes.Contains("акцент"), "BuiltInReleaseNotes mentions accent icon");
             string formattedBuiltIn = UpdateDropdownPopup.FormatReleaseNotes(WhatsNewDialog.BuiltInReleaseNotes);
             AssertTrue(formattedBuiltIn.Contains("• "), "BuiltInReleaseNotes formats bullets");
             AssertTrue(!formattedBuiltIn.Contains("##"), "BuiltInReleaseNotes strips ##");
             AssertTrue(!formattedBuiltIn.Contains("---"), "BuiltInReleaseNotes strips ---");
+
+            string fullGithubBody =
+                "## Что нового в 2.5.0\r\n" +
+                "---\r\n" +
+                "- **Иконка в цвет вашего акцента.** Обновлена.\r\n" +
+                "- **Обновлённый внешний вид.** Улучшен.\r\n" +
+                "\r\n---\r\n\r\n" +
+                "## Какой архив скачать\r\n\r\n" +
+                "- **`ZapretManager-v2.5.0-portable-win-x64.zip`** — автономная.\r\n\r\n" +
+                "---\r\n\r\n" +
+                "## Проверка целостности и открытая сборка\r\n\r\n" +
+                "| Файл | SHA-256 | VirusTotal |\r\n|---|---|---|\r\n" +
+                "| `app.zip` | `abcd` | [Открыть отчёт](https://www.virustotal.com/gui/file/abcd) |\r\n\r\n" +
+                "---\r\n\r\n" +
+                "## Важно перед запуском\r\n\r\n- SmartScreen.";
+            string strippedNotes = UpdateDropdownPopup.FormatReleaseNotes(fullGithubBody);
+            AssertTrue(strippedNotes.Contains("• Иконка в цвет вашего акцента."), "Keeps changelog bullets");
+            AssertTrue(!strippedNotes.Contains("Какой архив скачать"), "Strips download archive section");
+            AssertTrue(!strippedNotes.Contains("Проверка целостности"), "Strips integrity section");
+            AssertTrue(!strippedNotes.Contains("SHA-256"), "Strips SHA-256 table");
+            AssertTrue(!strippedNotes.Contains("VirusTotal"), "Strips VirusTotal column");
+            AssertTrue(!strippedNotes.Contains("Важно перед запуском"), "Strips launch warning footer");
 
             GitHubReleaseInfo parsed = SelfUpdater.ParseReleaseJson("{\"tag_name\":\"v2.3.0\",\"body\":\"## Test\\r\\n---\\r\\n- Hello\"}");
             AssertEqual("2.3.0", parsed.CleanVersion, "ParseReleaseJson extracts CleanVersion");
@@ -819,6 +842,34 @@ namespace ZapretManager.Tests
                 "[2026-12-08 13:57:30.000] [error] ERR_CONNECTION_RESET while connecting\n";
             AssertEqual("ERR_CONNECTION_RESET", SmartWatchdog.FindRecentDiscordErrorInLogText(freshErrorLog, now, TimeSpan.FromMinutes(10)),
                 "Fresh ERR_CONNECTION_RESET inside window must be detected");
+        }
+
+        static void TestDynamicAccentAppIcons()
+        {
+            System.Drawing.Color orange = System.Drawing.Color.FromArgb(249, 115, 22);
+            System.Drawing.Color green = System.Drawing.Color.FromArgb(34, 197, 94);
+            System.Drawing.Color blue = System.Drawing.Color.FromArgb(14, 165, 233);
+
+            int sx = (int)(64 * 0.76f);
+            int sy = (int)(64 * 0.45f);
+
+            using (System.Drawing.Bitmap bmpOrange = AppIcons.GetBrandBitmap(64, null, orange))
+            using (System.Drawing.Bitmap bmpGreen = AppIcons.GetBrandBitmap(64, null, green))
+            using (System.Drawing.Bitmap bmpBlue = AppIcons.GetBrandBitmap(64, null, blue))
+            {
+                System.Drawing.Color pxO = bmpOrange.GetPixel(sx, sy);
+                System.Drawing.Color pxG = bmpGreen.GetPixel(sx, sy);
+                System.Drawing.Color pxB = bmpBlue.GetPixel(sx, sy);
+
+                AssertTrue(pxO.R > pxO.B + 80, "Orange accent tints shield red-dominant");
+                AssertTrue(pxG.G > pxG.R + 40 && pxG.G > pxG.B + 40, "Green accent tints shield green-dominant");
+                AssertTrue(pxB.B > pxB.R + 80, "Blue accent tints shield blue-dominant");
+            }
+
+            System.Drawing.Icon appIco = AppIcons.GetAppIcon(orange);
+            System.Drawing.Icon trayIco = AppIcons.GetTrayIcon(TrayIconState.Stopped, orange);
+            AssertTrue(appIco != null && appIco.Width > 0, "Dynamic AppIcon created");
+            AssertTrue(trayIco != null && trayIco.Width > 0, "Dynamic TrayIcon created");
         }
     }
 }

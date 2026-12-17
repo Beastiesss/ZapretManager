@@ -74,10 +74,10 @@ namespace ZapretManager
             btnRow.Controls.Add(btnVerAddFolder);
             topCard.Controls.Add(btnRow);
 
-            pbUpdate = new ProgressBar
+            pbUpdate = new ThemedProgressBar
             {
-                Location = new Point(14, 114),
-                Size = new Size(240, 14),
+                Location = new Point(14, 115),
+                Size = new Size(240, 12),
                 Visible = false
             };
             lblUpdateStatus = RegisterSecondary(new Label
@@ -91,7 +91,19 @@ namespace ZapretManager
             topCard.Controls.Add(pbUpdate);
             topCard.Controls.Add(lblUpdateStatus);
 
-            Panel listWrap = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 12, 0, 10) };
+            Panel spacerVer = new Panel { Dock = DockStyle.Top, Height = 12, BackColor = Color.Transparent };
+            Panel bottomCard = RegisterCard(Theme.CreateCard(14));
+            bottomCard.Dock = DockStyle.Fill;
+
+            Label lblVerListHead = RegisterPrimary(new Label
+            {
+                Text = "Установленные сборки",
+                Font = new Font("Segoe UI Semibold", 10f),
+                Dock = DockStyle.Top,
+                Height = 26
+            });
+
+            Panel listWrap = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 4, 0, 8), BackColor = Color.Transparent };
             lvVersions = new ListView
             {
                 Dock = DockStyle.Fill,
@@ -113,8 +125,9 @@ namespace ZapretManager
             FlowLayoutPanel foot = new FlowLayoutPanel
             {
                 Dock = DockStyle.Bottom,
-                Height = 44,
-                Padding = new Padding(0, 4, 0, 0)
+                Height = 40,
+                Padding = new Padding(0, 6, 0, 0),
+                BackColor = Theme.Current.BgCard
             };
             btnVerActivate = RegisterButton(Theme.CreateButton("Сделать активной", primary: true));
             btnVerActivate.Width = 160;
@@ -144,8 +157,13 @@ namespace ZapretManager
             foot.Controls.Add(btnVerDelete);
             foot.Controls.Add(btnVerRefresh);
 
-            page.Controls.Add(listWrap);
-            page.Controls.Add(foot);
+            bottomCard.Controls.Add(listWrap);
+            bottomCard.Controls.Add(lblVerListHead);
+            bottomCard.Controls.Add(foot);
+            bottomCard.Resize += delegate { foot.BackColor = Theme.Current.BgCard; };
+
+            page.Controls.Add(bottomCard);
+            page.Controls.Add(spacerVer);
             page.Controls.Add(topCard);
             return page;
         }

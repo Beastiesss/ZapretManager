@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Text;
 using System.Threading;
@@ -160,7 +161,7 @@ namespace ZapretManager
             btnSvcHosts.Margin = new Padding(0, 0, 8, 6);
             btnSvcHosts.Click += delegate { RunTask(Zapret.UpdateHosts, "Обновление hosts"); };
 
-            btnSvcRestartDiscord = RegisterButton(Theme.CreateButton("Перезапустить Discord", primary: true));
+            btnSvcRestartDiscord = RegisterButton(Theme.CreateButton("Перезапустить Discord"));
             btnSvcRestartDiscord.Width = 172;
             btnSvcRestartDiscord.Margin = new Padding(0, 0, 8, 6);
             btnSvcRestartDiscord.Click += delegate { RunTask(ProfileManager.RestartDiscord, "Перезапуск Discord"); };
@@ -322,20 +323,39 @@ namespace ZapretManager
                             };
                             chip.Paint += delegate(object s, PaintEventArgs e)
                             {
+                                Graphics g = e.Graphics;
+                                ThemePalette cur = Theme.Current;
+                                using (SolidBrush clr = new SolidBrush(cur.BgCard))
+                                    g.FillRectangle(clr, chip.ClientRectangle);
+
                                 bool sel = selectedConflictKeys.Contains(itemKey);
                                 Color borderCol = conflictsIgnoredThisSession
-                                    ? p.Border
-                                    : (sel ? p.Warning : p.Border);
-                                using (Pen pen = new Pen(borderCol, 1f))
-                                    e.Graphics.DrawRectangle(pen, 0, 0, chip.Width - 1, chip.Height - 1);
+                                    ? cur.Border
+                                    : (sel ? cur.Warning : cur.Border);
+                                SmoothingMode prevSmooth = g.SmoothingMode;
+                                PixelOffsetMode prevOffset = g.PixelOffsetMode;
+                                g.SmoothingMode = SmoothingMode.AntiAlias;
+                                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                                RectangleF rect = new RectangleF(0.5f, 0.5f, chip.Width - 1f, chip.Height - 1f);
+                                float rad = Math.Min(S(6), Math.Min(rect.Width, rect.Height) / 2f);
+                                using (GraphicsPath gp = Theme.CreateRoundedPath(rect, rad))
+                                {
+                                    using (SolidBrush br = new SolidBrush(cur.BgInput))
+                                        g.FillPath(br, gp);
+                                    using (Pen pen = new Pen(borderCol, 1f))
+                                        g.DrawPath(pen, gp);
+                                }
+                                g.SmoothingMode = prevSmooth;
+                                g.PixelOffsetMode = prevOffset;
                             };
 
-                            CheckBox chk = new CheckBox
+                            ThemedCheckBox chk = new ThemedCheckBox
                             {
+                                AutoSize = false,
                                 Location = new Point(8, 7),
                                 Size = new Size(16, 16),
                                 Checked = isSelected,
-                                BackColor = Color.Transparent,
+                                BackColor = p.BgInput,
                                 Cursor = Cursors.Hand
                             };
 

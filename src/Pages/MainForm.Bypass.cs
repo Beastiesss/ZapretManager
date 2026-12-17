@@ -265,9 +265,9 @@ namespace ZapretManager
                 Location = new Point(200, 5)
             };
             gameCard.Controls.Add(badgeGame);
-            chkGameAll = RegisterCheck(new CheckBox { Text = "TCP + UDP", Location = new Point(12, 28), AutoSize = true });
-            chkGameTcp = RegisterCheck(new CheckBox { Text = "TCP", Location = new Point(110, 28), AutoSize = true });
-            chkGameUdp = RegisterCheck(new CheckBox { Text = "UDP", Location = new Point(170, 28), AutoSize = true });
+            chkGameAll = RegisterCheck(new ThemedCheckBox { AutoSize = false, Text = "TCP + UDP", Location = new Point(12, 28), Size = new Size(92, 22) });
+            chkGameTcp = RegisterCheck(new ThemedCheckBox { AutoSize = false, Text = "TCP", Location = new Point(116, 28), Size = new Size(54, 22) });
+            chkGameUdp = RegisterCheck(new ThemedCheckBox { AutoSize = false, Text = "UDP", Location = new Point(182, 28), Size = new Size(56, 22) });
             bool syncingGameChecks = false;
             chkGameAll.CheckedChanged += delegate
             {
@@ -321,20 +321,40 @@ namespace ZapretManager
             gameCard.Paint += delegate(object s, PaintEventArgs e)
             {
                 ThemePalette cur = Theme.Current;
+                Graphics g = e.Graphics;
+                SmoothingMode prevSmooth = g.SmoothingMode;
+                PixelOffsetMode prevOffset = g.PixelOffsetMode;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                float rad = S(5);
                 foreach (TextBox tb in new[] { txtTcp, txtUdp })
                 {
                     if (tb == null || tb.IsDisposed) continue;
                     Rectangle box = tb.Bounds;
-                    box.Inflate(S(4), S(2));
-                    using (SolidBrush br = new SolidBrush(cur.BgInput))
-                        e.Graphics.FillRectangle(br, box);
-                    using (Pen pen = new Pen(cur.Border, 1f))
-                        e.Graphics.DrawRectangle(pen, box);
+                    box.Inflate(S(5), S(2));
+                    RectangleF rf = new RectangleF(box.X + 0.5f, box.Y + 0.5f, box.Width - 1f, box.Height - 1f);
+                    using (GraphicsPath gp = Theme.CreateRoundedPath(rf, Math.Min(rad, Math.Min(rf.Width, rf.Height) / 2f)))
+                    {
+                        using (SolidBrush br = new SolidBrush(cur.BgInput))
+                            g.FillPath(br, gp);
+                        using (Pen pen = new Pen(Theme.SecondaryButtonBorder(cur), 1f))
+                            g.DrawPath(pen, gp);
+                    }
                 }
+                g.SmoothingMode = prevSmooth;
+                g.PixelOffsetMode = prevOffset;
             };
             gameCard.Resize += delegate
             {
                 badgeGame.Location = new Point(lblGameTitle.Right + S(8), Math.Max(0, lblGameTitle.Top - S(1)));
+                if (chkGameAll != null && chkGameTcp != null && chkGameUdp != null)
+                {
+                    int cy = S(28);
+                    int ch = S(22);
+                    chkGameAll.Bounds = new Rectangle(S(12), cy, S(94), ch);
+                    chkGameTcp.Bounds = new Rectangle(chkGameAll.Right + S(10), cy, S(54), ch);
+                    chkGameUdp.Bounds = new Rectangle(chkGameTcp.Right + S(10), cy, S(58), ch);
+                }
                 int minBtnX = Math.Max(S(314), txtUdp.Right + S(12));
                 int btnX = Math.Max(minBtnX, gameCard.ClientSize.Width - btnGameApply.Width - S(14));
                 btnGameApply.Location = new Point(btnX, S(26));
@@ -370,7 +390,7 @@ namespace ZapretManager
             btnIpsetReset.Size = new Size(106, 26);
             btnIpsetReset.Click += delegate { ResetIpset(); };
             ipsetCard.Controls.Add(btnIpsetReset);
-            btnIpsetUpdate = RegisterButton(Theme.CreateButton("Обновить IPSet с GitHub", primary: true));
+            btnIpsetUpdate = RegisterButton(Theme.CreateButton("Обновить IPSet с GitHub"));
             btnIpsetUpdate.Location = new Point(12, 56);
             btnIpsetUpdate.Size = new Size(200, 26);
             btnIpsetUpdate.Click += delegate { RunTask(Zapret.UpdateIpset, "Обновление IPSet"); };
@@ -624,11 +644,18 @@ namespace ZapretManager
             Color bg = isOpen ? p.BgSelected : (presetTriggerHovered ? p.BgHover : p.BgInput);
             Color bd = isOpen || presetTriggerHovered ? p.Accent : p.Border;
 
-            Rectangle box = new Rectangle(0, 0, w - 1, h - 1);
-            using (SolidBrush br = new SolidBrush(bg))
-                g.FillRectangle(br, box);
-            using (Pen pen = new Pen(bd, 1f))
-                g.DrawRectangle(pen, box);
+            PixelOffsetMode prevOffset = g.PixelOffsetMode;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            RectangleF box = new RectangleF(0.5f, 0.5f, w - 1f, h - 1f);
+            float rad = Math.Min(S(6), Math.Min(box.Width, box.Height) / 2f);
+            using (GraphicsPath gp = Theme.CreateRoundedPath(box, rad))
+            {
+                using (SolidBrush br = new SolidBrush(bg))
+                    g.FillPath(br, gp);
+                using (Pen pen = new Pen(bd, 1f))
+                    g.DrawPath(pen, gp);
+            }
+            g.PixelOffsetMode = prevOffset;
 
             BypassPreset shown = GetDisplayPreset();
             string activeId = PresetManager.GetActivePresetId();

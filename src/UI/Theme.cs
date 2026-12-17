@@ -87,6 +87,35 @@ namespace ZapretManager
             return (int)Math.Round(logicalPx * (dpi / 96f));
         }
 
+        public static Color ResolveParentBg(Control c, Color fallback)
+        {
+            Control cur = c != null ? c.Parent : null;
+            while (cur != null)
+            {
+                if (cur.BackColor != Color.Empty && cur.BackColor != Color.Transparent && cur.BackColor.A == 255)
+                    return cur.BackColor;
+                cur = cur.Parent;
+            }
+            return fallback;
+        }
+
+        public static GraphicsPath CreateRoundedPath(RectangleF r, float radius)
+        {
+            GraphicsPath gp = new GraphicsPath();
+            float d = Math.Min(radius * 2f, Math.Min(r.Width, r.Height));
+            if (d <= 0.5f)
+            {
+                gp.AddRectangle(r);
+                return gp;
+            }
+            gp.AddArc(r.X, r.Y, d, d, 180, 90);
+            gp.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            gp.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            gp.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            gp.CloseFigure();
+            return gp;
+        }
+
         public static Bitmap CaptureBlurredClientBackdrop(Form owner)
         {
             if (owner == null || owner.IsDisposed || !owner.IsHandleCreated) return null;
@@ -866,7 +895,7 @@ namespace ZapretManager
                 hoverT = 0f;
             }
 
-            Color parentBg = Parent != null ? Parent.BackColor : p.BgMain;
+            Color parentBg = Theme.ResolveParentBg(this, p.BgMain);
             using (SolidBrush clear = new SolidBrush(parentBg))
                 g.FillRectangle(clear, ClientRectangle);
 
@@ -1195,7 +1224,7 @@ namespace ZapretManager
             using (Graphics g = Graphics.FromImage(bmp))
             {
                 ThemePalette p = Theme.Current;
-                Color parentBg = Parent != null ? Parent.BackColor : p.BgCard;
+                Color parentBg = Theme.ResolveParentBg(this, p.BgCard);
                 g.Clear(parentBg);
 
                 if (hovered && !IsPointerInside()) hovered = false;
@@ -1287,6 +1316,7 @@ namespace ZapretManager
         public ParticleField Particles { get; set; }
         public Form ParticleRootForm { get; set; }
         public float ParticleOpacity { get; set; } = 0.30f;
+        public int CornerRadius { get; set; } = 8;
 
         public CardPanel()
         {
@@ -1297,19 +1327,281 @@ namespace ZapretManager
 
         protected override void OnPaintBackground(PaintEventArgs e)
         {
-            base.OnPaintBackground(e);
-            if (Particles != null && Particles.Enabled && ParticleRootForm != null)
+            Color parentBg = Theme.ResolveParentBg(this, Theme.Current.BgMain);
+            using (SolidBrush clr = new SolidBrush(parentBg))
+                e.Graphics.FillRectangle(clr, ClientRectangle);
+
+            if (Width <= 2 || Height <= 2) return;
+
+            Graphics g = e.Graphics;
+            SmoothingMode prevSmooth = g.SmoothingMode;
+            PixelOffsetMode prevOffset = g.PixelOffsetMode;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+
+            RectangleF rect = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
+            float rad = Math.Min(Theme.Scale(this, CornerRadius), Math.Min(rect.Width, rect.Height) / 2f);
+            using (GraphicsPath gp = Theme.CreateRoundedPath(rect, rad))
             {
-                Point off = ParticleHostPanel.GetOffsetInForm(this, ParticleRootForm);
-                Particles.Draw(e.Graphics, off.X, off.Y, ParticleOpacity);
+                using (SolidBrush fill = new SolidBrush(BackColor))
+                    g.FillPath(fill, gp);
+
+                if (Particles != null && Particles.Enabled && ParticleRootForm != null)
+                {
+                    GraphicsState st = g.Save();
+                    g.SetClip(gp, CombineMode.Intersect);
+                    Point off = ParticleHostPanel.GetOffsetInForm(this, ParticleRootForm);
+                    Particles.Draw(g, off.X, off.Y, ParticleOpacity);
+                    g.Restore(st);
+                }
             }
+
+            g.SmoothingMode = prevSmooth;
+            g.PixelOffsetMode = prevOffset;
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
+            if (Width <= 2 || Height <= 2) return;
+
+            Graphics g = e.Graphics;
+            SmoothingMode prevSmooth = g.SmoothingMode;
+            PixelOffsetMode prevOffset = g.PixelOffsetMode;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+
+            RectangleF rect = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
+            float rad = Math.Min(Theme.Scale(this, CornerRadius), Math.Min(rect.Width, rect.Height) / 2f);
+            using (GraphicsPath gp = Theme.CreateRoundedPath(rect, rad))
             using (Pen pen = new Pen(Theme.Current.Border, 1f))
-                e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+                g.DrawPath(pen, gp);
+
+            g.SmoothingMode = prevSmooth;
+            g.PixelOffsetMode = prevOffset;
+        }
+    }
+
+    public sealed class ThemedCheckBox : CheckBox
+    {
+        bool hovered;
+
+        public ThemedCheckBox()
+        {
+            DoubleBuffered = true;
+            Cursor = Cursors.Hand;
+            SetStyle(ControlStyles.UserPaint
+                | ControlStyles.AllPaintingInWmPaint
+                | ControlStyles.OptimizedDoubleBuffer
+                | ControlStyles.ResizeRedraw, true);
+
+            MouseEnter += delegate { hovered = true; Invalidate(); };
+            MouseLeave += delegate { hovered = false; Invalidate(); };
+            LostFocus += delegate { if (!IsPointerInside()) { hovered = false; Invalidate(); } };
+            VisibleChanged += delegate { if (!Visible) hovered = false; else Invalidate(); };
+            EnabledChanged += delegate { if (!Enabled) hovered = false; Invalidate(); };
+        }
+
+        protected override bool ShowFocusCues { get { return false; } }
+
+        bool IsPointerInside()
+        {
+            if (IsDisposed || !IsHandleCreated || !Visible || !Enabled) return false;
+            return ClientRectangle.Contains(PointToClient(Control.MousePosition));
+        }
+
+        public override Size GetPreferredSize(Size proposedSize)
+        {
+            int box = Theme.Scale(this, 16);
+            if (string.IsNullOrEmpty(Text))
+                return new Size(box + Theme.Scale(this, 2), box + Theme.Scale(this, 2));
+            Size tSz = TextRenderer.MeasureText(Text, Font, Size.Empty, TextFormatFlags.NoPadding);
+            return new Size(
+                box + Theme.Scale(this, 7) + tSz.Width + Theme.Scale(this, 4),
+                Math.Max(Theme.Scale(this, 20), tSz.Height + Theme.Scale(this, 4)));
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs pevent) { }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            ThemePalette p = Theme.Current;
+            Graphics g = e.Graphics;
+            Color parentBg = Theme.ResolveParentBg(this, p.BgCard);
+            using (SolidBrush clr = new SolidBrush(parentBg))
+                g.FillRectangle(clr, ClientRectangle);
+
+            if (hovered && !IsPointerInside())
+                hovered = false;
+
+            int boxSz = Math.Max(12, Math.Min(Math.Min(Width, Height), Theme.Scale(this, 16)));
+            bool hasText = !string.IsNullOrEmpty(Text);
+            int boxX = hasText ? 0 : Math.Max(0, (Width - boxSz) / 2);
+            int boxY = Math.Max(0, (Height - boxSz) / 2);
+            RectangleF boxRect = new RectangleF(boxX + 0.5f, boxY + 0.5f, boxSz - 1f, boxSz - 1f);
+            float rad = Math.Min(Theme.Scale(this, 4), boxSz / 3f);
+
+            Color fill;
+            Color border;
+            if (!Enabled)
+            {
+                fill = Theme.DisabledButtonFill(p);
+                border = Theme.DisabledButtonBorder(p);
+            }
+            else if (Checked)
+            {
+                fill = hovered ? p.AccentHover : p.Accent;
+                border = fill;
+            }
+            else
+            {
+                fill = hovered ? p.BgHover : p.BgInput;
+                border = hovered ? p.Accent : Theme.SecondaryButtonBorder(p);
+            }
+
+            SmoothingMode prevSmooth = g.SmoothingMode;
+            PixelOffsetMode prevOffset = g.PixelOffsetMode;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+
+            using (GraphicsPath gp = Theme.CreateRoundedPath(boxRect, rad))
+            {
+                using (SolidBrush br = new SolidBrush(fill))
+                    g.FillPath(br, gp);
+                using (Pen pen = new Pen(border, 1f))
+                    g.DrawPath(pen, gp);
+            }
+
+            if (Checked)
+            {
+                Color checkCol = Enabled ? p.AccentText : p.TextMuted;
+                float strokeW = Math.Max(1.6f, 1.8f * Theme.GetDpiFactor(this));
+                using (Pen cp = new Pen(checkCol, strokeW)
+                {
+                    StartCap = LineCap.Round,
+                    EndCap = LineCap.Round,
+                    LineJoin = LineJoin.Round
+                })
+                {
+                    g.DrawLines(cp, new[]
+                    {
+                        new PointF(boxX + boxSz * 0.23f, boxY + boxSz * 0.52f),
+                        new PointF(boxX + boxSz * 0.43f, boxY + boxSz * 0.72f),
+                        new PointF(boxX + boxSz * 0.78f, boxY + boxSz * 0.29f)
+                    });
+                }
+            }
+
+            g.SmoothingMode = prevSmooth;
+            g.PixelOffsetMode = prevOffset;
+
+            if (hasText)
+            {
+                int textX = boxX + boxSz + Theme.Scale(this, 7);
+                Rectangle tr = new Rectangle(textX, 0, Math.Max(4, Width - textX), Height);
+                TextRenderer.DrawText(g, Text, Font, tr, Enabled ? p.TextPrimary : p.TextMuted,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+            }
+        }
+    }
+
+    public sealed class ThemedProgressBar : Control
+    {
+        int min = 0;
+        int max = 100;
+        int val = 0;
+
+        public ThemedProgressBar()
+        {
+            DoubleBuffered = true;
+            ResizeRedraw = true;
+            SetStyle(ControlStyles.UserPaint
+                | ControlStyles.AllPaintingInWmPaint
+                | ControlStyles.OptimizedDoubleBuffer
+                | ControlStyles.ResizeRedraw, true);
+        }
+
+        public int Minimum
+        {
+            get { return min; }
+            set
+            {
+                min = value;
+                if (max < min) max = min;
+                if (val < min) val = min;
+                Invalidate();
+            }
+        }
+
+        public int Maximum
+        {
+            get { return max; }
+            set
+            {
+                max = Math.Max(min, value);
+                if (val > max) val = max;
+                Invalidate();
+            }
+        }
+
+        public int Value
+        {
+            get { return val; }
+            set
+            {
+                int clamped = Math.Max(min, Math.Min(max, value));
+                if (val != clamped)
+                {
+                    val = clamped;
+                    Invalidate();
+                }
+            }
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs pevent) { }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            ThemePalette p = Theme.Current;
+            Graphics g = e.Graphics;
+            Color parentBg = Theme.ResolveParentBg(this, p.BgCard);
+            using (SolidBrush clr = new SolidBrush(parentBg))
+                g.FillRectangle(clr, ClientRectangle);
+
+            if (Width <= 4 || Height <= 4) return;
+
+            SmoothingMode prevSmooth = g.SmoothingMode;
+            PixelOffsetMode prevOffset = g.PixelOffsetMode;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+
+            RectangleF track = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
+            float rad = Math.Min(Theme.Scale(this, 5), Math.Min(track.Width, track.Height) / 2f);
+            using (GraphicsPath gp = Theme.CreateRoundedPath(track, rad))
+            {
+                using (SolidBrush bg = new SolidBrush(p.BgInput))
+                    g.FillPath(bg, gp);
+
+                if (max > min && val > min)
+                {
+                    float t = (float)(val - min) / (max - min);
+                    float fillW = Math.Max(track.Height, track.Width * t);
+                    fillW = Math.Min(track.Width, fillW);
+                    RectangleF fillRect = new RectangleF(track.X, track.Y, fillW, track.Height);
+                    GraphicsState gs = g.Save();
+                    g.SetClip(gp, CombineMode.Intersect);
+                    using (GraphicsPath fp = Theme.CreateRoundedPath(fillRect, Math.Min(rad, fillW / 2f)))
+                    using (SolidBrush ab = new SolidBrush(p.Accent))
+                        g.FillPath(ab, fp);
+                    g.Restore(gs);
+                }
+
+                using (Pen pen = new Pen(p.Border, 1f))
+                    g.DrawPath(pen, gp);
+            }
+
+            g.SmoothingMode = prevSmooth;
+            g.PixelOffsetMode = prevOffset;
         }
     }
 

@@ -362,24 +362,15 @@ namespace ZapretManager
                 Visible = false
             };
 
+            Rectangle activeDirFrameRect = new Rectangle(14, 60, 500, 28);
             cardActiveDir.Controls.Add(txtSettingsActiveDir);
             cardActiveDir.Controls.Add(btnActiveDirChange);
             cardActiveDir.Controls.Add(btnActiveDirOpen);
             cardActiveDir.Controls.Add(lblSettingsActiveDirWarn);
-            cardActiveDir.Paint += delegate(object s, PaintEventArgs e)
-            {
-                if (txtSettingsActiveDir == null || txtSettingsActiveDir.IsDisposed) return;
-                Rectangle box = txtSettingsActiveDir.Bounds;
-                box.Inflate(S(5), S(4));
-                ThemePalette p = Theme.Current;
-                using (SolidBrush br = new SolidBrush(p.BgInput))
-                    e.Graphics.FillRectangle(br, box);
-                using (Pen pen = new Pen(p.Border, 1f))
-                    e.Graphics.DrawRectangle(pen, box);
-            };
-            cardActiveDir.Resize += delegate
+            Action layoutActiveDir = delegate
             {
                 int cw = cardActiveDir.ClientSize.Width;
+                if (cw <= 40) cw = 768;
                 int padR = S(14);
                 int padL = S(14);
                 int gap = S(8);
@@ -397,18 +388,41 @@ namespace ZapretManager
                     btnActiveDirChange.Size = new Size(btnChgW, btnH);
                     btnActiveDirChange.Location = new Point(Math.Max(padL + S(140), btnActiveDirOpen.Left - gap - btnChgW), rowY);
                 }
-                if (txtSettingsActiveDir != null && !txtSettingsActiveDir.IsDisposed && btnActiveDirChange != null)
+                int frameW = btnActiveDirChange != null ? Math.Max(S(140), btnActiveDirChange.Left - padL - gap) : S(400);
+                activeDirFrameRect = new Rectangle(padL, rowY, frameW, btnH);
+                if (txtSettingsActiveDir != null && !txtSettingsActiveDir.IsDisposed)
                 {
-                    int boxH = S(20);
+                    int boxH = Math.Min(btnH - S(4), Math.Max(S(14), txtSettingsActiveDir.PreferredHeight));
                     int boxY = rowY + Math.Max(0, (btnH - boxH) / 2);
-                    txtSettingsActiveDir.Height = boxH;
-                    txtSettingsActiveDir.Location = new Point(padL + S(5), boxY);
-                    txtSettingsActiveDir.Width = Math.Max(S(130), btnActiveDirChange.Left - padL - gap - S(10));
+                    txtSettingsActiveDir.Bounds = new Rectangle(padL + S(10), boxY, Math.Max(S(120), frameW - S(20)), boxH);
                 }
                 if (lblSettingsActiveDirWarn != null && !lblSettingsActiveDirWarn.IsDisposed)
                     lblSettingsActiveDirWarn.Width = Math.Max(S(180), cw - padL - padR);
                 cardActiveDir.Invalidate();
             };
+            cardActiveDir.Paint += delegate(object s, PaintEventArgs e)
+            {
+                if (activeDirFrameRect.Width <= 4 || activeDirFrameRect.Height <= 4) return;
+                ThemePalette p = Theme.Current;
+                Graphics g = e.Graphics;
+                SmoothingMode prevSmooth = g.SmoothingMode;
+                PixelOffsetMode prevOffset = g.PixelOffsetMode;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                RectangleF rf = new RectangleF(activeDirFrameRect.X + 0.5f, activeDirFrameRect.Y + 0.5f, activeDirFrameRect.Width - 1f, activeDirFrameRect.Height - 1f);
+                float rad = Math.Min(S(6), Math.Min(rf.Width, rf.Height) / 2f);
+                using (GraphicsPath gp = Theme.CreateRoundedPath(rf, rad))
+                {
+                    using (SolidBrush br = new SolidBrush(p.BgInput))
+                        g.FillPath(br, gp);
+                    using (Pen pen = new Pen(Theme.SecondaryButtonBorder(p), 1f))
+                        g.DrawPath(pen, gp);
+                }
+                g.SmoothingMode = prevSmooth;
+                g.PixelOffsetMode = prevOffset;
+            };
+            cardActiveDir.Resize += delegate { layoutActiveDir(); };
+            layoutActiveDir();
 
             Panel spacer3 = new Panel { Dock = DockStyle.Top, Height = 12 };
             Panel cardWizard = RegisterCard(Theme.CreateCard(14));
@@ -518,10 +532,14 @@ namespace ZapretManager
             if (string.IsNullOrWhiteSpace(lastRunAt))
             {
                 string curStrat = Settings.Get("LastStrategy", "");
-                lblWizardLastRun.Text = "Последняя настройка: ещё не выполнялась";
+                int presetCnt = PresetManager.GetAll().Count;
+                bool completed = Settings.GetBool("OnboardingV2Completed", false) || presetCnt > 0;
+                lblWizardLastRun.Text = completed
+                    ? (presetCnt > 0 ? "Статус настройки: выполнена (пресеты готовы)" : "Статус настройки: базовая настройка выполнена")
+                    : "Последняя настройка: ещё не выполнялась";
                 lblWizardVersion.Text = "Активная версия Zapret: " + (Zapret.HasActiveVersion ? Zapret.LocalVersion : "не установлена");
                 lblWizardStrategy.Text = "Текущая стратегия: " + (!string.IsNullOrEmpty(curStrat) ? curStrat : "—");
-                lblWizardParams.Text = "Сохранённых пресетов: " + PresetManager.GetAll().Count;
+                lblWizardParams.Text = "Сохранённых пресетов: " + presetCnt;
                 lblWizardPath.Text = "Активная папка данных: " + activeDir;
                 return;
             }

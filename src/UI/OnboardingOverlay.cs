@@ -1435,6 +1435,7 @@ namespace ZapretManager
                     AutoScroll = true,
                     BackColor = p.BgMain
                 };
+                presetsFlowPanel.HandleCreated += delegate { Theme.ApplyNativeScrollbars(presetsFlowPanel, p); };
 
                 int cardW = Math.Max(S(240), w - SystemInformation.VerticalScrollBarWidth - S(8));
                 int cardH = S(74);

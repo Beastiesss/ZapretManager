@@ -33,6 +33,7 @@ namespace ZapretManager
         ToolStripMenuItem trayStrategies;
         bool trayLastRunning;
         string trayLastStrategy = "";
+        TrayIconState currentTrayIconState = TrayIconState.Stopped;
 
         readonly System.Windows.Forms.Timer statusTimer;
         readonly System.Windows.Forms.Timer logTimer;
@@ -63,8 +64,8 @@ namespace ZapretManager
         ParticleHostPanel headerPanel;
         Label lblPageTitle;
         Label lblPageSubtitle;
-        Label lblPillDiscord;
-        Label lblPillYouTube;
+        HeaderPillLabel lblPillDiscord;
+        HeaderPillLabel lblPillYouTube;
         Panel btnHeaderUpdate;
         bool headerUpdateHovered;
         UpdateDropdownPopup updateDropdown;
@@ -167,7 +168,7 @@ namespace ZapretManager
         Button btnVerAddArchive, btnVerAddFolder, btnVerAutoUpdate;
         Button btnVerActivate, btnVerOpenDir, btnVerDelete, btnVerRefresh;
         LinkLabel lnkFlowseal;
-        ProgressBar pbUpdate;
+        ThemedProgressBar pbUpdate;
         Label lblUpdateStatus;
         CancellationTokenSource updateCts;
 
@@ -210,6 +211,7 @@ namespace ZapretManager
         TerminalIconButton btnLogSave, btnLogClear, btnLogOpenDir;
 
         Panel pageAbout;
+        PictureBox picAboutLogo;
         readonly List<LinkLabel> allLinks = new List<LinkLabel>();
 
         readonly List<Label> primaryLabels = new List<Label>();
@@ -260,22 +262,31 @@ namespace ZapretManager
                     isHovered = false;
 
                 ThemePalette p = Theme.Current;
-                Color bg = IsActive ? p.BgSelected : (isHovered ? p.BgHover : p.BgSidebar);
-                Color fg = IsActive ? p.Accent : p.TextSecondary;
+                Graphics g = e.Graphics;
+                using (SolidBrush bgClear = new SolidBrush(p.BgSidebar))
+                    g.FillRectangle(bgClear, ClientRectangle);
 
-                using (SolidBrush br = new SolidBrush(bg))
-                    e.Graphics.FillRectangle(br, ClientRectangle);
-
-                if (IsActive)
+                if ((IsActive || isHovered) && Width > 6 && Height > 6)
                 {
-                    using (Pen pen = new Pen(p.Accent, 1f))
-                        e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+                    SmoothingMode prevSmooth = g.SmoothingMode;
+                    PixelOffsetMode prevOffset = g.PixelOffsetMode;
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    float padX = Math.Max(2f, Theme.Scale(this, 4));
+                    float padY = Math.Max(2f, Theme.Scale(this, 2));
+                    RectangleF pillRect = new RectangleF(padX, padY, Width - padX * 2f, Height - padY * 2f);
+                    float rad = Theme.Scale(this, 8);
+                    using (GraphicsPath gp = Theme.CreateRoundedPath(pillRect, rad))
+                    using (SolidBrush pillBr = new SolidBrush(IsActive ? p.BgSelected : p.BgHover))
+                        g.FillPath(pillBr, gp);
+                    g.SmoothingMode = prevSmooth;
+                    g.PixelOffsetMode = prevOffset;
                 }
 
                 if (NavIcon != null)
                 {
-                    int iconX = 15;
-                    int iconY = (Height - NavIcon.Height) / 2;
+                    int iconX = Math.Max(0, (Width - NavIcon.Width) / 2);
+                    int iconY = Math.Max(0, (Height - NavIcon.Height) / 2);
                     e.Graphics.DrawImage(NavIcon, iconX, iconY, NavIcon.Width, NavIcon.Height);
                 }
 
@@ -422,11 +433,92 @@ namespace ZapretManager
             public POINT ptMaxTrackSize;
         }
 
+        sealed class HeaderPillLabel : Label
+        {
+            bool hovered;
+            public Color DotColor { get; set; }
+
+            public HeaderPillLabel()
+            {
+                DoubleBuffered = true;
+                ResizeRedraw = true;
+                AutoSize = false;
+                SetStyle(ControlStyles.UserPaint
+                    | ControlStyles.AllPaintingInWmPaint
+                    | ControlStyles.OptimizedDoubleBuffer
+                    | ControlStyles.ResizeRedraw, true);
+
+                MouseEnter += delegate { hovered = true; Invalidate(); };
+                MouseLeave += delegate { hovered = false; Invalidate(); };
+                VisibleChanged += delegate { if (!Visible) hovered = false; else Invalidate(); };
+            }
+
+            bool IsPointerInside()
+            {
+                if (IsDisposed || !IsHandleCreated || !Visible || !Enabled) return false;
+                return ClientRectangle.Contains(PointToClient(Control.MousePosition));
+            }
+
+            protected override void OnPaintBackground(PaintEventArgs pevent) { }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                ThemePalette p = Theme.Current;
+                Graphics g = e.Graphics;
+                Color parentBg = Theme.ResolveParentBg(this, p.BgMain);
+                using (SolidBrush clr = new SolidBrush(parentBg))
+                    g.FillRectangle(clr, ClientRectangle);
+
+                int w = Width;
+                int h = Height;
+                if (w <= 4 || h <= 4) return;
+
+                if (hovered && !IsPointerInside())
+                    hovered = false;
+
+                SmoothingMode prevSmooth = g.SmoothingMode;
+                PixelOffsetMode prevOffset = g.PixelOffsetMode;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+
+                RectangleF rect = new RectangleF(0.5f, 0.5f, w - 1f, h - 1f);
+                float rad = Math.Min(Theme.Scale(this, 6), Math.Min(rect.Width, rect.Height) / 2f);
+                Color fill = hovered ? p.BgHover : p.BgCard;
+                Color border = hovered ? p.Accent : p.Border;
+
+                using (GraphicsPath gp = Theme.CreateRoundedPath(rect, rad))
+                {
+                    using (SolidBrush bg = new SolidBrush(fill))
+                        g.FillPath(bg, gp);
+                    using (Pen pen = new Pen(border, 1f))
+                        g.DrawPath(pen, gp);
+                }
+
+                int dotSz = Math.Max(4, Theme.Scale(this, 6));
+                int dotX = Theme.Scale(this, 10);
+                int dotY = (h - dotSz) / 2;
+                Color dCol = DotColor != Color.Empty ? DotColor : ForeColor;
+                using (SolidBrush dbr = new SolidBrush(dCol))
+                    g.FillEllipse(dbr, dotX, dotY, dotSz, dotSz);
+
+                g.SmoothingMode = prevSmooth;
+                g.PixelOffsetMode = prevOffset;
+
+                int textLeft = dotX + dotSz + Theme.Scale(this, 5);
+                Rectangle tr = new Rectangle(textLeft, 0, Math.Max(16, w - textLeft - Theme.Scale(this, 8)), h);
+                TextRenderer.DrawText(g, Text ?? "", Font, tr, ForeColor,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            }
+        }
+
         sealed class WindowTitleBar : Control
         {
             readonly Form owner;
             int hoverIdx = -1;
             int pressedIdx = -1;
+            Bitmap cachedBrandBmp;
+            int cachedBrandSize;
+            int cachedBrandAccent;
 
             int Sc(int px) { return Theme.Scale(this, px); }
 
@@ -554,11 +646,27 @@ namespace ZapretManager
                 int h = ClientSize.Height;
                 if (w <= 4 || h <= 4) return;
 
+                int iconSz = Math.Max(14, Sc(18));
+                int curArgb = p.Accent.ToArgb();
+                if (cachedBrandBmp == null || cachedBrandSize != iconSz || cachedBrandAccent != curArgb)
+                {
+                    if (cachedBrandBmp != null) cachedBrandBmp.Dispose();
+                    cachedBrandBmp = AppIcons.GetBrandBitmap(iconSz);
+                    cachedBrandSize = iconSz;
+                    cachedBrandAccent = curArgb;
+                }
+
+                int iconX = Sc(12);
+                int iconY = Math.Max(0, (h - iconSz) / 2);
+                if (cachedBrandBmp != null)
+                    g.DrawImage(cachedBrandBmp, iconX, iconY, iconSz, iconSz);
+
                 Rectangle rMin = GetButtonRect(0);
+                int titleX = iconX + iconSz + Sc(8);
                 using (Font tf = new Font("Segoe UI Semibold", 8.8f))
                 {
                     TextRenderer.DrawText(g, "Zapret Manager", tf,
-                        new Rectangle(Sc(14), 0, Math.Max(40, rMin.Left - Sc(20)), h),
+                        new Rectangle(titleX, 0, Math.Max(40, rMin.Left - titleX - Sc(10)), h),
                         p.TextSecondary,
                         TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
                 }
@@ -639,6 +747,16 @@ namespace ZapretManager
                         }
                     }
                 }
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing && cachedBrandBmp != null)
+                {
+                    cachedBrandBmp.Dispose();
+                    cachedBrandBmp = null;
+                }
+                base.Dispose(disposing);
             }
         }
 
@@ -1160,22 +1278,22 @@ namespace ZapretManager
                 BackColor = Color.Transparent
             });
 
-            lblPillYouTube = new Label
+            lblPillYouTube = new HeaderPillLabel
             {
                 Text = "YouTube: …",
                 Font = new Font("Segoe UI Semibold", 8.6f),
-                Size = new Size(124, 28),
+                Size = new Size(134, 28),
                 TextAlign = ContentAlignment.MiddleCenter,
                 Anchor = AnchorStyles.Top | AnchorStyles.Right,
                 Cursor = Cursors.Hand
             };
             lblPillYouTube.Click += delegate { SwitchPage(1); StartProbe(); };
 
-            lblPillDiscord = new Label
+            lblPillDiscord = new HeaderPillLabel
             {
                 Text = "Discord: …",
                 Font = new Font("Segoe UI Semibold", 8.6f),
-                Size = new Size(124, 28),
+                Size = new Size(134, 28),
                 TextAlign = ContentAlignment.MiddleCenter,
                 Anchor = AnchorStyles.Top | AnchorStyles.Right,
                 Cursor = Cursors.Hand
@@ -1404,7 +1522,7 @@ namespace ZapretManager
                 bool active = i == currentPageIndex;
                 e.Button.IsActive = active;
                 Image old = e.Button.NavIcon;
-                e.Button.NavIcon = AppIcons.RenderGlyph(e.Icon, 18, active ? p.Accent : p.TextSecondary);
+                e.Button.NavIcon = AppIcons.RenderGlyph(e.Icon, Math.Max(16, S(18)), active ? p.Accent : p.TextSecondary);
                 if (old != null) old.Dispose();
                 e.Button.Invalidate();
             }
@@ -1468,12 +1586,23 @@ namespace ZapretManager
 
             BackColor = p.BgMain;
             ForeColor = p.TextPrimary;
+            try { Icon = AppIcons.GetAppIcon(); } catch { }
             Invalidate();
 
             if (titleBar != null && !titleBar.IsDisposed)
             {
                 titleBar.BackColor = p.BgMain;
                 titleBar.Invalidate();
+            }
+            if (picAboutLogo != null && !picAboutLogo.IsDisposed)
+            {
+                Image oldLogo = picAboutLogo.Image;
+                picAboutLogo.Image = AppIcons.GetBrandBitmap(Math.Max(52, picAboutLogo.Width));
+                if (oldLogo != null) oldLogo.Dispose();
+            }
+            if (tray != null)
+            {
+                try { tray.Icon = AppIcons.GetTrayIcon(currentTrayIconState); } catch { }
             }
 
             sidebarPanel.BackColor = p.BgSidebar;
@@ -1492,10 +1621,15 @@ namespace ZapretManager
                 c.BackColor = p.BgCard;
                 c.Invalidate();
             }
+            if (btnVerActivate != null && btnVerActivate.Parent != null)
+            {
+                btnVerActivate.Parent.BackColor = p.BgCard;
+                btnVerActivate.Parent.Invalidate();
+            }
 
             foreach (Label l in primaryLabels) l.ForeColor = p.TextPrimary;
             foreach (Label l in secondaryLabels) l.ForeColor = p.TextSecondary;
-            foreach (CheckBox cb in allCheckBoxes) cb.ForeColor = p.TextPrimary;
+            foreach (CheckBox cb in allCheckBoxes) { cb.ForeColor = p.TextPrimary; cb.Invalidate(); }
             foreach (ToggleSwitch tg in allToggles) tg.RefreshTheme();
             if (lblSettingsActiveDirWarn != null && !lblSettingsActiveDirWarn.IsDisposed)
                 lblSettingsActiveDirWarn.ForeColor = p.Warning;
@@ -1505,6 +1639,7 @@ namespace ZapretManager
                 inp.BackColor = p.BgInput;
                 inp.ForeColor = p.TextPrimary;
                 if (inp is ThemedComboBox tcb) tcb.RefreshTheme();
+                else inp.Invalidate();
             }
 
             if (txtLog != null)
@@ -1787,6 +1922,7 @@ namespace ZapretManager
 
             if (tray != null)
             {
+                currentTrayIconState = iconState;
                 tray.Icon = AppIcons.GetTrayIcon(iconState);
                 trayToggle.Text = running ? "Остановить обход" : "Запустить обход";
                 trayService.Text = st.ServiceInstalled
@@ -1851,7 +1987,7 @@ namespace ZapretManager
             ApplyPillStyle(lblPillYouTube, "YouTube", hasPingSnapshot, lastYouTubeOk, lastYouTubeMs, p);
         }
 
-        static void ApplyPillStyle(Label pill, string name, bool ready, bool ok, long ms, ThemePalette p)
+        static void ApplyPillStyle(HeaderPillLabel pill, string name, bool ready, bool ok, long ms, ThemePalette p)
         {
             if (pill == null) return;
             pill.BackColor = p.BgCard;
@@ -1859,17 +1995,22 @@ namespace ZapretManager
             {
                 pill.Text = name + ": …";
                 pill.ForeColor = p.TextMuted;
+                pill.DotColor = p.TextMuted;
             }
             else if (ok)
             {
+                Color col = ms > 250 ? p.Warning : p.Success;
                 pill.Text = name + ": " + (ms >= 0 ? ms + " мс" : "OK");
-                pill.ForeColor = ms > 250 ? p.Warning : p.Success;
+                pill.ForeColor = col;
+                pill.DotColor = col;
             }
             else
             {
                 pill.Text = name + ": нет";
                 pill.ForeColor = p.Danger;
+                pill.DotColor = p.Danger;
             }
+            pill.Invalidate();
         }
 
         void RebuildTrayStrategiesMenu(ToolStripMenuItem targetMenu, int maxItems)
@@ -2131,9 +2272,13 @@ namespace ZapretManager
             if (btnHeaderUpdate == null || btnHeaderUpdate.IsDisposed) return;
             ThemePalette p = Theme.Current;
             Graphics g = e.Graphics;
+            Color parentBg = Theme.ResolveParentBg(btnHeaderUpdate, p.BgMain);
+            using (SolidBrush clr = new SolidBrush(parentBg))
+                g.FillRectangle(clr, btnHeaderUpdate.ClientRectangle);
+
             int w = btnHeaderUpdate.Width;
             int h = btnHeaderUpdate.Height;
-            if (w <= 2 || h <= 2) return;
+            if (w <= 4 || h <= 4) return;
 
             bool isOpen = updateDropdown != null && !updateDropdown.IsDisposed;
             bool hasUpd = pendingSelfUpdate != null;
@@ -2176,13 +2321,21 @@ namespace ZapretManager
                 txt = "v" + SelfUpdater.CurrentVersion + (isOpen ? " ▴" : " ▾");
             }
 
-            using (SolidBrush br = new SolidBrush(fill))
-                g.FillRectangle(br, 0, 0, w, h);
-            using (Pen pen = new Pen(border, 1f))
-                g.DrawRectangle(pen, 0, 0, w - 1, h - 1);
+            SmoothingMode prevSmooth = g.SmoothingMode;
+            PixelOffsetMode prevOffset = g.PixelOffsetMode;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
 
-            System.Drawing.Drawing2D.SmoothingMode prevSmooth = g.SmoothingMode;
-            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            RectangleF rect = new RectangleF(0.5f, 0.5f, w - 1f, h - 1f);
+            float rad = Math.Min(S(6), Math.Min(rect.Width, rect.Height) / 2f);
+            using (GraphicsPath gp = Theme.CreateRoundedPath(rect, rad))
+            {
+                using (SolidBrush br = new SolidBrush(fill))
+                    g.FillPath(br, gp);
+                using (Pen pen = new Pen(border, 1f))
+                    g.DrawPath(pen, gp);
+            }
+
             int dotSz = S(7);
             int dotY = (h - dotSz) / 2;
             if (hasUpd || hasUnseen)
@@ -2195,6 +2348,7 @@ namespace ZapretManager
             using (SolidBrush dbr = new SolidBrush(dotCol))
                 g.FillEllipse(dbr, S(10), dotY, dotSz, dotSz);
             g.SmoothingMode = prevSmooth;
+            g.PixelOffsetMode = prevOffset;
 
             using (Font f = new Font("Segoe UI Semibold", 8.5f))
             {

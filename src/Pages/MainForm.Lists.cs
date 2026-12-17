@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Text;
 using System.Threading;
@@ -12,6 +13,47 @@ namespace ZapretManager
 {
     public sealed partial class MainForm : Form
     {
+        Panel CreateFramedEditorWrap(TextBox tb)
+        {
+            Panel wrap = new Panel
+            {
+                Dock = DockStyle.Fill,
+                Padding = new Padding(10, 8, 6, 8),
+                BackColor = Theme.Current.BgInput
+            };
+            wrap.HandleCreated += delegate { Theme.ApplyNativeScrollbars(wrap, Theme.Current); };
+            wrap.Paint += delegate(object s, PaintEventArgs e)
+            {
+                ThemePalette p = Theme.Current;
+                Graphics g = e.Graphics;
+                Color parentBg = Theme.ResolveParentBg(wrap, p.BgCard);
+                using (SolidBrush clr = new SolidBrush(parentBg))
+                    g.FillRectangle(clr, wrap.ClientRectangle);
+
+                if (wrap.Width <= 4 || wrap.Height <= 4) return;
+                SmoothingMode prevSmooth = g.SmoothingMode;
+                PixelOffsetMode prevOffset = g.PixelOffsetMode;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+
+                RectangleF rect = new RectangleF(0.5f, 0.5f, wrap.Width - 1f, wrap.Height - 1f);
+                float rad = Math.Min(S(6), Math.Min(rect.Width, rect.Height) / 2f);
+                using (GraphicsPath gp = Theme.CreateRoundedPath(rect, rad))
+                {
+                    using (SolidBrush br = new SolidBrush(p.BgInput))
+                        g.FillPath(br, gp);
+                    using (Pen pen = new Pen(p.Border, 1f))
+                        g.DrawPath(pen, gp);
+                }
+
+                g.SmoothingMode = prevSmooth;
+                g.PixelOffsetMode = prevOffset;
+            };
+            wrap.Controls.Add(tb);
+            inputControls.Add(wrap);
+            return wrap;
+        }
+
         Panel BuildListsPage()
         {
             Panel page = new ParticleHostPanel { Particles = particles };
@@ -86,13 +128,14 @@ namespace ZapretManager
             {
                 Dock = DockStyle.Fill,
                 Multiline = true,
-                ScrollBars = ScrollBars.Both,
-                WordWrap = false,
+                ScrollBars = ScrollBars.Vertical,
+                WordWrap = true,
                 Font = new Font("Consolas", 9.5f),
                 BorderStyle = BorderStyle.None
             };
+            txtGeneralUser.HandleCreated += delegate { Theme.ApplyNativeScrollbars(txtGeneralUser, Theme.Current); };
             inputControls.Add(txtGeneralUser);
-            cardGen.Controls.Add(txtGeneralUser);
+            cardGen.Controls.Add(CreateFramedEditorWrap(txtGeneralUser));
             cardGen.Controls.Add(lblGen);
             cardGen.Controls.Add(genFoot);
 
@@ -108,6 +151,7 @@ namespace ZapretManager
             });
             Panel excFoot = new Panel { Dock = DockStyle.Bottom, Height = 42, Padding = new Padding(0, 8, 0, 0) };
             btnSaveExcludeUser = RegisterButton(Theme.CreateButton("Сохранить исключения", primary: true));
+            btnSaveExcludeUser.Location = new Point(0, 8);
             btnSaveExcludeUser.Size = new Size(180, 32);
             btnSaveExcludeUser.Click += delegate
             {
@@ -120,13 +164,14 @@ namespace ZapretManager
             {
                 Dock = DockStyle.Fill,
                 Multiline = true,
-                ScrollBars = ScrollBars.Both,
-                WordWrap = false,
+                ScrollBars = ScrollBars.Vertical,
+                WordWrap = true,
                 Font = new Font("Consolas", 9.5f),
                 BorderStyle = BorderStyle.None
             };
+            txtExcludeUser.HandleCreated += delegate { Theme.ApplyNativeScrollbars(txtExcludeUser, Theme.Current); };
             inputControls.Add(txtExcludeUser);
-            cardExc.Controls.Add(txtExcludeUser);
+            cardExc.Controls.Add(CreateFramedEditorWrap(txtExcludeUser));
             cardExc.Controls.Add(lblExc);
             cardExc.Controls.Add(excFoot);
 

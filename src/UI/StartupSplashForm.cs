@@ -41,6 +41,7 @@ namespace ZapretManager
         bool fadingOut;
         long fadeStartMs;
         bool bootStarted;
+        bool ctsDisposed;
 
         public StartupBootResult Result { get { return result; } }
 
@@ -438,8 +439,12 @@ namespace ZapretManager
         {
             if (disposing)
             {
-                cts.Cancel();
-                cts.Dispose();
+                if (!ctsDisposed)
+                {
+                    ctsDisposed = true;
+                    try { cts.Cancel(); } catch { }
+                    try { cts.Dispose(); } catch { }
+                }
                 if (animTimer != null)
                 {
                     animTimer.Stop();

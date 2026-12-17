@@ -28,6 +28,7 @@ namespace ZapretManager
                 BackColor = Color.Transparent,
                 Image = AppIcons.GetBrandBitmap(52)
             };
+            picAboutLogo = logo;
             cardDesc.Controls.Add(logo);
             cardDesc.Controls.Add(RegisterPrimary(new Label
             {

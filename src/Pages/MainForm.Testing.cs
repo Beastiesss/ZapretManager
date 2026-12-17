@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Text;
 using System.Threading;
@@ -94,11 +95,11 @@ namespace ZapretManager
         void UpdateProbeAreaLayout()
         {
             if (probeArea == null || probeArea.IsDisposed) return;
-            int ColumnsHeight = S(158);
+            int ColumnsHeight = baseNetExpanded ? S(148) : S(158);
             int BarGap = S(6);
             int BarHeight = S(30);
             int BaseListGap = S(4);
-            int BaseListHeight = S(122);
+            int BaseListHeight = S(104);
             int TopPad = S(8);
             int BottomPad = S(8);
             int colGap = S(8);
@@ -123,9 +124,14 @@ namespace ZapretManager
                 pnlBaseNetBar.Bounds = new Rectangle(0, TopPad + ColumnsHeight + BarGap, w, BarHeight);
             if (lvProbeBase != null)
             {
+                bool wasVis = lvProbeBase.Visible;
                 lvProbeBase.Visible = baseNetExpanded;
                 if (baseNetExpanded)
+                {
                     lvProbeBase.Bounds = new Rectangle(0, TopPad + ColumnsHeight + BarGap + BarHeight + BaseListGap, w, BaseListHeight);
+                    if (!wasVis && lvProbeBase.IsHandleCreated)
+                        Theme.ApplyNativeScrollbars(lvProbeBase, Theme.Current);
+                }
             }
         }
 
@@ -183,15 +189,35 @@ namespace ZapretManager
             if (baseNetHovered)
                 fill = UiAnim.LerpColor(fill, p.IsDark ? Color.White : Color.Black, 0.05f);
 
-            using (SolidBrush bg = new SolidBrush(fill))
-                g.FillRectangle(bg, 0, 0, w, h);
+            Color parentBg = Theme.ResolveParentBg(pnlBaseNetBar, p.BgMain);
+            using (SolidBrush clr = new SolidBrush(parentBg))
+                g.FillRectangle(clr, pnlBaseNetBar.ClientRectangle);
 
             Color borderCol = baseNetTested || scanning ? UiAnim.LerpColor(p.Border, accentCol, 0.55f) : p.Border;
-            using (Pen pen = new Pen(borderCol, 1f))
-                g.DrawRectangle(pen, 0, 0, w - 1, h - 1);
+            SmoothingMode prevSmooth = g.SmoothingMode;
+            PixelOffsetMode prevOffset = g.PixelOffsetMode;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
 
-            using (SolidBrush stripe = new SolidBrush(accentCol))
-                g.FillRectangle(stripe, 0, 0, S(4), h);
+            RectangleF rect = new RectangleF(0.5f, 0.5f, w - 1f, h - 1f);
+            float rad = Math.Min(S(6), Math.Min(rect.Width, rect.Height) / 2f);
+            using (GraphicsPath gp = Theme.CreateRoundedPath(rect, rad))
+            {
+                using (SolidBrush bg = new SolidBrush(fill))
+                    g.FillPath(bg, gp);
+
+                GraphicsState gs = g.Save();
+                g.SetClip(gp, CombineMode.Intersect);
+                using (SolidBrush stripe = new SolidBrush(accentCol))
+                    g.FillRectangle(stripe, 0, 0, S(4), h);
+                g.Restore(gs);
+
+                using (Pen pen = new Pen(borderCol, 1f))
+                    g.DrawPath(pen, gp);
+            }
+
+            g.SmoothingMode = prevSmooth;
+            g.PixelOffsetMode = prevOffset;
 
             string leftText = (baseNetExpanded ? "▾  " : "▸  ") + "Базовая сеть (DNS / Cloudflare / Google)";
             using (Font f = new Font("Segoe UI Semibold", 8.9f))
@@ -271,7 +297,7 @@ namespace ZapretManager
 
             cmbCompareVersion = new ThemedComboBox
             {
-                Size = new Size(188, 26),
+                Size = new Size(236, 26),
                 Font = new Font("Segoe UI", 9.2f)
             };
             cmbCompareVersion.SelectedIndexChanged += OnCompareVersionChanged;
@@ -287,14 +313,14 @@ namespace ZapretManager
                 BorderStyle = BorderStyle.None,
                 HeaderStyle = ColumnHeaderStyle.Nonclickable
             };
-            lvStrategies.Columns.Add("#", 32);
+            lvStrategies.Columns.Add("#", 44);
             lvStrategies.Columns.Add("Стратегия", 178);
             lvStrategies.Columns.Add("DS", 46);
             lvStrategies.Columns.Add("Голос", 68);
             lvStrategies.Columns.Add("YT", 46);
             lvStrategies.Columns.Add("Задержка", 76);
             lvStrategies.Columns.Add("Стабильность", 118);
-            lvStrategies.Columns.Add("Состояние", 144);
+            lvStrategies.Columns.Add("Состояние", 132);
             lvStrategies.SelectedIndexChanged += delegate
             {
                 bool hasSel = lvStrategies.SelectedItems.Count > 0 && !busy;
@@ -388,6 +414,7 @@ namespace ZapretManager
             lvProbeBase.Columns.Add("Ping", 110);
             lvProbeBase.Columns.Add("Статус", 200);
             Theme.ConfigureThemedListView(lvProbeBase);
+            lvProbeBase.HandleCreated += delegate { Theme.ApplyNativeScrollbars(lvProbeBase, Theme.Current); };
             lvProbeBase.MouseMove += OnProbeListMouseMove;
             lvProbeBase.MouseLeave += delegate { CloseProbeDetailPopup(); };
             inputControls.Add(lvProbeBase);
@@ -2158,7 +2185,12 @@ namespace ZapretManager
                 for (int i = 0; i < list.Count; i++)
                 {
                     ZapretVersionInfo v = list[i];
-                    cmbCompareVersion.Items.Add("Zapret: " + v.DisplayName);
+                    string disp = (v.DisplayName ?? "").Trim();
+                    if (disp.StartsWith("zapret ", StringComparison.OrdinalIgnoreCase))
+                        disp = "Zapret " + disp.Substring(7);
+                    else if (!disp.StartsWith("Zapret", StringComparison.OrdinalIgnoreCase))
+                        disp = "Zapret: " + disp;
+                    cmbCompareVersion.Items.Add(disp);
                     if (v.IsActive) activeIdx = i;
                 }
                 if (cmbCompareVersion.Items.Count == 0)

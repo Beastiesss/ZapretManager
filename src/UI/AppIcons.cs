@@ -42,14 +42,38 @@ namespace ZapretManager
         static extern bool DestroyIcon(IntPtr hIcon);
 
         static readonly Color BrandBg = Color.FromArgb(28, 28, 31);
-        static readonly Color BrandChevron = Color.FromArgb(34, 211, 238);
-        static readonly Color BrandShield = Color.FromArgb(14, 165, 233);
+        static readonly Color DefaultBrandChevron = Color.FromArgb(34, 211, 238);
+        static readonly Color DefaultBrandShield = Color.FromArgb(14, 165, 233);
 
-        static readonly Dictionary<TrayIconState, Icon> trayCache = new Dictionary<TrayIconState, Icon>();
-        static Icon appIconCache;
+        static readonly Dictionary<long, Icon> trayCache = new Dictionary<long, Icon>();
+        static readonly Dictionary<int, Icon> appIconCache = new Dictionary<int, Icon>();
 
-        public static Bitmap GetBrandBitmap(int size, Color? statusDot = null)
+        static Color BlendColor(Color a, Color b, float t)
         {
+            t = Math.Max(0f, Math.Min(1f, t));
+            return Color.FromArgb(
+                (int)Math.Round(a.R + (b.R - a.R) * t),
+                (int)Math.Round(a.G + (b.G - a.G) * t),
+                (int)Math.Round(a.B + (b.B - a.B) * t));
+        }
+
+        public static void ResolveBrandColors(Color? accentOverride, out Color shieldColor, out Color chevronColor)
+        {
+            Color baseAccent = accentOverride ?? (Theme.Current != null ? Theme.Current.Accent : DefaultBrandShield);
+            float lum = (0.299f * baseAccent.R + 0.587f * baseAccent.G + 0.114f * baseAccent.B) / 255f;
+            shieldColor = lum < 0.20f ? BlendColor(baseAccent, Color.White, 0.28f) : baseAccent;
+            if (shieldColor.ToArgb() == DefaultBrandShield.ToArgb())
+                chevronColor = DefaultBrandChevron;
+            else
+                chevronColor = BlendColor(shieldColor, Color.White, 0.32f);
+        }
+
+        public static Bitmap GetBrandBitmap(int size, Color? statusDot = null, Color? accentOverride = null)
+        {
+            Color shieldCol;
+            Color chevronCol;
+            ResolveBrandColors(accentOverride, out shieldCol, out chevronCol);
+
             int hi = Math.Max(64, size * 2);
             using (Bitmap big = new Bitmap(hi, hi, PixelFormat.Format32bppArgb))
             {
@@ -78,13 +102,13 @@ namespace ZapretManager
                         new PointF(s * 0.23f, s * 0.661f),
                         new PointF(s * 0.37f, s * 0.476f)
                     };
-                    using (SolidBrush cb = new SolidBrush(BrandChevron))
+                    using (SolidBrush cb = new SolidBrush(chevronCol))
                     {
                         g.FillPolygon(cb, chevron);
                     }
 
                     float stroke = Math.Max(3.5f, s * 0.084f);
-                    using (Pen sp = new Pen(BrandShield, stroke)
+                    using (Pen sp = new Pen(shieldCol, stroke)
                     {
                         StartCap = LineCap.Flat,
                         EndCap = LineCap.Flat,
@@ -126,32 +150,50 @@ namespace ZapretManager
             }
         }
 
-        public static Icon GetAppIcon()
+        public static Icon GetAppIcon(Color? accentOverride = null)
         {
-            if (appIconCache != null) return appIconCache;
-            using (Bitmap bmp = GetBrandBitmap(64))
-                appIconCache = BitmapToIcon(bmp);
-            return appIconCache;
+            Color shieldCol;
+            Color chevronCol;
+            ResolveBrandColors(accentOverride, out shieldCol, out chevronCol);
+            int key = shieldCol.ToArgb();
+            Icon cached;
+            if (appIconCache.TryGetValue(key, out cached))
+                return cached;
+
+            using (Bitmap bmp = GetBrandBitmap(64, null, accentOverride))
+            {
+                Icon ico = BitmapToIcon(bmp);
+                if (appIconCache.Count < 32)
+                    appIconCache[key] = ico;
+                return ico;
+            }
         }
 
-        public static Icon GetTrayIcon(TrayIconState state)
+        public static Icon GetTrayIcon(TrayIconState state, Color? accentOverride = null)
         {
+            Color shieldCol;
+            Color chevronCol;
+            ResolveBrandColors(accentOverride, out shieldCol, out chevronCol);
+            long key = (((long)(int)state) << 32) | (uint)shieldCol.ToArgb();
+
             Icon cached;
-            if (trayCache.TryGetValue(state, out cached)) return cached;
+            if (trayCache.TryGetValue(key, out cached))
+                return cached;
 
             Color dotColor;
             switch (state)
             {
                 case TrayIconState.Running: dotColor = Color.FromArgb(34, 197, 94); break;
-                case TrayIconState.Busy: dotColor = Color.FromArgb(56, 189, 248); break;
+                case TrayIconState.Busy: dotColor = chevronCol; break;
                 case TrayIconState.Warning: dotColor = Color.FromArgb(245, 158, 11); break;
                 default: dotColor = Color.FromArgb(239, 68, 68); break;
             }
 
-            using (Bitmap bmp = GetBrandBitmap(32, dotColor))
+            using (Bitmap bmp = GetBrandBitmap(32, dotColor, accentOverride))
             {
                 Icon ico = BitmapToIcon(bmp);
-                trayCache[state] = ico;
+                if (trayCache.Count < 128)
+                    trayCache[key] = ico;
                 return ico;
             }
         }
@@ -162,7 +204,7 @@ namespace ZapretManager
             List<byte[]> frames = new List<byte[]>(sizes.Length);
             foreach (int sz in sizes)
             {
-                using (Bitmap bmp = GetBrandBitmap(sz))
+                using (Bitmap bmp = GetBrandBitmap(sz, null, DefaultBrandShield))
                 using (MemoryStream ms = new MemoryStream())
                 {
                     bmp.Save(ms, ImageFormat.Png);

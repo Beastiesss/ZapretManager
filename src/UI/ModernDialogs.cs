@@ -106,23 +106,23 @@ namespace ZapretManager
     {
         public static readonly (string Title, string Body)[] CurrentChanges = new[]
         {
-            ("Мгновенное открытие окна",
-             "Главное окно теперь появляется сразу целиком без долгой подгрузки элементов по частям и скачков списков, а нужные данные готовятся ещё на стартовом экране."),
-            ("Точный контроль сбоев Discord",
-             "Программа больше не реагирует на вчерашние записи в логах и обычный выход из голосового канала, а также не предлагает менять стратегию, когда сам обход выключен."),
-            ("Автообновление прямо на старте",
-             "При выходе новой версии программа сама скачивает подходящий вариант (Portable или Light), устанавливает его и перезапускается до открытия главного меню."),
-            ("Мелкие исправления и надёжность",
-             "Ускорена проверка текущего DNS, убраны лишние фоновые нагрузки в простое и исправлена автоматическая отправка релизных архивов на VirusTotal.")
+            ("Иконка в цвет вашего акцента",
+             "Значок программы в панели задач, трее, шапке окна, на стартовом экране и в диалогах теперь автоматически перекрашивается под выбранный цвет оформления."),
+            ("Обновлённый внешний вид",
+             "Все карточки, верхние индикаторы пинга, поля ввода и галочки приведены к единому аккуратному стилю со скруглениями и чёткими рамками в тёмной и светлой темах."),
+            ("Исправлена вёрстка окон и вкладок",
+             "Убраны светлые полосы прокрутки на тёмной теме, обрезание строк в меню версии, окне выбора DNS и таблице тестирования, а также выровнены кнопки и списки."),
+            ("Чистое окно «Что нового»",
+             "Внутри программы теперь отображается только сам список изменений без лишних технических таблиц со страницы GitHub.")
         };
 
         public const string BuiltInReleaseNotes =
-            "## Что нового в 2.4.1\n" +
+            "## Что нового в 2.5.0\n" +
             "---\n" +
-            "- **Мгновенное открытие окна.** Главное окно теперь появляется сразу целиком — без долгой подгрузки элементов по частям и подёргивания списков, а данные подготавливаются ещё на стартовом экране.\n" +
-            "- **Точный контроль сбоев Discord.** Исправлены ложные срабатывания: программа больше не реагирует на старые записи в логах и обычный выход из голосового канала, а также не предлагает сменить стратегию, когда сам обход выключен.\n" +
-            "- **Автообновление прямо на старте.** При выходе новой версии программа сама скачивает ваш вариант (Portable или Light), ставит его и перезапускается до открытия главного меню.\n" +
-            "- **Стабильность и мелочи.** Ускорена проверка DNS, снижена фоновая нагрузка в простое и доработана автоматическая проверка релизных файлов на VirusTotal.";
+            "- **Иконка в цвет вашего акцента.** Значок программы в панели задач, трее, шапке окна, на стартовом экране и в диалогах теперь автоматически перекрашивается под выбранный цвет оформления.\n" +
+            "- **Обновлённый внешний вид.** Все карточки, верхние индикаторы пинга, поля ввода и галочки приведены к единому аккуратному стилю со скруглениями и чёткими рамками в тёмной и светлой темах.\n" +
+            "- **Исправлена вёрстка окон и вкладок.** Убраны светлые полосы прокрутки на тёмной теме, обрезание строк в меню версии, окне выбора DNS и таблице тестирования, а также выровнены кнопки и списки.\n" +
+            "- **Чистое окно «Что нового».** Внутри программы теперь отображается только сам список изменений без лишних технических таблиц со страницы GitHub.";
 
         public static string ResolveCurrentReleaseNotes(string explicitNotes = null)
         {
@@ -134,7 +134,7 @@ namespace ZapretManager
             return BuiltInReleaseNotes;
         }
 
-        internal static Panel BuildReleaseNotesPanel(string rawMarkdown, int width, int height, ThemePalette p, Color accentCol)
+        internal static Panel BuildReleaseNotesPanel(string rawMarkdown, int width, int height, ThemePalette p, Color accentCol, int maxAutoHeight = 0)
         {
             string formatted = UpdateDropdownPopup.FormatReleaseNotes(rawMarkdown);
             if (string.IsNullOrWhiteSpace(formatted))
@@ -148,6 +148,7 @@ namespace ZapretManager
             };
             listPanel.HorizontalScroll.Maximum = 0;
             listPanel.HorizontalScroll.Visible = false;
+            listPanel.HandleCreated += delegate { Theme.ApplyNativeScrollbars(listPanel, p); };
 
             Font fHead = new Font("Segoe UI Semibold", 9.3f);
             Font fBody = new Font("Segoe UI", 8.5f);
@@ -276,6 +277,13 @@ namespace ZapretManager
                 Size = new Size(1, sc(8)),
                 BackColor = Color.Transparent
             });
+            int totalH = cy + sc(10);
+            if (maxAutoHeight > 0)
+            {
+                int targetH = Math.Max(height, Math.Min(maxAutoHeight, totalH));
+                listPanel.Height = targetH;
+                listPanel.AutoScroll = totalH > targetH;
+            }
             listPanel.Click += delegate { listPanel.Focus(); };
             return listPanel;
         }
@@ -377,7 +385,7 @@ namespace ZapretManager
 
             AcceptButton = btnOk;
             CancelButton = btnOk;
-            HandleCreated += delegate { Theme.ApplyTitleBar(this, p); };
+            HandleCreated += delegate { Theme.ApplyTitleBar(this, p); Theme.ApplyNativeScrollbars(this, p); };
         }
 
         public static bool HasUnseen()
@@ -424,10 +432,24 @@ namespace ZapretManager
 
         public int ScaledPopupWidth { get { return scaledPopupWidth; } }
 
-        public static string FormatReleaseNotes(string raw)
+        public static string ExtractChangelogSection(string raw)
         {
             if (string.IsNullOrWhiteSpace(raw)) return "";
             string s = raw.Replace("\r\n", "\n").Replace("\r", "\n");
+            Match footerMatch = Regex.Match(
+                s,
+                @"(?im)(?:^[ \t]*[-*_]{3,}[ \t]*\n+)?^[ \t]*#{1,6}[ \t]*(?:Какой архив скачать|Проверка целостности|Важно перед запуском|Контрольные суммы|SHA-256)\b");
+            if (footerMatch.Success)
+                s = s.Substring(0, footerMatch.Index);
+            s = Regex.Replace(s, @"(?m)^[ \t]*\|.*\|[ \t]*\n?", "");
+            return s.Trim();
+        }
+
+        public static string FormatReleaseNotes(string raw)
+        {
+            string cleaned = ExtractChangelogSection(raw);
+            if (string.IsNullOrWhiteSpace(cleaned)) return "";
+            string s = cleaned;
             s = Regex.Replace(s, @"(?m)^[ \t]*#{1,6}[ \t]*", "");
             s = Regex.Replace(s, @"(?m)^[ \t]*([-*_]){3,}[ \t]*$", "");
             s = Regex.Replace(s, @"(?m)^[ \t]*[-*+][ \t]+", "• ");
@@ -526,13 +548,14 @@ namespace ZapretManager
                 ? pendingUpdate.ReleaseNotes
                 : WhatsNewDialog.ResolveCurrentReleaseNotes(currentVersionNotes);
             int notesTop = sc(62);
-            int notesH = sc(226);
             Panel notesPanel = WhatsNewDialog.BuildReleaseNotesPanel(
                 notesRaw,
                 scaledPopupWidth - sc(28),
-                notesH,
+                sc(180),
                 p,
-                accentCol);
+                accentCol,
+                maxAutoHeight: sc(340));
+            int notesH = notesPanel.Height;
             notesPanel.Location = new Point(sc(14), notesTop);
             contentRoot.Controls.Add(notesPanel);
             bodyBottom = notesTop + notesH;
@@ -585,6 +608,7 @@ namespace ZapretManager
             animTimer.Tick += OnAnimTick;
 
             Deactivate += delegate { BeginClose(); };
+            HandleCreated += delegate { Theme.ApplyNativeScrollbars(this, p); };
             KeyDown += delegate(object s, KeyEventArgs e)
             {
                 if (e.KeyCode == Keys.Escape)
@@ -2284,6 +2308,7 @@ namespace ZapretManager
             animTimer = new System.Windows.Forms.Timer { Interval = 16 };
             animTimer.Tick += OnAnimTick;
             Deactivate += delegate { BeginClose(); };
+            HandleCreated += delegate { Theme.ApplyNativeScrollbars(this, p); };
             KeyDown += delegate(object s, KeyEventArgs e)
             {
                 if (e.KeyCode == Keys.Escape)
@@ -2665,7 +2690,7 @@ namespace ZapretManager
     public sealed class DnsPickerDialog : Form
     {
         public DnsPreset SelectedPreset { get; private set; }
-        readonly List<(DnsPreset Preset, Panel Card, RadioButton Radio)> cards = new List<(DnsPreset, Panel, RadioButton)>();
+        readonly List<(DnsPreset Preset, Panel Card)> cards = new List<(DnsPreset, Panel)>();
 
         public DnsPickerDialog()
         {
@@ -2678,11 +2703,12 @@ namespace ZapretManager
             MaximizeBox = false;
             MinimizeBox = false;
             ShowInTaskbar = false;
-            ClientSize = new Size(470, 444);
+            ClientSize = new Size(536, 448);
             BackColor = p.BgMain;
             ForeColor = p.TextPrimary;
             Font = new Font("Segoe UI", 9.2f);
             DoubleBuffered = true;
+            try { Icon = AppIcons.GetAppIcon(); } catch { }
             HandleCreated += delegate { Theme.ApplyTitleBar(this, Theme.Current); };
 
             Label lblTitle = new Label
@@ -2704,7 +2730,7 @@ namespace ZapretManager
                 ForeColor = p.TextSecondary,
                 BackColor = Color.Transparent,
                 Location = new Point(20, 46),
-                Size = new Size(430, 20),
+                Size = new Size(496, 20),
                 AutoEllipsis = true
             };
 
@@ -2720,25 +2746,54 @@ namespace ZapretManager
                 Panel card = new Panel
                 {
                     Location = new Point(20, y),
-                    Size = new Size(430, 56),
-                    BackColor = p.BgCard,
+                    Size = new Size(496, 56),
+                    BackColor = isSel ? p.BgSelected : p.BgCard,
                     Cursor = Cursors.Hand
                 };
                 card.Paint += delegate(object s, PaintEventArgs e)
                 {
-                    bool active = SelectedPreset == captured;
-                    Color border = active ? p.Accent : p.Border;
-                    using (Pen pen = new Pen(border, active ? 1.8f : 1f))
-                        e.Graphics.DrawRectangle(pen, 0, 0, card.Width - 1, card.Height - 1);
-                };
+                    Graphics g = e.Graphics;
+                    using (SolidBrush clr = new SolidBrush(p.BgMain))
+                        g.FillRectangle(clr, card.ClientRectangle);
 
-                RadioButton rb = new RadioButton
-                {
-                    Location = new Point(12, 19),
-                    Size = new Size(18, 18),
-                    Checked = isSel,
-                    BackColor = Color.Transparent,
-                    Cursor = Cursors.Hand
+                    bool active = SelectedPreset == captured;
+                    Color fill = active ? p.BgSelected : p.BgCard;
+                    Color border = active ? p.Accent : p.Border;
+
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    RectangleF rect = new RectangleF(0.5f, 0.5f, card.Width - 1f, card.Height - 1f);
+                    float rad = Theme.Scale(card, 8);
+                    using (GraphicsPath gp = Theme.CreateRoundedPath(rect, rad))
+                    {
+                        using (SolidBrush br = new SolidBrush(fill))
+                            g.FillPath(br, gp);
+                        using (Pen pen = new Pen(border, active ? 1.8f : 1f))
+                            g.DrawPath(pen, gp);
+                    }
+
+                    int rSz = Theme.Scale(card, 16);
+                    int rx = Theme.Scale(card, 13);
+                    int ry = (card.Height - rSz) / 2;
+                    if (active)
+                    {
+                        using (SolidBrush rbg = new SolidBrush(p.BgInput))
+                            g.FillEllipse(rbg, rx, ry, rSz, rSz);
+                        using (Pen rp = new Pen(p.Accent, Math.Max(1.6f, 1.8f * Theme.GetDpiFactor(card))))
+                            g.DrawEllipse(rp, rx + 0.5f, ry + 0.5f, rSz - 1f, rSz - 1f);
+                        int dotSz = Math.Max(6, Theme.Scale(card, 8));
+                        float dx = rx + (rSz - dotSz) / 2f;
+                        float dy = ry + (rSz - dotSz) / 2f;
+                        using (SolidBrush db = new SolidBrush(p.Accent))
+                            g.FillEllipse(db, dx, dy, dotSz, dotSz);
+                    }
+                    else
+                    {
+                        using (SolidBrush rbg = new SolidBrush(p.BgInput))
+                            g.FillEllipse(rbg, rx, ry, rSz, rSz);
+                        using (Pen rp = new Pen(Theme.SecondaryButtonBorder(p), 1.4f))
+                            g.DrawEllipse(rp, rx + 0.5f, ry + 0.5f, rSz - 1f, rSz - 1f);
+                    }
                 };
 
                 Label lName = new Label
@@ -2747,8 +2802,9 @@ namespace ZapretManager
                     Font = new Font("Segoe UI Semibold", 9.5f),
                     ForeColor = p.TextPrimary,
                     BackColor = Color.Transparent,
-                    Location = new Point(36, 8),
-                    AutoSize = true,
+                    Location = new Point(38, 8),
+                    Size = new Size(206, 20),
+                    AutoEllipsis = true,
                     Cursor = Cursors.Hand
                 };
 
@@ -2759,8 +2815,8 @@ namespace ZapretManager
                     ForeColor = p.Accent,
                     BackColor = Color.Transparent,
                     TextAlign = ContentAlignment.MiddleRight,
-                    Location = new Point(240, 8),
-                    Size = new Size(178, 18),
+                    Location = new Point(244, 8),
+                    Size = new Size(240, 18),
                     Cursor = Cursors.Hand
                 };
 
@@ -2770,8 +2826,8 @@ namespace ZapretManager
                     Font = new Font("Segoe UI", 8.4f),
                     ForeColor = p.TextSecondary,
                     BackColor = Color.Transparent,
-                    Location = new Point(36, 30),
-                    Size = new Size(382, 18),
+                    Location = new Point(38, 30),
+                    Size = new Size(444, 18),
                     AutoEllipsis = true,
                     Cursor = Cursors.Hand
                 };
@@ -2781,23 +2837,21 @@ namespace ZapretManager
                     SelectedPreset = captured;
                     foreach (var entry in cards)
                     {
-                        entry.Radio.Checked = entry.Preset == captured;
+                        entry.Card.BackColor = entry.Preset == captured ? p.BgSelected : p.BgCard;
                         entry.Card.Invalidate();
                     }
                 };
 
-                rb.Click += delegate { selectThis(); };
                 card.Click += delegate { selectThis(); };
                 lName.Click += delegate { selectThis(); };
                 lIps.Click += delegate { selectThis(); };
                 lDesc.Click += delegate { selectThis(); };
 
-                card.Controls.Add(rb);
                 card.Controls.Add(lName);
                 card.Controls.Add(lIps);
                 card.Controls.Add(lDesc);
                 Controls.Add(card);
-                cards.Add((captured, card, rb));
+                cards.Add((captured, card));
 
                 if (isSel) SelectedPreset = captured;
                 y += 62;
@@ -2806,7 +2860,8 @@ namespace ZapretManager
             if (SelectedPreset == null && cards.Count > 0)
             {
                 SelectedPreset = cards[0].Preset;
-                cards[0].Radio.Checked = true;
+                cards[0].Card.BackColor = p.BgSelected;
+                cards[0].Card.Invalidate();
             }
 
             Panel footer = new Panel
@@ -2823,12 +2878,12 @@ namespace ZapretManager
 
             Button btnCancel = Theme.CreateButton("Отмена");
             btnCancel.Size = new Size(104, 34);
-            btnCancel.Location = new Point(216, 11);
+            btnCancel.Location = new Point(282, 11);
             btnCancel.Click += delegate { DialogResult = DialogResult.Cancel; Close(); };
 
             Button btnApply = Theme.CreateButton("Применить", primary: true);
             btnApply.Size = new Size(124, 34);
-            btnApply.Location = new Point(326, 11);
+            btnApply.Location = new Point(392, 11);
             btnApply.Click += delegate { DialogResult = DialogResult.OK; Close(); };
 
             footer.Controls.Add(btnCancel);
