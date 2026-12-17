@@ -202,9 +202,9 @@ jobs:
             @{ Path = $env:LIGHT_EXE_PATH;    EnvFlag = 'VT_LIGHT_EXE_OK' }
           )
           if ([string]::IsNullOrWhiteSpace($vtKey)) {
-            Write-Warning "VT_API_KEY secret is not configured; skipping automatic VirusTotal upload."
+            Write-Warning "VT_API_KEY / VT_KEY secret is not configured; skipping automatic VirusTotal upload."
             foreach ($t in $targets) {
-              "$($t.EnvFlag)=false" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+              "$($t.EnvFlag)=missing_key" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
             }
             return
           }
@@ -213,7 +213,6 @@ jobs:
           function Invoke-VtApi {
             param(
               [string]$Uri,
-              [string]$Method = 'Get',
               [System.IO.FileInfo]$FileItem = $null
             )
             for ($attempt = 1; $attempt -le 2; $attempt++) {
@@ -222,52 +221,78 @@ jobs:
                 Start-Sleep -Seconds 16
               }
               $script:vtCallCount++
+              $tmpResp = Join-Path $env:RUNNER_TEMP ("vt_resp_" + [Guid]::NewGuid().ToString('N') + ".json")
               try {
-                $headers = @{ 'x-apikey' = $vtKey }
                 if ($null -ne $FileItem) {
-                  return Invoke-RestMethod -Uri $Uri -Method Post -Headers $headers -Form @{ file = $FileItem } -TimeoutSec 300
+                  Push-Location -LiteralPath $FileItem.DirectoryName
+                  try {
+                    $httpCodeStr = (& curl.exe -sS -L --max-time 300 -o $tmpResp -w "%{http_code}" -H "accept: application/json" -H "x-apikey: $vtKey" -F "file=@$($FileItem.Name)" $Uri) | Out-String
+                  }
+                  finally {
+                    Pop-Location
+                  }
                 }
                 else {
-                  return Invoke-RestMethod -Uri $Uri -Method $Method -Headers $headers -TimeoutSec 60
+                  $httpCodeStr = (& curl.exe -sS -L --max-time 60 -o $tmpResp -w "%{http_code}" -H "accept: application/json" -H "x-apikey: $vtKey" $Uri) | Out-String
                 }
-              }
-              catch {
-                $statusCode = 0
-                if ($null -ne $_.Exception.Response) {
-                  $statusCode = [int]$_.Exception.Response.StatusCode
+                $curlExit = $LASTEXITCODE
+                $httpCode = 0
+                [void][int]::TryParse($httpCodeStr.Trim(), [ref]$httpCode)
+                $respBody = if (Test-Path -LiteralPath $tmpResp) { [System.IO.File]::ReadAllText($tmpResp, [System.Text.Encoding]::UTF8) } else { '' }
+
+                if ($httpCode -eq 401 -or $httpCode -eq 403) {
+                  throw "VirusTotal API rejected VT_API_KEY (HTTP $httpCode)."
                 }
-                if ($statusCode -eq 401 -or $statusCode -eq 403) {
-                  throw "VirusTotal API rejected VT_API_KEY (HTTP $statusCode). Check the VT_API_KEY repository secret."
-                }
-                if ($statusCode -eq 429 -and $attempt -eq 1) {
-                  Write-Warning "VirusTotal rate limit reached (HTTP 429); waiting 65s before retry..."
+                if ($httpCode -eq 429 -and $attempt -eq 1) {
+                  Write-Host "VirusTotal rate limit reached (HTTP 429); waiting 65s before retry..."
                   Start-Sleep -Seconds 65
                   continue
                 }
-                throw
+                if ($curlExit -ne 0 -and $httpCode -eq 0 -and $attempt -eq 1) {
+                  Write-Host "Transient curl transport error (exit $curlExit); retrying..."
+                  Start-Sleep -Seconds 10
+                  continue
+                }
+                if ($httpCode -lt 200 -or $httpCode -ge 300) {
+                  $errDetail = "curlExit=$curlExit"
+                  try {
+                    $ej = $respBody | ConvertFrom-Json
+                    if ($null -ne $ej.error) {
+                      $errDetail = "$($ej.error.code): $($ej.error.message)"
+                    }
+                  }
+                  catch { }
+                  throw "HTTP $httpCode ($errDetail)"
+                }
+                return ($respBody | ConvertFrom-Json)
+              }
+              finally {
+                if (Test-Path -LiteralPath $tmpResp) {
+                  Remove-Item -LiteralPath $tmpResp -Force -ErrorAction SilentlyContinue
+                }
               }
             }
           }
 
           foreach ($t in $targets) {
-            $ok = 'false'
+            $ok = 'failed'
             try {
               $item = Get-Item -LiteralPath $t.Path
               Write-Host "Uploading $($item.Name) ($([Math]::Round($item.Length / 1MB, 2)) MB) to VirusTotal..."
               $uploadUri = 'https://www.virustotal.com/api/v3/files'
               if ($item.Length -gt 32MB) {
-                $urlResp = Invoke-VtApi -Uri 'https://www.virustotal.com/api/v3/files/upload_url' -Method 'Get'
+                $urlResp = Invoke-VtApi -Uri 'https://www.virustotal.com/api/v3/files/upload_url'
                 if (-not [string]::IsNullOrWhiteSpace($urlResp.data)) {
-                  $uploadUri = $urlResp.data
+                  $uploadUri = ([string]$urlResp.data).Trim()
                 }
               }
-              $resp = Invoke-VtApi -Uri $uploadUri -Method 'Post' -FileItem $item
+              $resp = Invoke-VtApi -Uri $uploadUri -FileItem $item
               Write-Host "VirusTotal analysis queued for $($item.Name): $($resp.data.id)"
               $ok = 'true'
             }
             catch {
               if ($_.Exception.Message -match 'rejected VT_API_KEY') { throw }
-              Write-Warning "VirusTotal upload failed for $(Split-Path $t.Path -Leaf): $_"
+              Write-Host "::warning::VirusTotal upload failed for $(Split-Path $t.Path -Leaf): $($_.Exception.Message)"
             }
             "$($t.EnvFlag)=$ok" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           }
@@ -305,7 +330,10 @@ jobs:
             if ($okFlag -eq 'true') {
               return ('[Открыть отчёт](https://www.virustotal.com/gui/file/{0})' -f $sha)
             }
-            return 'Ожидает загрузки (`VT_API_KEY` не задан)'
+            if ($okFlag -eq 'missing_key') {
+              return 'Ожидает загрузки (`VT_API_KEY` не задан)'
+            }
+            return 'Ошибка загрузки на VirusTotal'
           }
           $vtPZip = Format-VtCell $pZipSha $env:VT_PORTABLE_ZIP_OK
           $vtPExe = Format-VtCell $pExeSha $env:VT_PORTABLE_EXE_OK
