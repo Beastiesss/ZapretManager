@@ -33,7 +33,39 @@ namespace ZapretManager
         Warning,
         Info,
         Save,
-        Trash
+        Trash,
+        Help,
+        Circle,
+        Gamepad,
+        YouTubePlay,
+        DiscordMascot,
+        GlobePlus,
+        Globe,
+        Edit,
+        Plus,
+        RouteSplit,
+        Sparkles,
+        Palette,
+        Refresh,
+        ShieldCheck,
+        Radar,
+        Stop,
+        Download,
+        Upload,
+        EyeOff,
+        Play,
+        FolderPlus,
+        User,
+        Wrench,
+        Eyedropper,
+        Copy,
+        TelegramPlane,
+        MenuExpand,
+        ChevronLeft,
+        Gear,
+        ArrowLeft,
+        ArrowDown,
+        Close
     }
 
     public static class AppIcons
@@ -161,7 +193,7 @@ namespace ZapretManager
 
         static void DrawBrandSantaHat(Graphics g, float s)
         {
-            using (Pen shPen = new Pen(Color.FromArgb(95, 0, 0, 0), s * 0.115f)
+            using (Pen shPen = new Pen(Color.FromArgb(140, 0, 0, 0), s * 0.13f)
             {
                 StartCap = LineCap.Round,
                 EndCap = LineCap.Round
@@ -563,6 +595,13 @@ namespace ZapretManager
                             g.DrawLine(pen, s * 0.50f, s * 0.46f, s * 0.50f, s * 0.70f);
                             break;
 
+                        case GlyphKind.Help:
+                            g.DrawEllipse(pen, s * 0.14f, s * 0.14f, s * 0.72f, s * 0.72f);
+                            g.DrawArc(pen, s * 0.35f, s * 0.27f, s * 0.30f, s * 0.24f, 195f, 225f);
+                            g.DrawLine(pen, s * 0.50f, s * 0.51f, s * 0.50f, s * 0.58f);
+                            g.FillEllipse(brush, s * 0.45f, s * 0.66f, s * 0.10f, s * 0.10f);
+                            break;
+
                         case GlyphKind.Save:
                             g.DrawPolygon(pen, new[]
                             {
@@ -600,6 +639,369 @@ namespace ZapretManager
                             });
                             g.DrawLine(pen, s * 0.42f, s * 0.43f, s * 0.43f, s * 0.71f);
                             g.DrawLine(pen, s * 0.58f, s * 0.43f, s * 0.57f, s * 0.71f);
+                            break;
+
+                        case GlyphKind.Circle:
+                            g.DrawEllipse(pen, s * 0.20f, s * 0.20f, s * 0.60f, s * 0.60f);
+                            break;
+
+                        case GlyphKind.Gamepad:
+                            using (GraphicsPath gp = new GraphicsPath())
+                            {
+                                gp.AddArc(s * 0.10f, s * 0.28f, s * 0.32f, s * 0.46f, 165f, 130f);
+                                gp.AddLine(s * 0.36f, s * 0.64f, s * 0.64f, s * 0.64f);
+                                gp.AddArc(s * 0.58f, s * 0.28f, s * 0.32f, s * 0.46f, 245f, 130f);
+                                gp.AddArc(s * 0.66f, s * 0.24f, s * 0.24f, s * 0.32f, 355f, -95f);
+                                gp.AddLine(s * 0.70f, s * 0.26f, s * 0.30f, s * 0.26f);
+                                gp.AddArc(s * 0.10f, s * 0.24f, s * 0.24f, s * 0.32f, 270f, -95f);
+                                gp.CloseFigure();
+                                g.DrawPath(pen, gp);
+                            }
+                            g.DrawLine(pen, s * 0.26f, s * 0.45f, s * 0.40f, s * 0.45f);
+                            g.DrawLine(pen, s * 0.33f, s * 0.38f, s * 0.33f, s * 0.52f);
+                            g.FillEllipse(brush, s * 0.62f, s * 0.38f, s * 0.08f, s * 0.08f);
+                            g.FillEllipse(brush, s * 0.70f, s * 0.47f, s * 0.08f, s * 0.08f);
+                            break;
+
+                        case GlyphKind.YouTubePlay:
+                            DrawRoundedRect(g, pen, s * 0.10f, s * 0.22f, s * 0.80f, s * 0.56f, s * 0.15f);
+                            g.FillPolygon(brush, new[]
+                            {
+                                new PointF(s * 0.43f, s * 0.37f),
+                                new PointF(s * 0.43f, s * 0.63f),
+                                new PointF(s * 0.65f, s * 0.50f)
+                            });
+                            break;
+
+                        case GlyphKind.DiscordMascot:
+                            using (GraphicsPath dm = new GraphicsPath())
+                            {
+                                dm.AddBezier(s * 0.24f, s * 0.28f, s * 0.38f, s * 0.20f, s * 0.62f, s * 0.20f, s * 0.76f, s * 0.28f);
+                                dm.AddBezier(s * 0.84f, s * 0.38f, s * 0.88f, s * 0.56f, s * 0.84f, s * 0.70f, s * 0.74f, s * 0.76f);
+                                dm.AddLine(s * 0.66f, s * 0.70f, s * 0.62f, s * 0.64f);
+                                dm.AddBezier(s * 0.56f, s * 0.67f, s * 0.44f, s * 0.67f, s * 0.38f, s * 0.64f, s * 0.38f, s * 0.64f);
+                                dm.AddLine(s * 0.34f, s * 0.70f, s * 0.26f, s * 0.76f);
+                                dm.AddBezier(s * 0.16f, s * 0.70f, s * 0.12f, s * 0.56f, s * 0.16f, s * 0.38f, s * 0.24f, s * 0.28f);
+                                dm.CloseFigure();
+                                g.DrawPath(pen, dm);
+                            }
+                            g.FillEllipse(brush, s * 0.33f, s * 0.43f, s * 0.12f, s * 0.14f);
+                            g.FillEllipse(brush, s * 0.55f, s * 0.43f, s * 0.12f, s * 0.14f);
+                            break;
+
+                        case GlyphKind.GlobePlus:
+                            g.DrawEllipse(pen, s * 0.15f, s * 0.15f, s * 0.66f, s * 0.66f);
+                            g.DrawEllipse(pen, s * 0.33f, s * 0.15f, s * 0.30f, s * 0.66f);
+                            g.DrawLine(pen, s * 0.16f, s * 0.48f, s * 0.80f, s * 0.48f);
+                            using (Pen pp = new Pen(color, stroke * 1.05f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                            {
+                                g.DrawLine(pp, s * 0.78f, s * 0.67f, s * 0.78f, s * 0.89f);
+                                g.DrawLine(pp, s * 0.67f, s * 0.78f, s * 0.89f, s * 0.78f);
+                            }
+                            break;
+
+                        case GlyphKind.Globe:
+                            g.DrawEllipse(pen, s * 0.14f, s * 0.14f, s * 0.72f, s * 0.72f);
+                            g.DrawEllipse(pen, s * 0.33f, s * 0.14f, s * 0.34f, s * 0.72f);
+                            g.DrawLine(pen, s * 0.15f, s * 0.50f, s * 0.85f, s * 0.50f);
+                            using (Pen latPen = new Pen(color, Math.Max(1f, stroke * 0.82f)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                            {
+                                g.DrawArc(latPen, s * 0.19f, s * 0.08f, s * 0.62f, s * 0.28f, 20f, 140f);
+                                g.DrawArc(latPen, s * 0.19f, s * 0.64f, s * 0.62f, s * 0.28f, 200f, 140f);
+                            }
+                            break;
+
+                        case GlyphKind.Edit:
+                            g.DrawPolygon(pen, new[]
+                            {
+                                new PointF(s * 0.20f, s * 0.80f),
+                                new PointF(s * 0.24f, s * 0.61f),
+                                new PointF(s * 0.69f, s * 0.16f),
+                                new PointF(s * 0.84f, s * 0.31f),
+                                new PointF(s * 0.39f, s * 0.76f)
+                            });
+                            g.DrawLine(pen, s * 0.59f, s * 0.26f, s * 0.74f, s * 0.41f);
+                            break;
+
+                        case GlyphKind.Plus:
+                            g.DrawLine(pen, s * 0.50f, s * 0.22f, s * 0.50f, s * 0.78f);
+                            g.DrawLine(pen, s * 0.22f, s * 0.50f, s * 0.78f, s * 0.50f);
+                            break;
+
+                        case GlyphKind.RouteSplit:
+                            g.DrawLine(pen, s * 0.50f, s * 0.84f, s * 0.50f, s * 0.52f);
+                            g.DrawLine(pen, s * 0.50f, s * 0.52f, s * 0.24f, s * 0.26f);
+                            g.DrawLine(pen, s * 0.50f, s * 0.52f, s * 0.76f, s * 0.26f);
+                            g.DrawLines(pen, new[] { new PointF(s * 0.24f, s * 0.44f), new PointF(s * 0.24f, s * 0.26f), new PointF(s * 0.42f, s * 0.26f) });
+                            g.DrawLines(pen, new[] { new PointF(s * 0.58f, s * 0.26f), new PointF(s * 0.76f, s * 0.26f), new PointF(s * 0.76f, s * 0.44f) });
+                            break;
+
+                        case GlyphKind.Sparkles:
+                            using (GraphicsPath sp = new GraphicsPath())
+                            {
+                                sp.AddPolygon(new[]
+                                {
+                                    new PointF(s * 0.44f, s * 0.14f),
+                                    new PointF(s * 0.52f, s * 0.40f),
+                                    new PointF(s * 0.78f, s * 0.48f),
+                                    new PointF(s * 0.52f, s * 0.56f),
+                                    new PointF(s * 0.44f, s * 0.82f),
+                                    new PointF(s * 0.36f, s * 0.56f),
+                                    new PointF(s * 0.10f, s * 0.48f),
+                                    new PointF(s * 0.36f, s * 0.40f)
+                                });
+                                g.DrawPath(pen, sp);
+                            }
+                            g.DrawLine(pen, s * 0.79f, s * 0.16f, s * 0.79f, s * 0.32f);
+                            g.DrawLine(pen, s * 0.71f, s * 0.24f, s * 0.87f, s * 0.24f);
+                            break;
+
+                        case GlyphKind.Palette:
+                            g.DrawArc(pen, s * 0.14f, s * 0.16f, s * 0.72f, s * 0.68f, 35f, 305f);
+                            g.DrawArc(pen, s * 0.56f, s * 0.52f, s * 0.28f, s * 0.22f, 160f, 190f);
+                            g.FillEllipse(brush, s * 0.29f, s * 0.40f, s * 0.10f, s * 0.10f);
+                            g.FillEllipse(brush, s * 0.44f, s * 0.26f, s * 0.10f, s * 0.10f);
+                            g.FillEllipse(brush, s * 0.62f, s * 0.31f, s * 0.10f, s * 0.10f);
+                            g.FillEllipse(brush, s * 0.34f, s * 0.61f, s * 0.10f, s * 0.10f);
+                            break;
+
+                        case GlyphKind.Refresh:
+                            g.DrawArc(pen, s * 0.18f, s * 0.18f, s * 0.64f, s * 0.64f, 40f, 285f);
+                            g.DrawLines(pen, new[]
+                            {
+                                new PointF(s * 0.62f, s * 0.16f),
+                                new PointF(s * 0.77f, s * 0.29f),
+                                new PointF(s * 0.60f, s * 0.35f)
+                            });
+                            break;
+
+                        case GlyphKind.ShieldCheck:
+                            using (GraphicsPath sc = new GraphicsPath())
+                            {
+                                sc.AddLine(s * 0.50f, s * 0.12f, s * 0.82f, s * 0.24f);
+                                sc.AddLine(s * 0.82f, s * 0.24f, s * 0.82f, s * 0.52f);
+                                sc.AddBezier(s * 0.82f, s * 0.52f, s * 0.82f, s * 0.72f, s * 0.65f, s * 0.84f, s * 0.50f, s * 0.90f);
+                                sc.AddBezier(s * 0.50f, s * 0.90f, s * 0.35f, s * 0.84f, s * 0.18f, s * 0.72f, s * 0.18f, s * 0.52f);
+                                sc.AddLine(s * 0.18f, s * 0.52f, s * 0.18f, s * 0.24f);
+                                sc.CloseFigure();
+                                g.DrawPath(pen, sc);
+                            }
+                            g.DrawLines(pen, new[]
+                            {
+                                new PointF(s * 0.34f, s * 0.50f),
+                                new PointF(s * 0.45f, s * 0.62f),
+                                new PointF(s * 0.68f, s * 0.37f)
+                            });
+                            break;
+
+                        case GlyphKind.Radar:
+                            g.FillEllipse(brush, s * 0.43f, s * 0.43f, s * 0.14f, s * 0.14f);
+                            g.DrawArc(pen, s * 0.28f, s * 0.28f, s * 0.44f, s * 0.44f, -45f, 90f);
+                            g.DrawArc(pen, s * 0.28f, s * 0.28f, s * 0.44f, s * 0.44f, 135f, 90f);
+                            g.DrawArc(pen, s * 0.13f, s * 0.13f, s * 0.74f, s * 0.74f, -45f, 90f);
+                            g.DrawArc(pen, s * 0.13f, s * 0.13f, s * 0.74f, s * 0.74f, 135f, 90f);
+                            break;
+
+                        case GlyphKind.Stop:
+                            DrawRoundedRect(g, pen, s * 0.22f, s * 0.22f, s * 0.56f, s * 0.56f, s * 0.11f);
+                            break;
+
+                        case GlyphKind.Download:
+                            g.DrawLine(pen, s * 0.50f, s * 0.16f, s * 0.50f, s * 0.64f);
+                            g.DrawLines(pen, new[]
+                            {
+                                new PointF(s * 0.30f, s * 0.46f),
+                                new PointF(s * 0.50f, s * 0.66f),
+                                new PointF(s * 0.70f, s * 0.46f)
+                            });
+                            g.DrawLines(pen, new[]
+                            {
+                                new PointF(s * 0.18f, s * 0.66f),
+                                new PointF(s * 0.18f, s * 0.82f),
+                                new PointF(s * 0.82f, s * 0.82f),
+                                new PointF(s * 0.82f, s * 0.66f)
+                            });
+                            break;
+
+                        case GlyphKind.Upload:
+                            g.DrawLine(pen, s * 0.50f, s * 0.66f, s * 0.50f, s * 0.18f);
+                            g.DrawLines(pen, new[]
+                            {
+                                new PointF(s * 0.30f, s * 0.36f),
+                                new PointF(s * 0.50f, s * 0.16f),
+                                new PointF(s * 0.70f, s * 0.36f)
+                            });
+                            g.DrawLines(pen, new[]
+                            {
+                                new PointF(s * 0.18f, s * 0.66f),
+                                new PointF(s * 0.18f, s * 0.82f),
+                                new PointF(s * 0.82f, s * 0.82f),
+                                new PointF(s * 0.82f, s * 0.66f)
+                            });
+                            break;
+
+                        case GlyphKind.EyeOff:
+                            g.DrawArc(pen, s * 0.14f, s * 0.28f, s * 0.72f, s * 0.46f, 195f, 150f);
+                            g.DrawArc(pen, s * 0.14f, s * 0.26f, s * 0.72f, s * 0.46f, 15f, 150f);
+                            g.DrawEllipse(pen, s * 0.40f, s * 0.40f, s * 0.20f, s * 0.20f);
+                            g.DrawLine(pen, s * 0.18f, s * 0.82f, s * 0.82f, s * 0.18f);
+                            break;
+
+                        case GlyphKind.Play:
+                            using (GraphicsPath pl = new GraphicsPath())
+                            {
+                                pl.AddPolygon(new[]
+                                {
+                                    new PointF(s * 0.28f, s * 0.18f),
+                                    new PointF(s * 0.80f, s * 0.50f),
+                                    new PointF(s * 0.28f, s * 0.82f)
+                                });
+                                g.DrawPath(pen, pl);
+                                g.FillPath(brush, pl);
+                            }
+                            break;
+
+                        case GlyphKind.FolderPlus:
+                            using (GraphicsPath fp = new GraphicsPath())
+                            {
+                                fp.AddLine(s * 0.14f, s * 0.26f, s * 0.40f, s * 0.26f);
+                                fp.AddLine(s * 0.40f, s * 0.26f, s * 0.48f, s * 0.36f);
+                                fp.AddLine(s * 0.48f, s * 0.36f, s * 0.86f, s * 0.36f);
+                                fp.AddLine(s * 0.86f, s * 0.36f, s * 0.86f, s * 0.80f);
+                                fp.AddLine(s * 0.86f, s * 0.80f, s * 0.14f, s * 0.80f);
+                                fp.CloseFigure();
+                                g.DrawPath(pen, fp);
+                            }
+                            g.DrawLine(pen, s * 0.50f, s * 0.47f, s * 0.50f, s * 0.69f);
+                            g.DrawLine(pen, s * 0.39f, s * 0.58f, s * 0.61f, s * 0.58f);
+                            break;
+
+                        case GlyphKind.User:
+                            g.DrawEllipse(pen, s * 0.33f, s * 0.16f, s * 0.34f, s * 0.34f);
+                            g.DrawArc(pen, s * 0.18f, s * 0.56f, s * 0.64f, s * 0.50f, 195f, 150f);
+                            break;
+
+                        case GlyphKind.Wrench:
+                            using (GraphicsPath wr = new GraphicsPath())
+                            {
+                                wr.AddArc(s * 0.50f, s * 0.12f, s * 0.38f, s * 0.38f, -15f, -210f);
+                                g.DrawPath(pen, wr);
+                            }
+                            g.DrawLine(pen, s * 0.57f, s * 0.41f, s * 0.20f, s * 0.78f);
+                            g.DrawLine(pen, s * 0.67f, s * 0.50f, s * 0.30f, s * 0.87f);
+                            g.DrawArc(pen, s * 0.17f, s * 0.74f, s * 0.16f, s * 0.16f, 45f, 180f);
+                            g.DrawLine(pen, s * 0.68f, s * 0.26f, s * 0.81f, s * 0.13f);
+                            break;
+
+                        case GlyphKind.Eyedropper:
+                            g.DrawLine(pen, s * 0.20f, s * 0.80f, s * 0.56f, s * 0.44f);
+                            g.DrawLine(pen, s * 0.30f, s * 0.90f, s * 0.66f, s * 0.54f);
+                            g.DrawLine(pen, s * 0.16f, s * 0.86f, s * 0.22f, s * 0.78f);
+                            g.DrawLine(pen, s * 0.16f, s * 0.86f, s * 0.30f, s * 0.90f);
+                            g.DrawLine(pen, s * 0.47f, s * 0.35f, s * 0.73f, s * 0.61f);
+                            g.DrawLine(pen, s * 0.56f, s * 0.44f, s * 0.71f, s * 0.29f);
+                            g.DrawLine(pen, s * 0.66f, s * 0.54f, s * 0.81f, s * 0.39f);
+                            g.DrawArc(pen, s * 0.65f, s * 0.18f, s * 0.22f, s * 0.22f, -135f, 180f);
+                            break;
+
+                        case GlyphKind.Copy:
+                            DrawRoundedRect(g, pen, s * 0.34f, s * 0.30f, s * 0.48f, s * 0.56f, s * 0.08f);
+                            g.DrawLines(pen, new[]
+                            {
+                                new PointF(s * 0.26f, s * 0.68f),
+                                new PointF(s * 0.18f, s * 0.68f),
+                                new PointF(s * 0.18f, s * 0.16f),
+                                new PointF(s * 0.64f, s * 0.16f),
+                                new PointF(s * 0.64f, s * 0.22f)
+                            });
+                            break;
+
+                        case GlyphKind.TelegramPlane:
+                            using (GraphicsPath tg = new GraphicsPath())
+                            {
+                                tg.AddPolygon(new[]
+                                {
+                                    new PointF(s * 0.12f, s * 0.48f),
+                                    new PointF(s * 0.88f, s * 0.18f),
+                                    new PointF(s * 0.72f, s * 0.84f),
+                                    new PointF(s * 0.48f, s * 0.62f),
+                                    new PointF(s * 0.34f, s * 0.74f),
+                                    new PointF(s * 0.36f, s * 0.54f)
+                                });
+                                g.DrawPath(pen, tg);
+                            }
+                            g.DrawLine(pen, s * 0.36f, s * 0.54f, s * 0.84f, s * 0.22f);
+                            break;
+
+                        case GlyphKind.MenuExpand:
+                            g.DrawLine(pen, s * 0.14f, s * 0.26f, s * 0.56f, s * 0.26f);
+                            g.DrawLine(pen, s * 0.14f, s * 0.50f, s * 0.50f, s * 0.50f);
+                            g.DrawLine(pen, s * 0.14f, s * 0.74f, s * 0.56f, s * 0.74f);
+                            g.DrawLines(pen, new[]
+                            {
+                                new PointF(s * 0.66f, s * 0.34f),
+                                new PointF(s * 0.84f, s * 0.50f),
+                                new PointF(s * 0.66f, s * 0.66f)
+                            });
+                            break;
+
+                        case GlyphKind.ChevronLeft:
+                            g.DrawLines(pen, new[]
+                            {
+                                new PointF(s * 0.62f, s * 0.22f),
+                                new PointF(s * 0.34f, s * 0.50f),
+                                new PointF(s * 0.62f, s * 0.78f)
+                            });
+                            break;
+
+                        case GlyphKind.Gear:
+                            {
+                                float cx = s * 0.50f;
+                                float cy = s * 0.50f;
+                                float rOuter = s * 0.42f;
+                                float rInner = s * 0.30f;
+                                int teeth = 8;
+                                List<PointF> gearPts = new List<PointF>(teeth * 4);
+                                for (int i = 0; i < teeth; i++)
+                                {
+                                    double baseAng = i * (2.0 * Math.PI / teeth);
+                                    double a0 = baseAng - 0.16;
+                                    double a1 = baseAng - 0.11;
+                                    double a2 = baseAng + 0.11;
+                                    double a3 = baseAng + 0.16;
+                                    gearPts.Add(new PointF(cx + (float)(Math.Cos(a0) * rInner), cy + (float)(Math.Sin(a0) * rInner)));
+                                    gearPts.Add(new PointF(cx + (float)(Math.Cos(a1) * rOuter), cy + (float)(Math.Sin(a1) * rOuter)));
+                                    gearPts.Add(new PointF(cx + (float)(Math.Cos(a2) * rOuter), cy + (float)(Math.Sin(a2) * rOuter)));
+                                    gearPts.Add(new PointF(cx + (float)(Math.Cos(a3) * rInner), cy + (float)(Math.Sin(a3) * rInner)));
+                                }
+                                g.DrawPolygon(pen, gearPts.ToArray());
+                                g.DrawEllipse(pen, cx - s * 0.13f, cy - s * 0.13f, s * 0.26f, s * 0.26f);
+                            }
+                            break;
+
+                        case GlyphKind.ArrowLeft:
+                            g.DrawLine(pen, s * 0.80f, s * 0.50f, s * 0.22f, s * 0.50f);
+                            g.DrawLines(pen, new[]
+                            {
+                                new PointF(s * 0.44f, s * 0.26f),
+                                new PointF(s * 0.20f, s * 0.50f),
+                                new PointF(s * 0.44f, s * 0.74f)
+                            });
+                            break;
+
+                        case GlyphKind.ArrowDown:
+                            g.DrawLine(pen, s * 0.50f, s * 0.20f, s * 0.50f, s * 0.78f);
+                            g.DrawLines(pen, new[]
+                            {
+                                new PointF(s * 0.26f, s * 0.56f),
+                                new PointF(s * 0.50f, s * 0.80f),
+                                new PointF(s * 0.74f, s * 0.56f)
+                            });
+                            break;
+
+                        case GlyphKind.Close:
+                            g.DrawLine(pen, s * 0.24f, s * 0.24f, s * 0.76f, s * 0.76f);
+                            g.DrawLine(pen, s * 0.76f, s * 0.24f, s * 0.24f, s * 0.76f);
                             break;
                     }
                 }

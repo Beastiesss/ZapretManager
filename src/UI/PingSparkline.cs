@@ -15,13 +15,35 @@ namespace ZapretManager
         static readonly Color DiscordColor = Color.FromArgb(110, 123, 255);
         static readonly Color YouTubeColor = Color.FromArgb(255, 0, 51);
         static readonly Color LossColor = Color.FromArgb(239, 68, 68);
+        static readonly Font HeadFont = new Font("Segoe UI Semibold", 8.5f);
+        static readonly Font ValFont = new Font("Segoe UI Semibold", 8.2f);
+        static readonly Font WaitFont = new Font("Segoe UI", 8.2f);
+        static readonly Font AxisFont = new Font("Segoe UI", 7.1f);
+        static readonly Font TipFont = new Font("Segoe UI Semibold", 8f);
+        static readonly Font ResetIconFont = new Font("Segoe UI Semibold", 8.6f);
 
+        readonly ToolTip tip;
         Point mousePos = new Point(-1000, -1000);
         bool mouseInside;
+        Rectangle resetLeftRect;
+        Rectangle resetRightRect;
+        int hoveredReset;
         string discordPingOverride;
         bool discordLossOverride;
         string youtubePingOverride;
         bool youtubeLossOverride;
+
+        public void ResetHistory()
+        {
+            discordHistory.Clear();
+            youtubeHistory.Clear();
+            discordPingOverride = null;
+            youtubePingOverride = null;
+            discordLossOverride = false;
+            youtubeLossOverride = false;
+            hoveredReset = 0;
+            Invalidate();
+        }
 
         public void SetAnimatedHeaderText(string discordText, bool discordLoss, string youtubeText, bool youtubeLoss)
         {
@@ -43,19 +65,50 @@ namespace ZapretManager
             ResizeRedraw = true;
             Height = 114;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
+            tip = new ToolTip { InitialDelay = 220, ReshowDelay = 80, AutoPopDelay = 3500 };
 
             MouseMove += delegate(object s, MouseEventArgs e)
             {
                 mouseInside = true;
                 mousePos = e.Location;
+                int hr = 0;
+                if ((discordHistory.Count > 0 || youtubeHistory.Count > 0))
+                {
+                    if (!resetLeftRect.IsEmpty && resetLeftRect.Contains(e.Location)) hr = 1;
+                    else if (!resetRightRect.IsEmpty && resetRightRect.Contains(e.Location)) hr = 2;
+                }
+                if (hr != hoveredReset)
+                {
+                    hoveredReset = hr;
+                    Cursor = hr > 0 ? Cursors.Hand : Cursors.Default;
+                    tip.SetToolTip(this, hr > 0 ? "Сбросить историю графика" : "");
+                }
                 Invalidate();
+            };
+            MouseClick += delegate(object s, MouseEventArgs e)
+            {
+                if (e.Button != MouseButtons.Left) return;
+                if ((discordHistory.Count > 0 || youtubeHistory.Count > 0)
+                    && ((!resetLeftRect.IsEmpty && resetLeftRect.Contains(e.Location))
+                     || (!resetRightRect.IsEmpty && resetRightRect.Contains(e.Location))))
+                {
+                    ResetHistory();
+                }
             };
             MouseLeave += delegate
             {
                 mouseInside = false;
+                hoveredReset = 0;
+                Cursor = Cursors.Default;
                 mousePos = new Point(-1000, -1000);
                 Invalidate();
             };
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && tip != null) tip.Dispose();
+            base.Dispose(disposing);
         }
 
         public void AddSample(long discordMs, bool discordOk, long youtubeMs, bool youtubeOk)
@@ -81,11 +134,11 @@ namespace ZapretManager
             Rectangle leftCard = new Rectangle(0, 0, cardW, Height);
             Rectangle rightCard = new Rectangle(cardW + gap, 0, Math.Max(120, Width - cardW - gap), Height);
 
-            DrawGraphCard(g, p, leftCard, "Discord", discordHistory, DiscordColor, discordPingOverride, discordLossOverride);
-            DrawGraphCard(g, p, rightCard, "YouTube", youtubeHistory, YouTubeColor, youtubePingOverride, youtubeLossOverride);
+            resetLeftRect = DrawGraphCard(g, p, leftCard, "Discord", discordHistory, DiscordColor, discordPingOverride, discordLossOverride, hoveredReset == 1);
+            resetRightRect = DrawGraphCard(g, p, rightCard, "YouTube", youtubeHistory, YouTubeColor, youtubePingOverride, youtubeLossOverride, hoveredReset == 2);
         }
 
-        void DrawGraphCard(Graphics g, ThemePalette p, Rectangle card, string title, List<long> data, Color color, string overrideText, bool overrideLoss)
+        Rectangle DrawGraphCard(Graphics g, ThemePalette p, Rectangle card, string title, List<long> data, Color color, string overrideText, bool overrideLoss, bool resetHov)
         {
             using (SolidBrush bg = new SolidBrush(p.BgCard))
                 g.FillRectangle(bg, card);
@@ -93,18 +146,30 @@ namespace ZapretManager
                 g.DrawRectangle(border, card.X, card.Y, card.Width - 1, card.Height - 1);
 
             string legend = FormatCurrent(data, overrideText);
-            using (Font fHead = new Font("Segoe UI Semibold", 8.5f))
-            using (Font fVal = new Font("Segoe UI Semibold", 8.2f))
-            {
-                using (SolidBrush dot = new SolidBrush(color))
-                    g.FillEllipse(dot, card.X + 10, card.Y + 9, 7, 7);
-                TextRenderer.DrawText(g, title, fHead, new Point(card.X + 21, card.Y + 5), color);
+            using (SolidBrush dot = new SolidBrush(color))
+                g.FillEllipse(dot, card.X + 10, card.Y + 9, 7, 7);
+            TextRenderer.DrawText(g, title, HeadFont, new Point(card.X + 21, card.Y + 5), color);
 
-                Size valSz = TextRenderer.MeasureText(legend, fVal);
-                bool isLoss = !string.IsNullOrEmpty(overrideText) ? overrideLoss : (data.Count > 0 && data[data.Count - 1] < 0);
-                Color valCol = isLoss ? LossColor : p.TextPrimary;
-                TextRenderer.DrawText(g, legend, fVal, new Point(card.Right - valSz.Width - 8, card.Y + 5), valCol);
+            Rectangle rBtn = Rectangle.Empty;
+            int rightReserve = 8;
+            if (discordHistory.Count > 0 || youtubeHistory.Count > 0)
+            {
+                rBtn = new Rectangle(card.Right - 25, card.Y + 4, 18, 18);
+                if (resetHov)
+                {
+                    using (GraphicsPath rp = Theme.CreateRoundedPath(rBtn, 4f))
+                    using (SolidBrush rb = new SolidBrush(p.BgHover))
+                        g.FillPath(rb, rp);
+                }
+                TextRenderer.DrawText(g, "↺", ResetIconFont, rBtn, resetHov ? p.Accent : p.TextMuted,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                rightReserve = 28;
             }
+
+            Size valSz = TextRenderer.MeasureText(legend, ValFont);
+            bool isLoss = !string.IsNullOrEmpty(overrideText) ? overrideLoss : (data.Count > 0 && data[data.Count - 1] < 0);
+            Color valCol = isLoss ? LossColor : p.TextPrimary;
+            TextRenderer.DrawText(g, legend, ValFont, new Point(card.Right - valSz.Width - rightReserve, card.Y + 5), valCol);
 
             Rectangle plot = new Rectangle(card.X + 10, card.Y + 25, Math.Max(40, card.Width - 20), Math.Max(26, card.Height - 35));
 
@@ -129,23 +194,19 @@ namespace ZapretManager
 
             if (data.Count == 0)
             {
-                using (Font f = new Font("Segoe UI", 8.2f))
-                    TextRenderer.DrawText(g, "Ожидание замера…", f, plot, p.TextMuted,
-                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-                return;
+                TextRenderer.DrawText(g, "Ожидание замера…", WaitFont, plot, p.TextMuted,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                return rBtn;
             }
 
             long rawMax = 100;
             foreach (long v in data) if (v > rawMax) rawMax = v;
             long maxVal = NiceScaleMax(rawMax);
 
-            using (Font fAxis = new Font("Segoe UI", 7.1f))
-            {
-                string maxText = maxVal + " мс";
-                Size maxSz = TextRenderer.MeasureText(maxText, fAxis);
-                TextRenderer.DrawText(g, maxText, fAxis, new Point(plot.Right - maxSz.Width - 2, plot.Top + 1), p.TextMuted);
-                TextRenderer.DrawText(g, "0 мс", fAxis, new Point(plot.Left + 3, plot.Bottom - 12), p.TextMuted);
-            }
+            string maxText = maxVal + " мс";
+            Size maxSz = TextRenderer.MeasureText(maxText, AxisFont);
+            TextRenderer.DrawText(g, maxText, AxisFont, new Point(plot.Right - maxSz.Width - 2, plot.Top + 1), p.TextMuted);
+            TextRenderer.DrawText(g, "0 мс", AxisFont, new Point(plot.Left + 3, plot.Bottom - 12), p.TextMuted);
 
             float step = (float)plot.Width / (MaxSamples - 1);
             float startX = plot.Right - (data.Count - 1) * step;
@@ -216,27 +277,25 @@ namespace ZapretManager
                         g.FillEllipse(inner, hp.X - 2f, hp.Y - 2f, 4f, 4f);
 
                     string tip = hv >= 0 ? (hv + " мс") : "нет ответа";
-                    using (Font ft = new Font("Segoe UI Semibold", 8f))
-                    {
-                        Size ts = TextRenderer.MeasureText(tip, ft);
-                        int bw = ts.Width + 10;
-                        int bh = ts.Height + 4;
-                        int bx = (int)Math.Round(hp.X - bw / 2f);
-                        int by = (int)Math.Round(hp.Y - bh - 7f);
-                        if (bx < plot.Left + 2) bx = plot.Left + 2;
-                        if (bx + bw > plot.Right - 2) bx = plot.Right - bw - 2;
-                        if (by < plot.Top + 2) by = Math.Min(plot.Bottom - bh - 2, (int)Math.Round(hp.Y + 8f));
+                    Size ts = TextRenderer.MeasureText(tip, TipFont);
+                    int bw = ts.Width + 10;
+                    int bh = ts.Height + 4;
+                    int bx = (int)Math.Round(hp.X - bw / 2f);
+                    int by = (int)Math.Round(hp.Y - bh - 7f);
+                    if (bx < plot.Left + 2) bx = plot.Left + 2;
+                    if (bx + bw > plot.Right - 2) bx = plot.Right - bw - 2;
+                    if (by < plot.Top + 2) by = Math.Min(plot.Bottom - bh - 2, (int)Math.Round(hp.Y + 8f));
 
-                        Rectangle pill = new Rectangle(bx, by, bw, bh);
-                        using (SolidBrush pb = new SolidBrush(p.IsDark ? Color.FromArgb(238, 22, 26, 36) : Color.FromArgb(245, 255, 255, 255)))
-                            g.FillRectangle(pb, pill);
-                        using (Pen pp = new Pen(hc, 1f))
-                            g.DrawRectangle(pp, pill.X, pill.Y, pill.Width - 1, pill.Height - 1);
-                        TextRenderer.DrawText(g, tip, ft, pill, hc,
-                            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-                    }
+                    Rectangle pill = new Rectangle(bx, by, bw, bh);
+                    using (SolidBrush pb = new SolidBrush(p.IsDark ? Color.FromArgb(238, 22, 26, 36) : Color.FromArgb(245, 255, 255, 255)))
+                        g.FillRectangle(pb, pill);
+                    using (Pen pp = new Pen(hc, 1f))
+                        g.DrawRectangle(pp, pill.X, pill.Y, pill.Width - 1, pill.Height - 1);
+                    TextRenderer.DrawText(g, tip, TipFont, pill, hc,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
                 }
             }
+            return rBtn;
         }
 
         static long NiceScaleMax(long rawMax)

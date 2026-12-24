@@ -619,11 +619,169 @@ namespace ZapretManager
         }
     }
 
+    public enum CatPoseKind
+    {
+        IdleSit,
+        Walk1,
+        Walk2,
+        Crouch,
+        Jump,
+        PatHappy,
+        Grabbed,
+        SadFront,
+        StareFront
+    }
+
+    public sealed class CatPoseAnchor
+    {
+        public PointF HeadCrown;
+        public float HatTiltX;
+        public PointF[] Paws = Array.Empty<PointF>();
+    }
+
+    public interface ICatRenderer : IDisposable
+    {
+        bool HasSprites { get; }
+        void RenderPose(Graphics g, CatPoseKind pose, ThemePalette p, bool isGrabbed, float walkCycle, float tailPhase, float blinkLeft, float patAnimTimer, float sadSighTimer, Action<Graphics, ThemePalette, CatPoseKind> proceduralFallback);
+    }
+
+    public sealed class ProceduralCatRenderer : ICatRenderer
+    {
+        public bool HasSprites { get { return false; } }
+
+        public void RenderPose(Graphics g, CatPoseKind pose, ThemePalette p, bool isGrabbed, float walkCycle, float tailPhase, float blinkLeft, float patAnimTimer, float sadSighTimer, Action<Graphics, ThemePalette, CatPoseKind> proceduralFallback)
+        {
+            if (proceduralFallback != null)
+                proceduralFallback(g, p, pose);
+        }
+
+        public void Dispose() { }
+    }
+
+    public sealed class SpriteCatRenderer : ICatRenderer
+    {
+        static readonly (CatPoseKind Pose, string ResourceSuffix)[] ResourceMap = new[]
+        {
+            (CatPoseKind.IdleSit,    "cat_idle_sit.png"),
+            (CatPoseKind.Walk1,      "cat_walk_1.png"),
+            (CatPoseKind.Walk2,      "cat_walk_2.png"),
+            (CatPoseKind.Crouch,     "cat_crouch.png"),
+            (CatPoseKind.Jump,       "cat_jump.png"),
+            (CatPoseKind.PatHappy,   "cat_pat_happy.png"),
+            (CatPoseKind.Grabbed,    "cat_grabbed.png"),
+            (CatPoseKind.SadFront,   "cat_sad_front.png"),
+            (CatPoseKind.StareFront, "cat_stare_front.png")
+        };
+
+        static readonly Dictionary<CatPoseKind, CatPoseAnchor> DefaultAnchors = new Dictionary<CatPoseKind, CatPoseAnchor>
+        {
+            { CatPoseKind.IdleSit,    new CatPoseAnchor { HeadCrown = new PointF(4f, -22f),  HatTiltX = -11f } },
+            { CatPoseKind.Walk1,      new CatPoseAnchor { HeadCrown = new PointF(8f, -21f),  HatTiltX = -12f } },
+            { CatPoseKind.Walk2,      new CatPoseAnchor { HeadCrown = new PointF(8f, -21f),  HatTiltX = -12f } },
+            { CatPoseKind.Crouch,     new CatPoseAnchor { HeadCrown = new PointF(9f, -15f),  HatTiltX = -12f } },
+            { CatPoseKind.Jump,       new CatPoseAnchor { HeadCrown = new PointF(8f, -22f),  HatTiltX = -13f } },
+            { CatPoseKind.PatHappy,   new CatPoseAnchor { HeadCrown = new PointF(6f, -21f),  HatTiltX = -11f } },
+            { CatPoseKind.Grabbed,    new CatPoseAnchor { HeadCrown = new PointF(0f, -25f),  HatTiltX = -10f } },
+            { CatPoseKind.SadFront,   new CatPoseAnchor { HeadCrown = new PointF(0f, -22f),  HatTiltX = -11f } },
+            { CatPoseKind.StareFront, new CatPoseAnchor { HeadCrown = new PointF(0f, -23f),  HatTiltX = -11f } }
+        };
+
+        readonly Dictionary<CatPoseKind, Bitmap> sprites = new Dictionary<CatPoseKind, Bitmap>();
+
+        public bool HasSprites { get { return sprites.Count == ResourceMap.Length; } }
+
+        public SpriteCatRenderer()
+        {
+            LoadEmbeddedSprites();
+        }
+
+        void LoadEmbeddedSprites()
+        {
+            try
+            {
+                Assembly asm = typeof(SpriteCatRenderer).Assembly;
+                string[] names = asm.GetManifestResourceNames();
+                foreach (var item in ResourceMap)
+                {
+                    string match = null;
+                    for (int i = 0; i < names.Length; i++)
+                    {
+                        if (names[i].EndsWith(item.ResourceSuffix, StringComparison.OrdinalIgnoreCase))
+                        {
+                            match = names[i];
+                            break;
+                        }
+                    }
+                    if (match == null) continue;
+                    using (Stream s = asm.GetManifestResourceStream(match))
+                    {
+                        if (s == null) continue;
+                        using (Bitmap raw = new Bitmap(s))
+                            sprites[item.Pose] = new Bitmap(raw);
+                    }
+                }
+            }
+            catch { }
+        }
+
+        public void RenderPose(Graphics g, CatPoseKind pose, ThemePalette p, bool isGrabbed, float walkCycle, float tailPhase, float blinkLeft, float patAnimTimer, float sadSighTimer, Action<Graphics, ThemePalette, CatPoseKind> proceduralFallback)
+        {
+            Bitmap bmp;
+            if (!HasSprites || !sprites.TryGetValue(pose, out bmp) || bmp == null)
+            {
+                if (proceduralFallback != null) proceduralFallback(g, p, pose);
+                return;
+            }
+
+            InterpolationMode prevI = g.InterpolationMode;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.DrawImage(bmp, new RectangleF(-32f, -34f, 64f, 64f));
+            g.InterpolationMode = prevI;
+
+            if (p.IsNewYear)
+            {
+                CatPoseAnchor anchor;
+                if (!DefaultAnchors.TryGetValue(pose, out anchor))
+                    anchor = DefaultAnchors[CatPoseKind.IdleSit];
+                float bob = (float)Math.Sin(tailPhase) * 0.9f;
+                CatOverlayWindow.DrawCatSantaHat(g, anchor.HeadCrown.X, anchor.HeadCrown.Y, anchor.HatTiltX, bob, Color.FromArgb(59, 66, 82));
+            }
+        }
+
+        public void Dispose()
+        {
+            foreach (Bitmap bmp in sprites.Values)
+            {
+                if (bmp != null) bmp.Dispose();
+            }
+            sprites.Clear();
+        }
+    }
+
     public sealed class CatOverlayWindow : Form
     {
         const int WS_EX_LAYERED = 0x80000;
         const int WS_EX_NOACTIVATE = 0x08000000;
         const int WS_EX_TOOLWINDOW = 0x80;
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct ICONINFO
+        {
+            public bool fIcon;
+            public int xHotspot;
+            public int yHotspot;
+            public IntPtr hbmMask;
+            public IntPtr hbmColor;
+        }
+
+        [DllImport("user32.dll", SetLastError = true)]
+        static extern IntPtr CreateIconIndirect(ref ICONINFO piconinfo);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        static extern bool DestroyIcon(IntPtr hIcon);
+
+        [DllImport("gdi32.dll")]
+        static extern bool DeleteObject(IntPtr hObject);
 
         enum CatState
         {
@@ -659,7 +817,10 @@ namespace ZapretManager
         readonly System.Windows.Forms.Timer animTimer;
         readonly Stopwatch clock = new Stopwatch();
         readonly LayeredDibSurface dib = new LayeredDibSurface();
+        readonly ICatRenderer catRenderer = new ProceduralCatRenderer();
         readonly List<HeartParticle> hearts = new List<HeartParticle>();
+        Cursor grabDotCursor;
+        IntPtr grabDotHandle;
         long lastTicks;
 
         CatState state = CatState.Hidden;
@@ -782,6 +943,7 @@ namespace ZapretManager
         public void SyncTheme()
         {
             sadSoundPlayed = false;
+            RebuildGrabDotCursor(Theme.Current.Accent);
             if (Theme.Current.HasParticles && state == CatState.SadSitting)
             {
                 boredomTimer = 0f;
@@ -790,6 +952,75 @@ namespace ZapretManager
             }
             if (state != CatState.Hidden)
                 RenderFrame();
+        }
+
+        void RebuildGrabDotCursor(Color accent)
+        {
+            ReleaseGrabDotCursor();
+            try
+            {
+                using (Bitmap bmp = new Bitmap(10, 10, PixelFormat.Format32bppArgb))
+                using (Graphics g = Graphics.FromImage(bmp))
+                {
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.Clear(Color.Transparent);
+                    using (SolidBrush inner = new SolidBrush(Color.FromArgb(115, 255, 255, 255)))
+                        g.FillEllipse(inner, 3.5f, 3.5f, 3f, 3f);
+                    using (Pen ring = new Pen(Color.FromArgb(165, accent), 1.3f))
+                        g.DrawEllipse(ring, 1.8f, 1.8f, 6.4f, 6.4f);
+
+                    IntPtr hColor = bmp.GetHbitmap(Color.Transparent);
+                    IntPtr hMask = IntPtr.Zero;
+                    try
+                    {
+                        using (Bitmap maskBmp = new Bitmap(10, 10, PixelFormat.Format1bppIndexed))
+                            hMask = maskBmp.GetHbitmap();
+                        ICONINFO ii = new ICONINFO
+                        {
+                            fIcon = false,
+                            xHotspot = 5,
+                            yHotspot = 5,
+                            hbmMask = hMask,
+                            hbmColor = hColor
+                        };
+                        grabDotHandle = CreateIconIndirect(ref ii);
+                        if (grabDotHandle != IntPtr.Zero)
+                            grabDotCursor = new Cursor(grabDotHandle);
+                    }
+                    finally
+                    {
+                        if (hColor != IntPtr.Zero) DeleteObject(hColor);
+                        if (hMask != IntPtr.Zero) DeleteObject(hMask);
+                    }
+                }
+            }
+            catch
+            {
+                ReleaseGrabDotCursor();
+            }
+        }
+
+        void ReleaseGrabDotCursor()
+        {
+            if (Cursor == grabDotCursor)
+                Cursor = Cursors.Hand;
+            if (grabDotCursor != null)
+            {
+                try { grabDotCursor.Dispose(); } catch { }
+                grabDotCursor = null;
+            }
+            if (grabDotHandle != IntPtr.Zero)
+            {
+                try { DestroyIcon(grabDotHandle); } catch { }
+                grabDotHandle = IntPtr.Zero;
+            }
+        }
+
+        protected override void OnMouseCaptureChanged(EventArgs e)
+        {
+            base.OnMouseCaptureChanged(e);
+            if (!Capture && Cursor != Cursors.Hand)
+                Cursor = Cursors.Hand;
         }
 
         void SyncVisibility()
@@ -880,6 +1111,8 @@ namespace ZapretManager
                     swayAngle = 0f;
                     swayVel = 0f;
                     lastGrabScreenX = cur.X;
+                    if (grabDotCursor == null) RebuildGrabDotCursor(Theme.Current.Accent);
+                    Cursor = grabDotCursor ?? Cursors.Default;
                 }
             }
 
@@ -903,6 +1136,7 @@ namespace ZapretManager
             if (e.Button != MouseButtons.Left || !mouseDown) return;
             mouseDown = false;
             Capture = false;
+            Cursor = Cursors.Hand;
 
             if (state == CatState.Grabbed)
             {
@@ -1358,12 +1592,18 @@ namespace ZapretManager
                 }
                 g.ScaleTransform(sx, sy);
 
-                if (state == CatState.SadSitting)
-                    DrawCatSad(g, p);
-                else if (state == CatState.Staring || state == CatState.Shaking)
-                    DrawCatFrontStare(g, p);
-                else
-                    DrawCat(g, p);
+                CatPoseKind pose = MapStateToPose();
+                bool isGrab = (state == CatState.Grabbed || state == CatState.ThrownOut);
+                catRenderer.RenderPose(g, pose, p, isGrab, walkCycle, tailPhase, blinkLeft, patAnimTimer, sadSighTimer,
+                    delegate(Graphics rg, ThemePalette rp, CatPoseKind rpPose)
+                    {
+                        if (rpPose == CatPoseKind.SadFront)
+                            DrawCatSad(rg, rp);
+                        else if (rpPose == CatPoseKind.StareFront)
+                            DrawCatFrontStare(rg, rp);
+                        else
+                            DrawCat(rg, rp);
+                    });
 
                 g.Restore(rootSt);
 
@@ -1380,6 +1620,19 @@ namespace ZapretManager
             int screenX = origin.X + (int)Math.Round(catX) - CanvasSize / 2;
             int screenY = origin.Y + (int)Math.Round(catY) - CanvasSize / 2 - 14;
             dib.PushToLayeredWindow(Handle, screenX, screenY, 255);
+        }
+
+        CatPoseKind MapStateToPose()
+        {
+            if (state == CatState.SadSitting) return CatPoseKind.SadFront;
+            if (state == CatState.Staring || state == CatState.Shaking) return CatPoseKind.StareFront;
+            if (state == CatState.Grabbed || state == CatState.ThrownOut) return CatPoseKind.Grabbed;
+            if (patAnimTimer > 0f) return CatPoseKind.PatHappy;
+            if (state == CatState.Crouching) return CatPoseKind.Crouch;
+            if (state == CatState.Jumping || state == CatState.Emerging || state == CatState.Falling) return CatPoseKind.Jump;
+            if (state == CatState.Roaming && patPauseTimer <= 0f)
+                return Math.Sin(walkCycle) >= 0f ? CatPoseKind.Walk1 : CatPoseKind.Walk2;
+            return CatPoseKind.IdleSit;
         }
 
         void DrawCatSad(Graphics g, ThemePalette p)
@@ -1932,6 +2185,8 @@ namespace ZapretManager
                 animTimer.Stop();
                 animTimer.Dispose();
                 clock.Stop();
+                ReleaseGrabDotCursor();
+                catRenderer.Dispose();
                 dib.Dispose();
                 CatSoundPlayer.Shutdown();
             }

@@ -23,6 +23,8 @@ namespace ZapretManager
             }
         }
 
+        static readonly Font FontBaseNetBar = new Font("Segoe UI Semibold", 8.9f);
+
         static string FriendlyProbeName(ProbeTarget t)
         {
             if (t == null || string.IsNullOrEmpty(t.Name)) return "";
@@ -32,7 +34,7 @@ namespace ZapretManager
                 case "DiscordGateway": return "Gateway (TCP)";
                 case "DiscordCDN": return "Медиа / CDN";
                 case "DiscordUpdates": return "Обновления";
-                case "DiscordMediaWS": return "Media WS";
+                case "DiscordMediaWS": return "Голосовой WS";
                 case "DiscordVoiceUDP": return "Голос (UDP)";
                 case "YouTubeWeb": return "YouTube Сайт";
                 case "YouTubeShort": return "youtu.be";
@@ -42,7 +44,7 @@ namespace ZapretManager
             }
         }
 
-        ListView TargetListViewFor(ProbeTarget t)
+        SmoothTableCanvas TargetListViewFor(ProbeTarget t)
         {
             string grp = t != null ? (t.Group ?? "") : "";
             if (grp.StartsWith("Discord", StringComparison.OrdinalIgnoreCase)) return lvProbeDiscord;
@@ -95,7 +97,7 @@ namespace ZapretManager
         void UpdateProbeAreaLayout()
         {
             if (probeArea == null || probeArea.IsDisposed) return;
-            int ColumnsHeight = baseNetExpanded ? S(148) : S(158);
+            int ColumnsHeight = baseNetExpanded ? S(160) : S(172);
             int BarGap = S(6);
             int BarHeight = S(30);
             int BaseListGap = S(4);
@@ -129,8 +131,7 @@ namespace ZapretManager
                 if (baseNetExpanded)
                 {
                     lvProbeBase.Bounds = new Rectangle(0, TopPad + ColumnsHeight + BarGap + BarHeight + BaseListGap, w, BaseListHeight);
-                    if (!wasVis && lvProbeBase.IsHandleCreated)
-                        Theme.ApplyNativeScrollbars(lvProbeBase, Theme.Current);
+                    if (!wasVis) lvProbeBase.Invalidate();
                 }
             }
         }
@@ -152,9 +153,10 @@ namespace ZapretManager
 
             if (scanning)
             {
-                accentCol = p.Accent;
-                fill = UiAnim.LerpColor(p.BgCard, p.Accent, p.IsDark ? 0.14f : 0.10f);
-                statusCol = p.Accent;
+                Color infoCol = p.IsDark ? Color.FromArgb(148, 163, 184) : Color.FromArgb(71, 85, 105);
+                accentCol = infoCol;
+                fill = UiAnim.LerpColor(p.BgCard, infoCol, p.IsDark ? 0.16f : 0.12f);
+                statusCol = p.IsDark ? Color.FromArgb(203, 213, 225) : Color.FromArgb(51, 65, 85);
                 rightText = string.Format("проверка {0}/{1} (работает: {2})", baseNetDone, baseNetTotal, baseNetOk);
             }
             else if (!baseNetTested)
@@ -220,20 +222,17 @@ namespace ZapretManager
             g.PixelOffsetMode = prevOffset;
 
             string leftText = (baseNetExpanded ? "▾  " : "▸  ") + "Базовая сеть (DNS / Cloudflare / Google)";
-            using (Font f = new Font("Segoe UI Semibold", 8.9f))
-            {
-                Size rightSize = TextRenderer.MeasureText(rightText, f);
-                int leftX = S(12);
-                int padRight = S(14);
-                int gapLR = S(16);
-                int leftMaxW = Math.Max(S(60), w - rightSize.Width - leftX - gapLR);
-                Rectangle leftRect = new Rectangle(leftX, 0, leftMaxW, h);
-                Rectangle rightRect = new Rectangle(w - rightSize.Width - padRight, 0, rightSize.Width + S(6), h);
-                TextRenderer.DrawText(g, leftText, f, leftRect, p.TextPrimary,
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
-                TextRenderer.DrawText(g, rightText, f, rightRect, statusCol,
-                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
-            }
+            Size rightSize = TextRenderer.MeasureText(rightText, FontBaseNetBar);
+            int leftX = S(12);
+            int padRight = S(14);
+            int gapLR = S(16);
+            int leftMaxW = Math.Max(S(60), w - rightSize.Width - leftX - gapLR);
+            Rectangle leftRect = new Rectangle(leftX, 0, leftMaxW, h);
+            Rectangle rightRect = new Rectangle(w - rightSize.Width - padRight, 0, rightSize.Width + S(6), h);
+            TextRenderer.DrawText(g, leftText, FontBaseNetBar, leftRect, p.TextPrimary,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+            TextRenderer.DrawText(g, rightText, FontBaseNetBar, rightRect, statusCol,
+                TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
         }
 
         Panel BuildProbePage()
@@ -246,12 +245,14 @@ namespace ZapretManager
 
             btnProbeRun = RegisterButton(Theme.CreateButton("Проверить сейчас", primary: true));
             btnProbeRun.Location = new Point(12, 13);
-            btnProbeRun.Size = new Size(162, 34);
+            btnProbeRun.Size = new Size(178, 34);
+            if (btnProbeRun is ModernButton mbPrRun) mbPrRun.LeadingGlyph = GlyphKind.Pulse;
             btnProbeRun.Click += delegate { StartProbe(); };
 
             btnProbeCancel = RegisterButton(Theme.CreateButton("Отмена"));
-            btnProbeCancel.Location = new Point(182, 13);
-            btnProbeCancel.Size = new Size(92, 34);
+            btnProbeCancel.Location = new Point(198, 13);
+            btnProbeCancel.Size = new Size(108, 34);
+            if (btnProbeCancel is ModernButton mbPrCan) mbPrCan.LeadingGlyph = GlyphKind.Stop;
             btnProbeCancel.Enabled = false;
             btnProbeCancel.Click += delegate { StopProbe(); };
 
@@ -259,7 +260,7 @@ namespace ZapretManager
             {
                 Text = "Готово к проверке",
                 Font = new Font("Segoe UI Semibold", 9.5f),
-                Location = new Point(286, 20),
+                Location = new Point(318, 20),
                 AutoSize = true
             });
 
@@ -272,24 +273,28 @@ namespace ZapretManager
 
             btnCompareRun = RegisterButton(Theme.CreateButton("Протестировать стратегии", primary: true));
             btnCompareRun.Location = new Point(12, 10);
-            btnCompareRun.Size = new Size(194, 32);
+            btnCompareRun.Size = new Size(214, 32);
+            if (btnCompareRun is ModernButton mbCmpRun) mbCmpRun.LeadingGlyph = GlyphKind.Sparkles;
             btnCompareRun.Click += delegate { StartSmartAutoSelect(fromWizard: false); };
 
             btnCompareCancel = RegisterButton(Theme.CreateButton("Остановить"));
-            btnCompareCancel.Location = new Point(212, 10);
-            btnCompareCancel.Size = new Size(96, 32);
+            btnCompareCancel.Location = new Point(232, 10);
+            btnCompareCancel.Size = new Size(118, 32);
+            if (btnCompareCancel is ModernButton mbCmpCan) mbCmpCan.LeadingGlyph = GlyphKind.Stop;
             btnCompareCancel.Enabled = false;
             btnCompareCancel.Click += delegate { if (compareCts != null) compareCts.Cancel(); };
 
             btnCompareApply = RegisterButton(Theme.CreateButton("Применить выбранную", primary: true));
-            btnCompareApply.Location = new Point(314, 10);
-            btnCompareApply.Size = new Size(164, 32);
+            btnCompareApply.Location = new Point(356, 10);
+            btnCompareApply.Size = new Size(194, 32);
+            if (btnCompareApply is ModernButton mbCmpApp) mbCmpApp.LeadingGlyph = GlyphKind.Check;
             btnCompareApply.Enabled = false;
             btnCompareApply.Click += delegate { ApplySelectedBenchmarkedStrategy(); };
 
             btnCompareStability = RegisterButton(Theme.CreateButton("Стабильность"));
-            btnCompareStability.Location = new Point(484, 10);
-            btnCompareStability.Size = new Size(122, 32);
+            btnCompareStability.Location = new Point(556, 10);
+            btnCompareStability.Size = new Size(138, 32);
+            if (btnCompareStability is ModernButton mbCmpStab) mbCmpStab.LeadingGlyph = GlyphKind.ShieldCheck;
             btnCompareStability.Enabled = false;
             btnCompareStability.Click += delegate { StartSelectedStabilityTest(); };
             if (sidebarTip != null)
@@ -303,34 +308,28 @@ namespace ZapretManager
             cmbCompareVersion.SelectedIndexChanged += OnCompareVersionChanged;
             inputControls.Add(cmbCompareVersion);
 
-            lvStrategies = new BufferedListView
+            lvStrategies = new SmoothTableCanvas
             {
                 Location = new Point(12, 52),
-                Size = new Size(760, 158),
-                View = View.Details,
-                FullRowSelect = true,
-                MultiSelect = false,
-                BorderStyle = BorderStyle.None,
-                HeaderStyle = ColumnHeaderStyle.Nonclickable
+                Size = new Size(760, 158)
             };
-            lvStrategies.Columns.Add("#", 44);
-            lvStrategies.Columns.Add("Стратегия", 178);
-            lvStrategies.Columns.Add("DS", 46);
-            lvStrategies.Columns.Add("Голос", 68);
-            lvStrategies.Columns.Add("YT", 46);
-            lvStrategies.Columns.Add("Задержка", 76);
-            lvStrategies.Columns.Add("Стабильность", 118);
-            lvStrategies.Columns.Add("Состояние", 132);
+            lvStrategies.AddColumn("#", 44);
+            lvStrategies.AddColumn("Стратегия", 178);
+            lvStrategies.AddColumn("DS", 46, isStatusDot: true);
+            lvStrategies.AddColumn("Голос", 68);
+            lvStrategies.AddColumn("YT", 46, isStatusDot: true);
+            lvStrategies.AddColumn("Задержка", 76);
+            lvStrategies.AddColumn("Стабильность", 118);
+            lvStrategies.AddColumn("Состояние", 132);
             lvStrategies.SelectedIndexChanged += delegate
             {
-                bool hasSel = lvStrategies.SelectedItems.Count > 0 && !busy;
+                bool hasSel = lvStrategies.SelectedRow != null && !busy;
                 btnCompareApply.Enabled = hasSel;
                 if (btnCompareStability != null) btnCompareStability.Enabled = hasSel;
             };
             lvStrategies.DoubleClick += delegate { ApplySelectedBenchmarkedStrategy(); };
             lvStrategies.MouseMove += OnCompareListMouseMove;
             lvStrategies.MouseLeave += delegate { CloseCompareDetailPopup(); };
-            Theme.ConfigureThemedListView(lvStrategies, statusDotColumns: new[] { 2, 4 });
             inputControls.Add(lvStrategies);
 
             compareCard.Resize += delegate
@@ -338,6 +337,8 @@ namespace ZapretManager
                 int pad = S(12);
                 int minX = btnCompareStability.Right + S(8);
                 int topLv = btnCompareRun.Bottom + S(10);
+                int cbAvail = Math.Max(S(130), Math.Min(S(236), compareCard.ClientSize.Width - minX - pad));
+                cmbCompareVersion.Width = cbAvail;
                 int cbY = btnCompareRun.Top + Math.Max(0, (btnCompareRun.Height - cmbCompareVersion.Height) / 2);
                 cmbCompareVersion.Location = new Point(Math.Max(minX, compareCard.ClientSize.Width - cmbCompareVersion.Width - pad), cbY);
                 int stratW = Math.Max(S(200), compareCard.ClientSize.Width - pad * 2);
@@ -354,36 +355,18 @@ namespace ZapretManager
 
             probeArea = new Panel { Dock = DockStyle.Top, BackColor = Color.Transparent };
 
-            lvProbeDiscord = new BufferedListView
-            {
-                View = View.Details,
-                FullRowSelect = true,
-                MultiSelect = false,
-                ShowGroups = false,
-                BorderStyle = BorderStyle.None,
-                HeaderStyle = ColumnHeaderStyle.Nonclickable
-            };
-            lvProbeDiscord.Columns.Add("Discord", 140);
-            lvProbeDiscord.Columns.Add("Ping", 88);
-            lvProbeDiscord.Columns.Add("Статус", 190);
-            Theme.ConfigureThemedListView(lvProbeDiscord);
+            lvProbeDiscord = new SmoothTableCanvas();
+            lvProbeDiscord.AddColumn("Discord", 140);
+            lvProbeDiscord.AddColumn("Ping", 88);
+            lvProbeDiscord.AddColumn("Статус", 190);
             lvProbeDiscord.MouseMove += OnProbeListMouseMove;
             lvProbeDiscord.MouseLeave += delegate { CloseProbeDetailPopup(); };
             inputControls.Add(lvProbeDiscord);
 
-            lvProbeYouTube = new BufferedListView
-            {
-                View = View.Details,
-                FullRowSelect = true,
-                MultiSelect = false,
-                ShowGroups = false,
-                BorderStyle = BorderStyle.None,
-                HeaderStyle = ColumnHeaderStyle.Nonclickable
-            };
-            lvProbeYouTube.Columns.Add("YouTube", 140);
-            lvProbeYouTube.Columns.Add("Ping", 88);
-            lvProbeYouTube.Columns.Add("Статус", 190);
-            Theme.ConfigureThemedListView(lvProbeYouTube);
+            lvProbeYouTube = new SmoothTableCanvas();
+            lvProbeYouTube.AddColumn("YouTube", 140);
+            lvProbeYouTube.AddColumn("Ping", 88);
+            lvProbeYouTube.AddColumn("Статус", 190);
             lvProbeYouTube.MouseMove += OnProbeListMouseMove;
             lvProbeYouTube.MouseLeave += delegate { CloseProbeDetailPopup(); };
             inputControls.Add(lvProbeYouTube);
@@ -399,22 +382,11 @@ namespace ZapretManager
                 pnlBaseNetBar.Invalidate();
             };
 
-            lvProbeBase = new BufferedListView
-            {
-                View = View.Details,
-                FullRowSelect = true,
-                MultiSelect = false,
-                ShowGroups = false,
-                Visible = false,
-                BorderStyle = BorderStyle.None,
-                HeaderStyle = ColumnHeaderStyle.Nonclickable
-            };
-            lvProbeBase.Columns.Add("Сервис", 165);
-            lvProbeBase.Columns.Add("Группа", 145);
-            lvProbeBase.Columns.Add("Ping", 110);
-            lvProbeBase.Columns.Add("Статус", 200);
-            Theme.ConfigureThemedListView(lvProbeBase);
-            lvProbeBase.HandleCreated += delegate { Theme.ApplyNativeScrollbars(lvProbeBase, Theme.Current); };
+            lvProbeBase = new SmoothTableCanvas { Visible = false };
+            lvProbeBase.AddColumn("Сервис", 165);
+            lvProbeBase.AddColumn("Группа", 145);
+            lvProbeBase.AddColumn("Ping", 110);
+            lvProbeBase.AddColumn("Статус", 200);
             lvProbeBase.MouseMove += OnProbeListMouseMove;
             lvProbeBase.MouseLeave += delegate { CloseProbeDetailPopup(); };
             inputControls.Add(lvProbeBase);
@@ -426,7 +398,7 @@ namespace ZapretManager
             probeArea.Resize += delegate { UpdateProbeAreaLayout(); };
             UpdateProbeAreaLayout();
 
-            Panel sparkWrap = new Panel { Dock = DockStyle.Top, Height = 140, Padding = new Padding(0, 6, 0, 0), BackColor = Color.Transparent };
+            Panel sparkWrap = new Panel { Dock = DockStyle.Top, Height = 132, Padding = new Padding(0, 6, 0, 0), BackColor = Color.Transparent };
             Panel livePingBar = new Panel { Dock = DockStyle.Top, Height = 28, BackColor = Color.Transparent };
             chkLivePing = RegisterToggle(new ToggleSwitch
             {
@@ -466,20 +438,20 @@ namespace ZapretManager
             lvProbeBase.BeginUpdate();
             try
             {
-                lvProbeDiscord.Items.Clear();
-                lvProbeYouTube.Items.Clear();
-                lvProbeBase.Items.Clear();
+                lvProbeDiscord.ClearItems();
+                lvProbeYouTube.ClearItems();
+                lvProbeBase.ClearItems();
                 probeRowResults.Clear();
                 probeRowPingChannels.Clear();
 
                 foreach (ProbeTarget t in targets)
                 {
-                    ListView dst = TargetListViewFor(t);
-                    ListViewItem it = dst == lvProbeBase
-                        ? new ListViewItem(new string[] { FriendlyProbeName(t), t.Group ?? "", "…", "" })
-                        : new ListViewItem(new string[] { FriendlyProbeName(t), "…", "" });
+                    SmoothTableCanvas dst = TargetListViewFor(t);
+                    SmoothTableRow it = dst == lvProbeBase
+                        ? new SmoothTableRow(FriendlyProbeName(t), t.Group ?? "", "…", "")
+                        : new SmoothTableRow(FriendlyProbeName(t), "…", "");
                     it.Tag = t;
-                    dst.Items.Add(it);
+                    dst.AddRow(it);
                 }
             }
             finally
@@ -513,20 +485,19 @@ namespace ZapretManager
             double probeStartNow = NowAnimMs;
             discordHeaderPingChannel.BeginProbe(probeStartNow);
             youtubeHeaderPingChannel.BeginProbe(probeStartNow);
-            foreach (ListView lv in new[] { lvProbeDiscord, lvProbeYouTube, lvProbeBase })
+            foreach (SmoothTableCanvas lv in new[] { lvProbeDiscord, lvProbeYouTube, lvProbeBase })
             {
                 if (lv == null || lv.IsDisposed) continue;
                 int pingIdx = lv == lvProbeBase ? 2 : 1;
                 lv.BeginUpdate();
                 try
                 {
-                    foreach (ListViewItem li in lv.Items)
+                    foreach (SmoothTableRow li in lv.Items)
                     {
                         PingRollChannel ch = new PingRollChannel();
-                        ch.BeginProbe(probeStartNow);
                         probeRowPingChannels[li] = ch;
                         if (li.SubItems.Count > pingIdx)
-                            li.SubItems[pingIdx].Text = ch.FormatCellPing("…", "нет");
+                            li.SetSubItem(pingIdx, "__probing__");
                     }
                 }
                 finally
@@ -580,7 +551,9 @@ namespace ZapretManager
                             HttpOk = ws.Ok,
                             HttpMs = ws.LatencyMs,
                             Detail = ws.Ok
-                                ? (voiceEp.HasMediaWss ? "Media WS OK" : "Gateway WS OK (нет лога)")
+                                ? (!string.IsNullOrEmpty(ws.Detail) && ws.Detail.StartsWith("Голосовой TLS", StringComparison.OrdinalIgnoreCase)
+                                    ? ws.Detail
+                                    : (voiceEp.HasMediaWss ? "Голосовой WS OK" : "Gateway WS OK (нет лога)"))
                                 : ws.Detail
                         };
                         report(pr);
@@ -665,8 +638,12 @@ namespace ZapretManager
                 body = "Потоковый узел googlevideo.com успешно отдал тестовый фрагмент (64 КБ) — воспроизведение видео работает.";
             else if (low.Contains("видео оборв") || low.Contains("видео завис"))
                 body = "Загрузка видеопотока с googlevideo.com оборвалась или зависла — возможна DPI-блокировка по размеру потока. Попробуйте другую стратегию или параметр YouTube WS.";
-            else if (low.Contains("media ws"))
-                body = "Сигнальный голосовой WebSocket Discord (*.discord.media) успешно открыт и получил Hello — текстовые и голосовые каналы подключаются.";
+            else if (low.Contains("голосовой tls"))
+                body = "Временный адрес голосового сервера Discord ответил по TLS (сессия из лога устарела), после чего контрольный WebSocket к Gateway успешно подключился — блокировки DPI нет.";
+            else if (low.Contains("голосовой ws") || low.Contains("media ws"))
+                body = "Сигнальный голосовой WebSocket Discord успешно открыт и получил Hello — текстовые и голосовые каналы подключаются.";
+            else if (low.Contains("status code '404'"))
+                body = "Временный голосовой маршрут *.discord.media ответил HTTP 404 (TLS прошёл чисто, сессия из лога истекла или требуется путь активного звонка). Это не обязательно блокировка DPI — проверьте основной Gateway WS.";
             else if (low.Contains("gateway ws"))
                 body = "Основной шлюз Discord (wss://gateway.discord.gg) ответил корректно.";
             else if (low.Contains("голос udp"))
@@ -775,26 +752,45 @@ namespace ZapretManager
             if (IsWindowDragActive) return;
 
             double now = NowAnimMs;
-            bool anyActive = false;
+            bool anyActive = probeCts != null;
 
             if (discordHeaderPingChannel.IsAnimating && discordHeaderPingChannel.Step(now))
                 anyActive = true;
             if (youtubeHeaderPingChannel.IsAnimating && youtubeHeaderPingChannel.Step(now))
                 anyActive = true;
-
-            foreach (KeyValuePair<ListViewItem, PingRollChannel> kv in probeRowPingChannels)
+            if (lblPillDiscord != null && lblPillDiscord.IconAnim.NeedsAnimation(now))
             {
-                ListViewItem it = kv.Key;
+                lblPillDiscord.AnimNowMs = now;
+                lblPillDiscord.Invalidate();
+                anyActive = true;
+            }
+            if (lblPillYouTube != null && lblPillYouTube.IconAnim.NeedsAnimation(now))
+            {
+                lblPillYouTube.AnimNowMs = now;
+                lblPillYouTube.Invalidate();
+                anyActive = true;
+            }
+
+            foreach (KeyValuePair<SmoothTableRow, PingRollChannel> kv in probeRowPingChannels)
+            {
+                SmoothTableRow it = kv.Key;
                 PingRollChannel ch = kv.Value;
                 if (!ch.IsAnimating) continue;
                 if (ch.Step(now)) anyActive = true;
-                int pingIdx = (it.ListView == lvProbeBase) ? 2 : 1;
-                if (it.ListView != null && !it.ListView.IsDisposed && it.SubItems.Count > pingIdx)
+                int pingIdx = (it.Owner == lvProbeBase) ? 2 : 1;
+                if (it.Owner != null && !it.Owner.IsDisposed && it.SubItems.Count > pingIdx)
                 {
-                    string nextTxt = ch.FormatCellPing("…", "нет");
-                    if (it.SubItems[pingIdx].Text != nextTxt)
-                        it.SubItems[pingIdx].Text = nextTxt;
+                    string nextTxt = ch.FormatCellPing("…", "__fail__");
+                    if (it.SubItems[pingIdx] != nextTxt)
+                        it.SetSubItem(pingIdx, nextTxt);
                 }
+            }
+
+            if (probeCts != null && pageProbe != null && pageProbe.Visible)
+            {
+                if (lvProbeDiscord != null && !lvProbeDiscord.IsDisposed) lvProbeDiscord.Invalidate();
+                if (lvProbeYouTube != null && !lvProbeYouTube.IsDisposed) lvProbeYouTube.Invalidate();
+                if (lvProbeBase != null && !lvProbeBase.IsDisposed && baseNetExpanded) lvProbeBase.Invalidate();
             }
 
             UpdatePingPills();
@@ -806,17 +802,17 @@ namespace ZapretManager
 
         void OnProbeListMouseMove(object sender, MouseEventArgs e)
         {
-            ListView lv = sender as ListView;
+            SmoothTableCanvas lv = sender as SmoothTableCanvas;
             if (lv == null || lv.IsDisposed) return;
-            ListViewHitTestInfo hit = lv.HitTest(e.Location);
-            if (hit.Item == null)
+            SmoothTableHit hit = lv.HitTest(e.Location);
+            if (hit == null || hit.Row == null)
             {
                 CloseProbeDetailPopup();
                 CloseCompareDetailPopup();
                 return;
             }
 
-            ProbeTarget target = hit.Item.Tag as ProbeTarget;
+            ProbeTarget target = hit.Row.Tag as ProbeTarget;
             if (target == null)
             {
                 CloseProbeDetailPopup();
@@ -825,7 +821,7 @@ namespace ZapretManager
             }
 
             ProbeResult pr;
-            probeRowResults.TryGetValue(hit.Item, out pr);
+            probeRowResults.TryGetValue(hit.Row, out pr);
             string key = lv.GetHashCode() + "|" + target.Name + "|" + (pr != null ? (pr.Detail + "|" + pr.Ip + "|" + pr.HttpMs + "|" + pr.PingMs) : "pending");
             if (probeDetailLastKey == key && probeDetailPopup != null && !probeDetailPopup.IsDisposed)
                 return;
@@ -872,7 +868,7 @@ namespace ZapretManager
 
             probeDetailPopup = new HelpTooltipPopup(title, sb.ToString());
 
-            Rectangle rowRect = hit.Item.Bounds;
+            Rectangle rowRect = hit.RowBounds;
             Point pt = lv.PointToScreen(new Point(Math.Max(0, rowRect.Left + 8), rowRect.Bottom + 4));
             Rectangle wa = Screen.FromControl(lv).WorkingArea;
             int x = Math.Max(wa.Left + 8, Math.Min(pt.X, wa.Right - probeDetailPopup.Width - 8));
@@ -929,10 +925,10 @@ namespace ZapretManager
                             foreach (ProbeResult lr in res)
                             {
                                 if (lr == null || lr.Target == null) continue;
-                                ListView rowLv = TargetListViewFor(lr.Target);
+                                SmoothTableCanvas rowLv = TargetListViewFor(lr.Target);
                                 if (rowLv == null || rowLv.IsDisposed) continue;
-                                ListViewItem matched = null;
-                                foreach (ListViewItem li in rowLv.Items)
+                                SmoothTableRow matched = null;
+                                foreach (SmoothTableRow li in rowLv.Items)
                                 {
                                     ProbeTarget pt = li.Tag as ProbeTarget;
                                     if (pt != null && string.Equals(pt.Name, lr.Target.Name, StringComparison.OrdinalIgnoreCase))
@@ -947,7 +943,7 @@ namespace ZapretManager
                                 matched.ForeColor = lGood ? Theme.Current.Success : Theme.Current.Danger;
                                 int pIdx = rowLv == lvProbeBase ? 2 : 1;
                                 if (matched.SubItems.Count > pIdx + 1)
-                                    matched.SubItems[pIdx + 1].Text = lr.Detail ?? "";
+                                    matched.SetSubItem(pIdx + 1, lr.Detail ?? "");
                                 long rowMs;
                                 bool hasRowMs = TryGetCombinedPingMs(lr, out rowMs);
                                 PingRollChannel rowCh;
@@ -959,9 +955,9 @@ namespace ZapretManager
                                 rowCh.SetLiveValue(hasRowMs, rowMs, nowLive);
                                 if (matched.SubItems.Count > pIdx)
                                 {
-                                    string rowTxt = rowCh.FormatCellPing("—", "нет");
-                                    if (matched.SubItems[pIdx].Text != rowTxt)
-                                        matched.SubItems[pIdx].Text = rowTxt;
+                                    string rowTxt = rowCh.FormatCellPing("—", "__fail__");
+                                    if (matched.SubItems[pIdx] != rowTxt)
+                                        matched.SetSubItem(pIdx, rowTxt);
                                 }
                             }
                         }
@@ -992,7 +988,7 @@ namespace ZapretManager
             int tot = lvProbeBase.Items.Count;
             int done = 0;
             int ok = 0;
-            foreach (ListViewItem it in lvProbeBase.Items)
+            foreach (SmoothTableRow it in lvProbeBase.Items)
             {
                 ProbeResult pr;
                 if (probeRowResults.TryGetValue(it, out pr) && pr != null)
@@ -1011,11 +1007,11 @@ namespace ZapretManager
         void ApplyProbeResult(ProbeResult r)
         {
             if (r == null || r.Target == null) return;
-            ListView targetLv = TargetListViewFor(r.Target);
+            SmoothTableCanvas targetLv = TargetListViewFor(r.Target);
             if (targetLv == null || targetLv.IsDisposed) return;
 
-            ListViewItem it = null;
-            foreach (ListViewItem i in targetLv.Items)
+            SmoothTableRow it = null;
+            foreach (SmoothTableRow i in targetLv.Items)
             {
                 if (ReferenceEquals(i.Tag, r.Target)) { it = i; break; }
                 ProbeTarget t = i.Tag as ProbeTarget;
@@ -1038,12 +1034,12 @@ namespace ZapretManager
                 ch = new PingRollChannel();
                 probeRowPingChannels[it] = ch;
             }
-            ch.SetProbeResult(hasMs, measuredMs, now);
+            ch.SetRowResultFromSpinner(hasMs, measuredMs, now);
             int pingIdx = (targetLv == lvProbeBase) ? 2 : 1;
-            string cellTxt = ch.FormatCellPing("—", "нет");
-            if (it.SubItems[pingIdx].Text != cellTxt)
-                it.SubItems[pingIdx].Text = cellTxt;
-            it.SubItems[pingIdx + 1].Text = r.Detail ?? "";
+            string cellTxt = ch.FormatCellPing("—", "__fail__");
+            if (it.SubItems[pingIdx] != cellTxt)
+                it.SetSubItem(pingIdx, cellTxt);
+            it.SetSubItem(pingIdx + 1, r.Detail ?? "");
 
             bool good = ProbeReachable(r);
             bool partialVoice = !good
@@ -1088,13 +1084,15 @@ namespace ZapretManager
             {
                 discordHeaderPingChannel.CancelProbe(hasPingSnapshot, lastDiscordOk, lastDiscordMs);
                 youtubeHeaderPingChannel.CancelProbe(hasPingSnapshot, lastYouTubeOk, lastYouTubeMs);
-                foreach (KeyValuePair<ListViewItem, PingRollChannel> kv in probeRowPingChannels)
+                foreach (KeyValuePair<SmoothTableRow, PingRollChannel> kv in probeRowPingChannels)
                 {
-                    if (!kv.Value.IsProbing) continue;
-                    kv.Value.CancelProbe();
-                    int pIdx = (kv.Key.ListView == lvProbeBase) ? 2 : 1;
-                    if (kv.Key.ListView != null && !kv.Key.ListView.IsDisposed && kv.Key.SubItems.Count > pIdx)
-                        kv.Key.SubItems[pIdx].Text = "—";
+                    int pIdx = (kv.Key.Owner == lvProbeBase) ? 2 : 1;
+                    if (kv.Key.Owner != null && !kv.Key.Owner.IsDisposed && kv.Key.SubItems.Count > pIdx
+                        && kv.Key.SubItems[pIdx] == "__probing__")
+                    {
+                        kv.Value.CancelProbe();
+                        kv.Key.SetSubItem(pIdx, "—");
+                    }
                 }
                 UpdatePingPills();
                 SyncSparklineAnimatedText();
@@ -1182,13 +1180,13 @@ namespace ZapretManager
             double nowEnd = NowAnimMs;
             discordHeaderPingChannel.SetProbeResult(lastDiscordOk && lastDiscordMs >= 0, lastDiscordMs, nowEnd);
             youtubeHeaderPingChannel.SetProbeResult(lastYouTubeOk && lastYouTubeMs >= 0, lastYouTubeMs, nowEnd);
-            foreach (KeyValuePair<ListViewItem, PingRollChannel> kv in probeRowPingChannels)
+            foreach (KeyValuePair<SmoothTableRow, PingRollChannel> kv in probeRowPingChannels)
             {
                 if (!kv.Value.IsProbing) continue;
                 kv.Value.CancelProbe();
-                int pIdx = (kv.Key.ListView == lvProbeBase) ? 2 : 1;
-                if (kv.Key.ListView != null && !kv.Key.ListView.IsDisposed && kv.Key.SubItems.Count > pIdx)
-                    kv.Key.SubItems[pIdx].Text = "—";
+                int pIdx = (kv.Key.Owner == lvProbeBase) ? 2 : 1;
+                if (kv.Key.Owner != null && !kv.Key.Owner.IsDisposed && kv.Key.SubItems.Count > pIdx)
+                    kv.Key.SetSubItem(pIdx, "—");
             }
             UpdatePingPills();
             if (sparkline != null) sparkline.AddSample(lastDiscordMs, lastDiscordOk, lastYouTubeMs, lastYouTubeOk);
@@ -1834,13 +1832,13 @@ namespace ZapretManager
                 SwitchPage(3);
                 return;
             }
-            if (lvStrategies == null || lvStrategies.SelectedItems.Count == 0)
+            if (lvStrategies == null || lvStrategies.SelectedRow == null)
             {
                 Notify("Выберите стратегию в таблице для проверки стабильности.", ToastKind.Info);
                 return;
             }
 
-            ListViewItem selItem = lvStrategies.SelectedItems[0];
+            SmoothTableRow selItem = lvStrategies.SelectedRow;
             string strategy = selItem.Tag as string;
             if (string.IsNullOrEmpty(strategy)) return;
 
@@ -1880,9 +1878,9 @@ namespace ZapretManager
                             BeginUi(delegate
                             {
                                 SetStatusText(string.Format("Проверка стабильности «{0}»: раунд {1}/{2}…", strategy, cur, tot));
-                                if (!selItem.ListView.IsDisposed && selItem.Index >= 0 && selItem.SubItems.Count > 7)
+                                if (selItem.Owner != null && !selItem.Owner.IsDisposed && selItem.SubItems.Count > 7)
                                 {
-                                    selItem.SubItems[6].Text = string.Format("раунд {0}/{1}…", cur, tot);
+                                    selItem.SetSubItem(6, string.Format("раунд {0}/{1}…", cur, tot));
                                     selItem.ForeColor = Theme.Current.TextMuted;
                                 }
                             });
@@ -1903,7 +1901,7 @@ namespace ZapretManager
                         btnCompareRun.Enabled = true;
                         btnSmartSelect.Enabled = Zapret.HasActiveVersion;
                         btnCompareCancel.Enabled = false;
-                        bool hasSel = lvStrategies.SelectedItems.Count > 0;
+                        bool hasSel = lvStrategies.SelectedRow != null;
                         btnCompareApply.Enabled = hasSel;
                         if (btnCompareStability != null) btnCompareStability.Enabled = hasSel;
                         if (cmbCompareVersion != null) cmbCompareVersion.Enabled = compareVersionItems.Count > 0;
@@ -1922,10 +1920,10 @@ namespace ZapretManager
 
                         if (!string.IsNullOrEmpty(stab.FailedState))
                         {
-                            if (selItem.ListView != null && selItem.Index >= 0 && selItem.SubItems.Count > 7)
+                            if (selItem.Owner != null && !selItem.Owner.IsDisposed && selItem.SubItems.Count > 7)
                             {
-                                selItem.SubItems[6].Text = "—";
-                                selItem.SubItems[7].Text = stab.FailedState;
+                                selItem.SetSubItem(6, "—");
+                                selItem.SetSubItem(7, stab.FailedState);
                                 selItem.ForeColor = Theme.Current.Danger;
                             }
                             SetStatusText("Стабильность «" + strategy + "»: " + stab.FailedState);
@@ -1985,19 +1983,19 @@ namespace ZapretManager
                             ? (", Media WS: " + (stab.DiscordMediaWsOk ? "OK" : "сбой"))
                             : "";
 
-                        if (selItem.ListView != null && selItem.Index >= 0 && selItem.SubItems.Count > 7)
+                        if (selItem.Owner != null && !selItem.Owner.IsDisposed && selItem.SubItems.Count > 7)
                         {
-                            selItem.SubItems[2].Text = stab.LastDcOk ? "OK" : "нет";
-                            selItem.SubItems[3].Text = voiceCell;
-                            selItem.SubItems[4].Text = ytShownOk ? "OK" : "нет";
-                            selItem.SubItems[5].Text = stab.AvgMs >= 0 ? stab.AvgMs + " мс" : "—";
-                            selItem.SubItems[6].Text = stabText;
+                            selItem.SetSubItem(2, stab.LastDcOk ? "OK" : "нет");
+                            selItem.SetSubItem(3, voiceCell);
+                            selItem.SetSubItem(4, ytShownOk ? "OK" : "нет");
+                            selItem.SetSubItem(5, stab.AvgMs >= 0 ? stab.AvgMs + " мс" : "—");
+                            selItem.SetSubItem(6, stabText);
                             if (stab.DiscordMediaWsTested && !stab.DiscordMediaWsOk)
-                                selItem.SubItems[7].Text = string.Format("{0}/{1} • Media WS сбой", stab.OkRounds, stab.TotalRounds);
+                                selItem.SetSubItem(7, string.Format("{0}/{1} • Сбой", stab.OkRounds, stab.TotalRounds));
                             else if (!stab.DiscordVoiceUsedFallback && stab.DiscordVoiceUdpSent > 0)
-                                selItem.SubItems[7].Text = string.Format("{0}/{1} • Голос {2}/{3}", stab.OkRounds, stab.TotalRounds, stab.DiscordVoiceUdpReplies, stab.DiscordVoiceUdpSent);
+                                selItem.SetSubItem(7, string.Format("{0}/{1} • Голос {2}/{3}", stab.OkRounds, stab.TotalRounds, stab.DiscordVoiceUdpReplies, stab.DiscordVoiceUdpSent));
                             else
-                                selItem.SubItems[7].Text = string.Format("{0}/{1} раундов", stab.OkRounds, stab.TotalRounds);
+                                selItem.SetSubItem(7, string.Format("{0}/{1} раундов", stab.OkRounds, stab.TotalRounds));
                             selItem.ForeColor = isGood ? Theme.Current.Success : ((stab.LastDcOk || ytShownOk) ? Theme.Current.Warning : Theme.Current.Danger);
                         }
 
@@ -2051,11 +2049,10 @@ namespace ZapretManager
 
             int totalKeyTargets = KeyTargets().Count;
             lvStrategies.BeginUpdate();
-            lvStrategies.Items.Clear();
+            lvStrategies.ClearItems();
             for (int k = 0; k < all.Count; k++)
             {
-                ListViewItem initItem = new ListViewItem(new string[]
-                {
+                SmoothTableRow initItem = new SmoothTableRow(
                     (k + 1) + ".",
                     all[k],
                     "—",
@@ -2063,11 +2060,10 @@ namespace ZapretManager
                     "—",
                     "—",
                     "—",
-                    string.Format("0/{0} серверов", totalKeyTargets)
-                });
+                    string.Format("0/{0} серверов", totalKeyTargets));
                 initItem.Tag = all[k];
                 initItem.ForeColor = Theme.Current.TextSecondary;
-                lvStrategies.Items.Add(initItem);
+                lvStrategies.AddRow(initItem);
             }
             lvStrategies.EndUpdate();
             SetStatusText("Подбор стратегии…");
@@ -2090,15 +2086,15 @@ namespace ZapretManager
                             SetStatusText(string.Format("Тестирование ({0}/{1}): {2}", rowIdx + 1, all.Count, name));
                             if (rowIdx < lvStrategies.Items.Count)
                             {
-                                ListViewItem live = lvStrategies.Items[rowIdx];
-                                live.SubItems[2].Text = "…";
-                                live.SubItems[3].Text = "—";
-                                live.SubItems[4].Text = "…";
-                                live.SubItems[5].Text = "…";
-                                live.SubItems[6].Text = "—";
-                                live.SubItems[7].Text = "проверка…";
+                                SmoothTableRow live = lvStrategies.Items[rowIdx];
+                                live.SetSubItem(2, "…");
+                                live.SetSubItem(3, "—");
+                                live.SetSubItem(4, "…");
+                                live.SetSubItem(5, "…");
+                                live.SetSubItem(6, "—");
+                                live.SetSubItem(7, "проверка…");
                                 live.ForeColor = Theme.Current.TextMuted;
-                                live.EnsureVisible();
+                                lvStrategies.EnsureVisible(rowIdx);
                             }
                         });
 
@@ -2156,13 +2152,13 @@ namespace ZapretManager
                                 {
                                     if (rowIdx < lvStrategies.Items.Count)
                                     {
-                                        ListViewItem it = lvStrategies.Items[rowIdx];
-                                        it.SubItems[2].Text = rSnap.DiscordOk ? "OK" : "нет";
-                                        it.SubItems[3].Text = rSnap.VoiceText;
-                                        it.SubItems[4].Text = rSnap.YouTubeOk ? "OK" : "нет";
-                                        it.SubItems[5].Text = rSnap.AvgMs >= 0 ? rSnap.AvgMs + " мс" : "—";
-                                        it.SubItems[6].Text = rSnap.StabilityText;
-                                        it.SubItems[7].Text = rSnap.State;
+                                        SmoothTableRow it = lvStrategies.Items[rowIdx];
+                                        it.SetSubItem(2, rSnap.DiscordOk ? "OK" : "нет");
+                                        it.SetSubItem(3, rSnap.VoiceText);
+                                        it.SetSubItem(4, rSnap.YouTubeOk ? "OK" : "нет");
+                                        it.SetSubItem(5, rSnap.AvgMs >= 0 ? rSnap.AvgMs + " мс" : "—");
+                                        it.SetSubItem(6, rSnap.StabilityText);
+                                        it.SetSubItem(7, rSnap.State);
                                         it.ForeColor = StrategyTierColor(rSnap.PriorityTier, rSnap.VoiceTested);
                                     }
                                 });
@@ -2217,7 +2213,7 @@ namespace ZapretManager
                                             SetStatusText(string.Format("Проверка голоса и стабильности ({0}/{1}): {2} — раунд {3}/{4}",
                                                 candNo, candTotal, cand.Name, cur, tot));
                                             if (listIdx >= 0 && listIdx < lvStrategies.Items.Count)
-                                                lvStrategies.Items[listIdx].SubItems[6].Text = string.Format("раунд {0}/{1}…", cur, tot);
+                                                lvStrategies.Items[listIdx].SetSubItem(6, string.Format("раунд {0}/{1}…", cur, tot));
                                         });
                                     },
                                     token).ConfigureAwait(false);
@@ -2236,7 +2232,7 @@ namespace ZapretManager
                                     if (stab.AvgMs >= 0) cand.AvgMs = stab.AvgMs;
 
                                     if (cand.MediaWsTested && !cand.MediaWsOk)
-                                        cand.State = string.Format("{0}/{1} • Media WS сбой", cand.OkCount, keyTargets.Count);
+                                        cand.State = string.Format("{0}/{1} • Сбой", cand.OkCount, keyTargets.Count);
                                     else if (cand.VoiceTested)
                                         cand.State = string.Format("{0}/{1} • Голос {2}/{3}", cand.OkCount, keyTargets.Count, cand.VoiceReplies, cand.VoiceSent);
 
@@ -2262,11 +2258,11 @@ namespace ZapretManager
                                     {
                                         if (listIdx >= 0 && listIdx < lvStrategies.Items.Count)
                                         {
-                                            ListViewItem it = lvStrategies.Items[listIdx];
-                                            it.SubItems[3].Text = cand.VoiceText;
-                                            it.SubItems[5].Text = cand.AvgMs >= 0 ? cand.AvgMs + " мс" : "—";
-                                            it.SubItems[6].Text = cand.StabilityText;
-                                            it.SubItems[7].Text = cand.State;
+                                            SmoothTableRow it = lvStrategies.Items[listIdx];
+                                            it.SetSubItem(3, cand.VoiceText);
+                                            it.SetSubItem(5, cand.AvgMs >= 0 ? cand.AvgMs + " мс" : "—");
+                                            it.SetSubItem(6, cand.StabilityText);
+                                            it.SetSubItem(7, cand.State);
                                             it.ForeColor = StrategyTierColor(cand.PriorityTier, cand.VoiceTested);
                                         }
                                     });
@@ -2312,13 +2308,12 @@ namespace ZapretManager
 
                         HashSet<string> tested = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                         lvStrategies.BeginUpdate();
-                        lvStrategies.Items.Clear();
+                        lvStrategies.ClearItems();
                         int rank = 1;
                         foreach (CompareRow r in rows)
                         {
                             tested.Add(r.Name);
-                            ListViewItem it = new ListViewItem(new string[]
-                            {
+                            SmoothTableRow it = new SmoothTableRow(
                                 rank++ + ".",
                                 r.Name,
                                 r.DiscordOk ? "OK" : "нет",
@@ -2326,17 +2321,15 @@ namespace ZapretManager
                                 r.YouTubeOk ? "OK" : "нет",
                                 r.AvgMs >= 0 ? r.AvgMs + " мс" : "—",
                                 r.StabilityText,
-                                r.State
-                            });
+                                r.State);
                             it.Tag = r.Name;
                             it.ForeColor = StrategyTierColor(r.PriorityTier, r.VoiceTested);
-                            lvStrategies.Items.Add(it);
+                            lvStrategies.AddRow(it);
                         }
                         foreach (string rem in all)
                         {
                             if (tested.Contains(rem)) continue;
-                            ListViewItem it = new ListViewItem(new string[]
-                            {
+                            SmoothTableRow it = new SmoothTableRow(
                                 rank++ + ".",
                                 rem,
                                 "—",
@@ -2344,17 +2337,16 @@ namespace ZapretManager
                                 "—",
                                 "—",
                                 "—",
-                                string.Format("0/{0} серверов", keyTargets.Count)
-                            });
+                                string.Format("0/{0} серверов", keyTargets.Count));
                             it.Tag = rem;
                             it.ForeColor = Theme.Current.TextSecondary;
-                            lvStrategies.Items.Add(it);
+                            lvStrategies.AddRow(it);
                         }
                         lvStrategies.EndUpdate();
 
                         if (rows.Count > 0)
                         {
-                            lvStrategies.Items[0].Selected = true;
+                            lvStrategies.SelectRow(0, notify: false);
                             btnCompareApply.Enabled = true;
                             if (btnCompareStability != null) btnCompareStability.Enabled = true;
                         }
@@ -2395,17 +2387,18 @@ namespace ZapretManager
 
         void ApplySelectedBenchmarkedStrategy()
         {
-            if (lvStrategies.SelectedItems.Count == 0) return;
-            string name = lvStrategies.SelectedItems[0].Tag as string;
+            if (lvStrategies.SelectedRow == null) return;
+            string name = lvStrategies.SelectedRow.Tag as string;
             if (!string.IsNullOrEmpty(name)) ApplyStrategyByName(name);
         }
 
         void ApplyStrategyByName(string name)
         {
-            int idx = listStrategies.Items.IndexOf(name);
+            int idx = listStrategies.IndexOf(name);
             if (idx >= 0) listStrategies.SelectedIndex = idx;
             Settings.Set("LastStrategy", name);
             Settings.SetBool("BypassDesired", true);
+            if (sparkline != null) sparkline.ResetHistory();
             RunTask(() => Zapret.StartBypass(name), "Запуск " + name);
         }
 
@@ -2493,30 +2486,30 @@ namespace ZapretManager
                 ? StrategyStats.SortStrategies(Zapret.Strategies())
                 : new List<string>();
             int totalServers = KeyTargets().Count;
-            string currentSelected = lvStrategies.SelectedItems.Count > 0 ? lvStrategies.SelectedItems[0].Tag as string : null;
+            string currentSelected = lvStrategies.SelectedRow != null ? lvStrategies.SelectedRow.Tag as string : null;
 
             lvStrategies.BeginUpdate();
-            lvStrategies.Items.Clear();
+            lvStrategies.ClearItems();
             ThemePalette p = Theme.Current;
+            int selIdx = -1;
             for (int i = 0; i < strats.Count; i++)
             {
                 string name = strats[i];
                 StrategyStatEntry st = StrategyStats.Get(name);
-                ListViewItem it;
+                SmoothTableRow it;
                 if (st != null && st.HasData)
                 {
                     int tot = st.YouTubeTotal + st.DiscordTotal;
                     if (tot <= 0) tot = totalServers;
                     string stateText;
                     if (st.MediaWsTested && !st.MediaWsOk)
-                        stateText = string.Format("{0}/{1} • Media WS сбой", st.TotalOk, tot);
+                        stateText = string.Format("{0}/{1} • Сбой", st.TotalOk, tot);
                     else if (st.VoiceTested)
                         stateText = string.Format("{0}/{1} • Голос {2}/{3}", st.TotalOk, tot, st.VoiceUdpReplies, st.VoiceUdpSent);
                     else
                         stateText = string.Format("{0}/{1} серверов", st.TotalOk, tot);
 
-                    it = new ListViewItem(new string[]
-                    {
+                    it = new SmoothTableRow(
                         (i + 1) + ".",
                         name,
                         st.DiscordWorking ? "OK" : "нет",
@@ -2524,14 +2517,12 @@ namespace ZapretManager
                         st.YouTubeWorking ? "OK" : "нет",
                         st.AvgPingMs >= 0 ? st.AvgPingMs + " мс" : "—",
                         st.FormatStability(),
-                        stateText
-                    });
+                        stateText);
                     it.ForeColor = StrategyTierColor(st.PriorityTier, st.VoiceTested);
                 }
                 else
                 {
-                    it = new ListViewItem(new string[]
-                    {
+                    it = new SmoothTableRow(
                         (i + 1) + ".",
                         name,
                         "—",
@@ -2539,17 +2530,17 @@ namespace ZapretManager
                         "—",
                         "—",
                         "—",
-                        string.Format("0/{0} серверов", totalServers)
-                    });
+                        string.Format("0/{0} серверов", totalServers));
                     it.ForeColor = p.TextSecondary;
                 }
                 it.Tag = name;
                 if (!string.IsNullOrEmpty(currentSelected) && string.Equals(name, currentSelected, StringComparison.OrdinalIgnoreCase))
-                    it.Selected = true;
-                lvStrategies.Items.Add(it);
+                    selIdx = i;
+                lvStrategies.AddRow(it);
             }
+            if (selIdx >= 0) lvStrategies.SelectRow(selIdx, notify: false);
             lvStrategies.EndUpdate();
-            bool hasSelected = lvStrategies.SelectedItems.Count > 0 && !busy;
+            bool hasSelected = lvStrategies.SelectedRow != null && !busy;
             btnCompareApply.Enabled = hasSelected;
             if (btnCompareStability != null) btnCompareStability.Enabled = hasSelected;
         }
@@ -2567,24 +2558,24 @@ namespace ZapretManager
         void OnCompareListMouseMove(object sender, MouseEventArgs e)
         {
             if (lvStrategies == null || lvStrategies.IsDisposed) return;
-            ListViewHitTestInfo hit = lvStrategies.HitTest(e.Location);
-            if (hit.Item == null || hit.SubItem == null || hit.Item.SubItems.Count < 8)
+            SmoothTableHit hit = lvStrategies.HitTest(e.Location);
+            if (hit == null || hit.Row == null || hit.Row.SubItems.Count < 8)
             {
                 CloseCompareDetailPopup();
                 return;
             }
 
-            bool isVoiceCol = hit.SubItem == hit.Item.SubItems[3];
-            bool isStabCol = hit.SubItem == hit.Item.SubItems[6];
-            bool isStateCol = hit.SubItem == hit.Item.SubItems[7];
+            bool isVoiceCol = hit.ColumnIndex == 3;
+            bool isStabCol = hit.ColumnIndex == 6;
+            bool isStateCol = hit.ColumnIndex == 7;
             if (!isVoiceCol && !isStabCol && !isStateCol)
             {
                 CloseCompareDetailPopup();
                 return;
             }
 
-            string stratName = hit.Item.Tag as string;
-            string cellText = (hit.SubItem.Text ?? "").Trim();
+            string stratName = hit.Row.Tag as string;
+            string cellText = (hit.Row.SubItems[hit.ColumnIndex] ?? "").Trim();
             if (string.IsNullOrEmpty(stratName) || cellText.Length == 0)
             {
                 CloseCompareDetailPopup();
@@ -2616,7 +2607,7 @@ namespace ZapretManager
                     sb.Append('\n');
                 }
                 if (st.MediaWsTested)
-                    sb.Append("• Media WS: ").Append(st.MediaWsOk ? "OK" : "сбой").Append('\n');
+                    sb.Append("• Голосовой WS: ").Append(st.MediaWsOk ? "OK" : "сбой").Append('\n');
                 if (st.YouTubeVideoTested)
                     sb.Append("• YouTube Видео: ").Append(st.YouTubeVideoOk ? "OK (поток 64 КБ)" : "недоступно").Append('\n');
                 if (details != null && details.Count > 0) sb.Append('\n');
@@ -2658,7 +2649,7 @@ namespace ZapretManager
             string body = sb.ToString().TrimEnd('\r', '\n');
             compareDetailPopup = new HelpTooltipPopup(title, body);
 
-            Rectangle cell = hit.SubItem.Bounds;
+            Rectangle cell = hit.CellBounds;
             Point pt = lvStrategies.PointToScreen(new Point(cell.Left, cell.Bottom + 4));
             Rectangle wa = Screen.FromControl(lvStrategies).WorkingArea;
             int x = Math.Max(wa.Left + 8, Math.Min(pt.X, wa.Right - compareDetailPopup.Width - 8));
@@ -2672,8 +2663,7 @@ namespace ZapretManager
 
         ZapretVersionInfo SelectedVersionInfo()
         {
-            if (lvVersions.SelectedItems.Count == 0) return null;
-            return lvVersions.SelectedItems[0].Tag as ZapretVersionInfo;
+            return versionListCanvas != null ? versionListCanvas.SelectedVersion : null;
         }
     }
 }

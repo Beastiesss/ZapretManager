@@ -292,6 +292,25 @@ namespace ZapretManager
         public static string Utils { get { return string.IsNullOrEmpty(Root) ? "" : Root + "utils\\"; } }
         public static bool IsV2 { get { return !string.IsNullOrEmpty(Bin) && File.Exists(Bin + "winws2.exe"); } }
         public static string WinwsExeName { get { return IsV2 ? "winws2.exe" : "winws.exe"; } }
+        public static string WinwsLiveLogPath { get { return Path.Combine(LogsDir, "winws-live.log"); } }
+        public static bool LastLaunchHadDebugLog { get; private set; }
+        public static bool TerminalAdvancedMode
+        {
+            get { return Settings.GetBool("TerminalAdvancedMode", false); }
+            set { Settings.SetBool("TerminalAdvancedMode", value); }
+        }
+
+        static void PrepareWinwsDebugLog()
+        {
+            if (!TerminalAdvancedMode) return;
+            try
+            {
+                Directory.CreateDirectory(LogsDir);
+                if (File.Exists(WinwsLiveLogPath))
+                    File.WriteAllText(WinwsLiveLogPath, "", Encoding.UTF8);
+            }
+            catch { }
+        }
         public static string WinwsExePath
         {
             get
@@ -788,6 +807,12 @@ namespace ZapretManager
             args = args.Trim();
             if (IsV2 && !forIsolatedTest && args.Length > 0 && args.IndexOf("--wf-raw-filter", StringComparison.OrdinalIgnoreCase) < 0)
                 args += " --wf-raw-filter=\"" + GetMainWinwsExclusionFilter() + "\"";
+            if (!forIsolatedTest && TerminalAdvancedMode && args.Length > 0 && args.IndexOf("--debug", StringComparison.OrdinalIgnoreCase) < 0)
+            {
+                string dbgPath = WinwsLiveLogPath;
+                string dbgArg = dbgPath.IndexOf(' ') >= 0 ? ("--debug=@\"" + dbgPath + "\"") : ("--debug=@" + dbgPath);
+                args += " " + dbgArg;
+            }
             return args;
         }
 
@@ -1063,6 +1088,7 @@ namespace ZapretManager
             Log.Write("Аргументы: " + args, LogKind.Info);
 
             EnableTcpTimestamps();
+            PrepareWinwsDebugLog();
             string o;
             if (ServiceState(ServiceName) != null)
             {
@@ -1091,6 +1117,7 @@ namespace ZapretManager
                 if (IsWinwsRunning())
                 {
                     mainBypassHasTestExclusion = IsV2;
+                    LastLaunchHadDebugLog = TerminalAdvancedMode;
                     Log.Write("Служба zapret установлена и запущена (автозапуск при загрузке Windows включён).", LogKind.Ok);
                     return true;
                 }
@@ -1143,6 +1170,7 @@ namespace ZapretManager
             }
             LoadUserLists();
             EnableTcpTimestamps();
+            PrepareWinwsDebugLog();
             if (KillWinws() > 0) Thread.Sleep(500);
             string args;
             try { args = BuildArgs(name, forService: false); }
@@ -1172,6 +1200,7 @@ namespace ZapretManager
                     if (IsWinwsRunning())
                     {
                         mainBypassHasTestExclusion = IsV2;
+                        LastLaunchHadDebugLog = TerminalAdvancedMode;
                         Log.Write("Обход запущен.", LogKind.Ok);
                         return true;
                     }
@@ -1232,6 +1261,7 @@ namespace ZapretManager
         public static void StopBypass()
         {
             mainBypassHasTestExclusion = false;
+            LastLaunchHadDebugLog = false;
             Log.Write("Остановка обхода", LogKind.Head);
             string o;
             if (ServiceState(ServiceName) == "Running" || ServiceState(ServiceName) == "StartPending")

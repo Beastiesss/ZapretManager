@@ -35,7 +35,6 @@ namespace ZapretManager
         Panel pnlCyrillicBox;
         Label lblCyrillicMsg;
         Button btnFixAscii;
-        Button btnStep1Skip;
         Button btnStep1Next;
 
         Label lblStep2Status;
@@ -46,8 +45,8 @@ namespace ZapretManager
         Button btnStep2ImportFolder;
         Button btnStep2Back;
         Button btnStep2Next;
-        Button btnStep2Skip;
         bool step2Busy;
+        bool selectedAutostart;
 
         Label lblStep3Status;
         Panel pnlStep3Box;
@@ -57,16 +56,20 @@ namespace ZapretManager
         Button btnStep3Rescan;
         Button btnStep3Back;
         Button btnStep3Next;
-        Button btnStep3Skip;
         bool step3Scanning;
         readonly List<ConflictItem> step3Conflicts = new List<ConflictItem>();
 
         LiveTestHeaderPanel liveHeader;
         SeamlessTerminalPanel liveTerminal;
+        Button btnLiveBack;
         Button btnLiveStop;
+        Button btnLiveRetry;
+        Button btnLiveNext;
         Button btnLiveToPresets;
-        Button btnLiveSkip;
         bool testRunning;
+
+        readonly ToolTip stepTip = new ToolTip { InitialDelay = 200, ReshowDelay = 80, AutoPopDelay = 5000 };
+        readonly Dictionary<string, Bitmap> conflictIconCache = new Dictionary<string, Bitmap>(StringComparer.OrdinalIgnoreCase);
 
         readonly List<BypassPreset> builtPresets = new List<BypassPreset>();
         int selectedPresetIndex = 0;
@@ -78,6 +81,7 @@ namespace ZapretManager
 
         public bool PresetsChanged { get; private set; }
         public bool DataDirChanged { get; private set; }
+        public bool AutostartChanged { get; private set; }
         public BypassPreset AppliedPreset { get; private set; }
         public List<ConflictItem> ScannedConflicts { get; private set; }
 
@@ -86,6 +90,7 @@ namespace ZapretManager
         public OnboardingOverlay(Form owner)
         {
             ownerForm = owner;
+            selectedAutostart = Zapret.AutostartEnabled();
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
@@ -122,7 +127,7 @@ namespace ZapretManager
 
             KeyDown += delegate(object s, KeyEventArgs e)
             {
-                if (e.KeyCode == Keys.Escape && currentStep != 5 && !step2Busy && !testRunning && !finishApplying)
+                if (e.KeyCode == Keys.Escape && currentStep != 6 && !step2Busy && !testRunning && !finishApplying)
                     SkipToFinish();
             };
             MouseMove += OnOverlayMouseMove;
@@ -213,19 +218,20 @@ namespace ZapretManager
 
         void OnOverlayMouseMove(object sender, MouseEventArgs e)
         {
-            if (closing || currentStep == 5) return;
+            if (closing || currentStep == 6) return;
             bool nextClose = closeBtnRect.Contains(e.Location) && !step2Busy && !testRunning && !finishApplying;
             if (nextClose != closeHovered)
             {
                 closeHovered = nextClose;
                 Cursor = closeHovered ? Cursors.Hand : Cursors.Default;
+                stepTip.SetToolTip(this, closeHovered ? "Пропустить мастер настройки" : "");
                 Invalidate(Rectangle.Inflate(closeBtnRect, 4, 4));
             }
         }
 
         void OnOverlayMouseClick(object sender, MouseEventArgs e)
         {
-            if (e.Button != MouseButtons.Left || closing || currentStep == 5) return;
+            if (e.Button != MouseButtons.Left || closing || currentStep == 6) return;
             if (step2Busy || testRunning || finishApplying) return;
             if (closeBtnRect.Contains(e.Location))
                 SkipToFinish();
@@ -435,32 +441,15 @@ namespace ZapretManager
                 txtDataDir.TextChanged += delegate { updatePathWarning(); };
                 updatePathWarning();
 
-                int footY = h - S(60);
-                btnStep1Skip = Theme.CreateButton("Пропустить");
-                btnStep1Skip.Size = new Size(S(126), S(34));
-                btnStep1Skip.Location = new Point(0, footY);
-                btnStep1Skip.Click += delegate { SkipToFinish(); };
-
-                Label lblSkipHint = new Label
-                {
-                    Text = "Можно пропустить, если уже знаете, как работать с программой",
-                    Font = new Font("Segoe UI", 8.0f),
-                    ForeColor = p.TextMuted,
-                    Location = new Point(0, footY + S(38)),
-                    Size = new Size(Math.Max(S(240), w - S(160)), S(18))
-                };
-
-                btnStep1Next = Theme.CreateButton("Далее  →", primary: true);
-                btnStep1Next.Size = new Size(S(144), S(34));
-                btnStep1Next.Location = new Point(w - S(144), footY);
+                int footY = h - S(46);
+                btnStep1Next = CreateArrowStepButton(isNext: true, "Далее");
+                btnStep1Next.Location = new Point(w - btnStep1Next.Width, footY);
                 btnStep1Next.Click += delegate { OnStep1NextClicked(); };
 
                 contentHost.Controls.Add(lblHead);
                 contentHost.Controls.Add(lblDesc);
                 contentHost.Controls.Add(pathCard);
                 contentHost.Controls.Add(pnlCyrillicBox);
-                contentHost.Controls.Add(btnStep1Skip);
-                contentHost.Controls.Add(lblSkipHint);
                 contentHost.Controls.Add(btnStep1Next);
             }, animateCrossfade: animate);
         }
@@ -479,7 +468,66 @@ namespace ZapretManager
                 }
                 DataDirChanged = true;
             }
-            ShowStep2InstallZapret();
+            ShowStep2Autostart();
+        }
+
+        Button CreateArrowStepButton(bool isNext, string tipText)
+        {
+            Button b = Theme.CreateButton("", primary: isNext);
+            b.Size = new Size(S(48), S(34));
+            if (b is ModernButton mb)
+            {
+                mb.LeadingGlyph = isNext ? GlyphKind.ArrowRight : GlyphKind.ArrowLeft;
+                if (!isNext) mb.AccentGlyph = true;
+            }
+            stepTip.SetToolTip(b, tipText);
+            return b;
+        }
+
+        void ClearConflictIconCache()
+        {
+            foreach (Bitmap bmp in conflictIconCache.Values)
+            {
+                if (bmp != null) bmp.Dispose();
+            }
+            conflictIconCache.Clear();
+        }
+
+        Bitmap GetConflictItemIcon(ConflictItem item)
+        {
+            if (item == null) return null;
+            string key = (item.ExecutablePath ?? "") + "|" + item.Type;
+            Bitmap cached;
+            if (conflictIconCache.TryGetValue(key, out cached)) return cached;
+
+            Bitmap bmp = null;
+            if (!string.IsNullOrWhiteSpace(item.ExecutablePath) && File.Exists(item.ExecutablePath))
+            {
+                try
+                {
+                    using (Icon ico = Icon.ExtractAssociatedIcon(item.ExecutablePath))
+                    {
+                        if (ico != null)
+                        {
+                            int sz = Math.Max(16, S(16));
+                            bmp = new Bitmap(sz, sz);
+                            using (Graphics g = Graphics.FromImage(bmp))
+                            {
+                                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                                g.DrawIcon(ico, new Rectangle(0, 0, sz, sz));
+                            }
+                        }
+                    }
+                }
+                catch { bmp = null; }
+            }
+            if (bmp == null)
+            {
+                GlyphKind kind = item.Type == ConflictType.Service ? GlyphKind.Service : GlyphKind.Warning;
+                bmp = AppIcons.RenderGlyph(kind, Math.Max(16, S(16)), Theme.Current.Warning);
+            }
+            conflictIconCache[key] = bmp;
+            return bmp;
         }
 
         void RefreshStep2StatusUi()
@@ -509,7 +557,6 @@ namespace ZapretManager
             btnStep2ImportFolder.Enabled = !busy;
             btnStep2Back.Enabled = !busy;
             btnStep2Next.Enabled = !busy;
-            btnStep2Skip.Enabled = !busy;
             pbStep2.Visible = busy;
             pbStep2.Value = 0;
             lblStep2Prog.Visible = busy;
@@ -519,7 +566,7 @@ namespace ZapretManager
 
         void ShowStep2InstallZapret()
         {
-            TransitionToStep(2, delegate
+            TransitionToStep(3, delegate
             {
                 ThemePalette p = Theme.Current;
                 int w = contentHost.ClientSize.Width;
@@ -565,17 +612,20 @@ namespace ZapretManager
                 btnStep2Download = Theme.CreateButton("Скачать актуальный Flowseal с GitHub", primary: !Zapret.HasActiveVersion);
                 btnStep2Download.Location = new Point(S(14), S(14));
                 btnStep2Download.Size = new Size(w - S(28), S(36));
+                if (btnStep2Download is ModernButton mbS2Dl) mbS2Dl.LeadingGlyph = GlyphKind.Download;
                 btnStep2Download.Click += delegate { RunStep2DownloadAsync(); };
 
                 int halfW = (w - S(38)) / 2;
                 btnStep2ImportArchive = Theme.CreateButton("Импорт архива (.zip / .rar / .7z)");
                 btnStep2ImportArchive.Location = new Point(S(14), S(60));
                 btnStep2ImportArchive.Size = new Size(halfW, S(32));
+                if (btnStep2ImportArchive is ModernButton mbS2Arc) mbS2Arc.LeadingGlyph = GlyphKind.Package;
                 btnStep2ImportArchive.Click += delegate { RunStep2ImportArchiveAsync(); };
 
                 btnStep2ImportFolder = Theme.CreateButton("Импорт из распакованной папки");
                 btnStep2ImportFolder.Location = new Point(S(24) + halfW, S(60));
                 btnStep2ImportFolder.Size = new Size(w - S(14) - (S(24) + halfW), S(32));
+                if (btnStep2ImportFolder is ModernButton mbS2Dir) mbS2Dir.LeadingGlyph = GlyphKind.FolderPlus;
                 btnStep2ImportFolder.Click += delegate { RunStep2ImportFolderAsync(); };
 
                 pbStep2 = new ProgressBar
@@ -602,37 +652,19 @@ namespace ZapretManager
 
                 RefreshStep2StatusUi();
 
-                int footY = h - S(60);
-                btnStep2Skip = Theme.CreateButton("Пропустить");
-                btnStep2Skip.Size = new Size(S(126), S(34));
-                btnStep2Skip.Location = new Point(0, footY);
-                btnStep2Skip.Click += delegate { SkipToFinish(); };
+                int footY = h - S(46);
+                btnStep2Back = CreateArrowStepButton(isNext: false, "Назад");
+                btnStep2Back.Location = new Point(0, footY);
+                btnStep2Back.Click += delegate { ShowStep2Autostart(); };
 
-                Label lblSkipHint = new Label
-                {
-                    Text = "Можно пропустить, если уже знаете, как работать с программой",
-                    Font = new Font("Segoe UI", 8.0f),
-                    ForeColor = p.TextMuted,
-                    Location = new Point(0, footY + S(38)),
-                    Size = new Size(Math.Max(S(240), w - S(270)), S(18))
-                };
-
-                btnStep2Back = Theme.CreateButton("← Назад");
-                btnStep2Back.Size = new Size(S(104), S(34));
-                btnStep2Back.Location = new Point(w - S(258), footY);
-                btnStep2Back.Click += delegate { ShowStep1Path(animate: true); };
-
-                btnStep2Next = Theme.CreateButton("Далее  →", primary: true);
-                btnStep2Next.Size = new Size(S(144), S(34));
-                btnStep2Next.Location = new Point(w - S(144), footY);
+                btnStep2Next = CreateArrowStepButton(isNext: true, "Далее");
+                btnStep2Next.Location = new Point(w - btnStep2Next.Width, footY);
                 btnStep2Next.Click += delegate { ShowStep3Conflicts(); };
 
                 contentHost.Controls.Add(lblHead);
                 contentHost.Controls.Add(lblDesc);
                 contentHost.Controls.Add(statusCard);
                 contentHost.Controls.Add(actionsCard);
-                contentHost.Controls.Add(btnStep2Skip);
-                contentHost.Controls.Add(lblSkipHint);
                 contentHost.Controls.Add(btnStep2Back);
                 contentHost.Controls.Add(btnStep2Next);
             });
@@ -761,7 +793,7 @@ namespace ZapretManager
 
         void ShowStep3Conflicts()
         {
-            TransitionToStep(3, delegate
+            TransitionToStep(4, delegate
             {
                 ThemePalette p = Theme.Current;
                 int w = contentHost.ClientSize.Width;
@@ -807,7 +839,33 @@ namespace ZapretManager
                     BackColor = p.BgInput,
                     ForeColor = p.TextPrimary,
                     Font = new Font("Segoe UI", 9.0f),
+                    DrawMode = DrawMode.OwnerDrawFixed,
+                    ItemHeight = S(28),
                     Visible = false
+                };
+                lstStep3Conflicts.DrawItem += delegate(object s, DrawItemEventArgs e)
+                {
+                    if (e.Index < 0 || e.Index >= lstStep3Conflicts.Items.Count) return;
+                    ThemePalette cur = Theme.Current;
+                    bool sel = (e.State & DrawItemState.Selected) == DrawItemState.Selected;
+                    using (SolidBrush bg = new SolidBrush(sel ? cur.BgHover : cur.BgInput))
+                        e.Graphics.FillRectangle(bg, e.Bounds);
+
+                    ConflictItem item = lstStep3Conflicts.Items[e.Index] as ConflictItem;
+                    string label = item != null ? item.DisplayLabel() : lstStep3Conflicts.Items[e.Index].ToString();
+                    int padL = S(8);
+                    Bitmap ico = item != null ? GetConflictItemIcon(item) : null;
+                    int tx = e.Bounds.X + padL;
+                    if (ico != null)
+                    {
+                        int iy = e.Bounds.Y + (e.Bounds.Height - ico.Height) / 2;
+                        e.Graphics.DrawImage(ico, tx, iy, ico.Width, ico.Height);
+                        tx += ico.Width + S(8);
+                    }
+                    TextRenderer.DrawText(e.Graphics, label, lstStep3Conflicts.Font,
+                        new Rectangle(tx, e.Bounds.Y, Math.Max(20, e.Bounds.Right - tx - S(6)), e.Bounds.Height),
+                        cur.TextPrimary,
+                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
                 };
 
                 lblStep3Clean = new Label
@@ -825,40 +883,26 @@ namespace ZapretManager
 
                 int actionY = pnlStep3Box.Bottom + S(8);
                 btnStep3Unload = Theme.CreateButton("Выгрузить конфликты", customAccent: Color.FromArgb(220, 38, 38));
-                btnStep3Unload.Size = new Size(S(184), S(30));
+                btnStep3Unload.Size = new Size(S(198), S(30));
                 btnStep3Unload.Location = new Point(0, actionY);
+                if (btnStep3Unload is ModernButton mbS3Unl) mbS3Unl.LeadingGlyph = GlyphKind.Upload;
                 btnStep3Unload.Visible = false;
                 btnStep3Unload.Click += delegate { RunStep3UnloadConflictsAsync(); };
 
                 btnStep3Rescan = Theme.CreateButton("Проверить снова");
-                btnStep3Rescan.Size = new Size(S(150), S(30));
-                btnStep3Rescan.Location = new Point(S(194), actionY);
+                btnStep3Rescan.Size = new Size(S(160), S(30));
+                btnStep3Rescan.Location = new Point(S(208), actionY);
+                if (btnStep3Rescan is ModernButton mbS3Ref) mbS3Ref.LeadingGlyph = GlyphKind.Refresh;
                 btnStep3Rescan.Enabled = false;
                 btnStep3Rescan.Click += delegate { RunStep3ScanAsync(); };
 
-                int footY = h - S(60);
-                btnStep3Skip = Theme.CreateButton("Пропустить");
-                btnStep3Skip.Size = new Size(S(126), S(34));
-                btnStep3Skip.Location = new Point(0, footY);
-                btnStep3Skip.Click += delegate { SkipToFinish(); };
-
-                Label lblSkipHint = new Label
-                {
-                    Text = "Можно пропустить, если уже знаете, как работать с программой",
-                    Font = new Font("Segoe UI", 8.0f),
-                    ForeColor = p.TextMuted,
-                    Location = new Point(0, footY + S(38)),
-                    Size = new Size(Math.Max(S(240), w - S(270)), S(18))
-                };
-
-                btnStep3Back = Theme.CreateButton("← Назад");
-                btnStep3Back.Size = new Size(S(104), S(34));
-                btnStep3Back.Location = new Point(w - S(258), footY);
+                int footY = h - S(46);
+                btnStep3Back = CreateArrowStepButton(isNext: false, "Назад");
+                btnStep3Back.Location = new Point(0, footY);
                 btnStep3Back.Click += delegate { ShowStep2InstallZapret(); };
 
-                btnStep3Next = Theme.CreateButton("Далее  →", primary: true);
-                btnStep3Next.Size = new Size(S(144), S(34));
-                btnStep3Next.Location = new Point(w - S(144), footY);
+                btnStep3Next = CreateArrowStepButton(isNext: true, "Далее");
+                btnStep3Next.Location = new Point(w - btnStep3Next.Width, footY);
                 btnStep3Next.Click += delegate { ShowStep4Offer(); };
 
                 contentHost.Controls.Add(lblHead);
@@ -867,8 +911,6 @@ namespace ZapretManager
                 contentHost.Controls.Add(pnlStep3Box);
                 contentHost.Controls.Add(btnStep3Unload);
                 contentHost.Controls.Add(btnStep3Rescan);
-                contentHost.Controls.Add(btnStep3Skip);
-                contentHost.Controls.Add(lblSkipHint);
                 contentHost.Controls.Add(btnStep3Back);
                 contentHost.Controls.Add(btnStep3Next);
 
@@ -896,11 +938,12 @@ namespace ZapretManager
             BeginInvoke((Action)delegate
             {
                 step3Scanning = false;
-                if (IsDisposed || currentStep != 3) return;
+                if (IsDisposed || currentStep != 4) return;
                 step3Conflicts.Clear();
                 step3Conflicts.AddRange(found);
                 ScannedConflicts = new List<ConflictItem>(found);
 
+                ClearConflictIconCache();
                 lstStep3Conflicts.Items.Clear();
                 if (found.Count == 0)
                 {
@@ -918,7 +961,7 @@ namespace ZapretManager
                     lblStep3Status.Text = "Обнаружены возможные конфликты: " + found.Count;
                     lblStep3Status.ForeColor = Theme.Current.Warning;
                     foreach (ConflictItem c in found)
-                        lstStep3Conflicts.Items.Add(c.DisplayLabel());
+                        lstStep3Conflicts.Items.Add(c);
                     lblStep3Clean.Visible = false;
                     lstStep3Conflicts.Visible = true;
                     btnStep3Unload.Visible = true;
@@ -938,12 +981,12 @@ namespace ZapretManager
             List<ConflictItem> copy = new List<ConflictItem>(step3Conflicts);
             await Task.Run(() => ConflictDetector.UnloadAll(copy)).ConfigureAwait(false);
             if (!IsDisposed && IsHandleCreated)
-                BeginInvoke((Action)delegate { if (!IsDisposed && currentStep == 3) RunStep3ScanAsync(); });
+                BeginInvoke((Action)delegate { if (!IsDisposed && currentStep == 4) RunStep3ScanAsync(); });
         }
 
         void ShowStep4Offer()
         {
-            TransitionToStep(4, delegate
+            TransitionToStep(5, delegate
             {
                 ThemePalette p = Theme.Current;
                 int w = contentHost.ClientSize.Width;
@@ -991,7 +1034,7 @@ namespace ZapretManager
                 bool hasZap = Zapret.HasActiveVersion;
                 Label lblNoZap = new Label
                 {
-                    Text = hasZap ? "" : "Версия Zapret ещё не установлена — вернитесь на шаг 2 или пропустите мастер.",
+                    Text = hasZap ? "" : "Версия Zapret ещё не установлена — вернитесь на шаг 3 или пропустите мастер.",
                     Font = new Font("Segoe UI Semibold", 8.7f),
                     ForeColor = p.Warning,
                     Location = new Point(0, S(298)),
@@ -999,24 +1042,9 @@ namespace ZapretManager
                     Visible = !hasZap
                 };
 
-                int footY = h - S(60);
-                Button btnSkip = Theme.CreateButton("Пропустить");
-                btnSkip.Size = new Size(S(126), S(34));
-                btnSkip.Location = new Point(0, footY);
-                btnSkip.Click += delegate { SkipToFinish(); };
-
-                Label lblSkipHint = new Label
-                {
-                    Text = "Можно пропустить, если уже знаете, как работать с программой",
-                    Font = new Font("Segoe UI", 8.0f),
-                    ForeColor = p.TextMuted,
-                    Location = new Point(0, footY + S(38)),
-                    Size = new Size(Math.Max(S(240), w - S(320)), S(18))
-                };
-
-                Button btnBack = Theme.CreateButton("← Назад");
-                btnBack.Size = new Size(S(102), S(34));
-                btnBack.Location = new Point(w - S(296), footY);
+                int footY = h - S(46);
+                Button btnBack = CreateArrowStepButton(isNext: false, "Назад");
+                btnBack.Location = new Point(0, footY);
                 btnBack.Click += delegate { ShowStep3Conflicts(); };
 
                 Button btnStartTest = Theme.CreateButton("Начать тестирование", primary: true);
@@ -1029,8 +1057,6 @@ namespace ZapretManager
                 contentHost.Controls.Add(lblDesc);
                 contentHost.Controls.Add(infoCard);
                 contentHost.Controls.Add(lblNoZap);
-                contentHost.Controls.Add(btnSkip);
-                contentHost.Controls.Add(lblSkipHint);
                 contentHost.Controls.Add(btnBack);
                 contentHost.Controls.Add(btnStartTest);
             });
@@ -1038,7 +1064,7 @@ namespace ZapretManager
 
         void StartStep4LiveTest()
         {
-            TransitionToStep(4, delegate
+            TransitionToStep(5, delegate
             {
                 ThemePalette p = Theme.Current;
                 int w = contentHost.ClientSize.Width;
@@ -1060,11 +1086,10 @@ namespace ZapretManager
                     Size = new Size(w, termH)
                 };
 
-                btnLiveSkip = Theme.CreateButton("Пропустить");
-                btnLiveSkip.Size = new Size(S(120), S(34));
-                btnLiveSkip.Location = new Point(0, footY);
-                btnLiveSkip.Visible = false;
-                btnLiveSkip.Click += delegate { SkipToFinish(); };
+                btnLiveBack = CreateArrowStepButton(isNext: false, "Назад");
+                btnLiveBack.Location = new Point(0, footY);
+                btnLiveBack.Visible = false;
+                btnLiveBack.Click += delegate { ShowStep4Offer(); };
 
                 Label lblLiveHint = new Label
                 {
@@ -1072,12 +1097,25 @@ namespace ZapretManager
                     Font = new Font("Segoe UI", 8.0f),
                     ForeColor = p.TextMuted,
                     Location = new Point(0, footY + S(38)),
-                    Size = new Size(Math.Max(S(240), w - S(320)), S(18))
+                    Size = new Size(w, S(18)),
+                    AutoEllipsis = true
                 };
 
                 btnLiveStop = Theme.CreateButton("Остановить");
                 btnLiveStop.Size = new Size(S(124), S(34));
                 btnLiveStop.Location = new Point(w - S(124), footY);
+
+                btnLiveNext = CreateArrowStepButton(isNext: true, "Далее");
+                btnLiveNext.Location = new Point(w - btnLiveNext.Width, footY);
+                btnLiveNext.Visible = false;
+                btnLiveNext.Click += delegate { ShowStep6Finish(); };
+
+                btnLiveRetry = Theme.CreateButton("Повторить тест");
+                btnLiveRetry.Size = new Size(S(148), S(34));
+                btnLiveRetry.Location = new Point(btnLiveNext.Left - S(8) - btnLiveRetry.Width, footY);
+                if (btnLiveRetry is ModernButton mbRetry) mbRetry.LeadingGlyph = GlyphKind.Refresh;
+                btnLiveRetry.Visible = false;
+                btnLiveRetry.Click += delegate { StartStep4LiveTest(); };
 
                 btnLiveToPresets = Theme.CreateButton("Готовые пресеты", primary: true);
                 btnLiveToPresets.Size = new Size(S(186), S(34));
@@ -1097,9 +1135,11 @@ namespace ZapretManager
 
                 contentHost.Controls.Add(liveHeader);
                 contentHost.Controls.Add(liveTerminal);
-                contentHost.Controls.Add(btnLiveSkip);
+                contentHost.Controls.Add(btnLiveBack);
                 contentHost.Controls.Add(lblLiveHint);
                 contentHost.Controls.Add(btnLiveToPresets);
+                contentHost.Controls.Add(btnLiveRetry);
+                contentHost.Controls.Add(btnLiveNext);
                 contentHost.Controls.Add(btnLiveStop);
             });
 
@@ -1162,7 +1202,9 @@ namespace ZapretManager
                 liveHeader.SetFinishedState("Стратегии не найдены", "Проверьте выбранную папку установки Zapret", true, false);
                 AppendTerminalLine("[error] Стратегии general*.bat не найдены в активной папке Zapret.", LogKind.Err);
                 btnLiveStop.Visible = false;
-                btnLiveSkip.Visible = true;
+                if (btnLiveBack != null) btnLiveBack.Visible = true;
+                if (btnLiveRetry != null) btnLiveRetry.Visible = true;
+                if (btnLiveNext != null) btnLiveNext.Visible = true;
                 return;
             }
 
@@ -1266,7 +1308,9 @@ namespace ZapretManager
                         testRunning = false;
                         liveHeader.SetFinishedState("Эффективных стратегий не найдено", "Проверьте VPN/антивирус или пропустите этот шаг", false, true);
                         btnLiveStop.Visible = false;
-                        btnLiveSkip.Visible = true;
+                        if (btnLiveBack != null) btnLiveBack.Visible = true;
+                        if (btnLiveRetry != null) btnLiveRetry.Visible = true;
+                        if (btnLiveNext != null) btnLiveNext.Visible = true;
                     });
                     return;
                 }
@@ -1368,9 +1412,11 @@ namespace ZapretManager
                         ShowStep4Presets();
                     else
                     {
-                        liveHeader.SetFinishedState("Тестирование остановлено", "Можно пропустить шаг или повторить тест", false, true);
+                        liveHeader.SetFinishedState("Тестирование остановлено", "Можно повторить тест или перейти дальше", false, true);
                         btnLiveStop.Visible = false;
-                        btnLiveSkip.Visible = true;
+                        if (btnLiveBack != null) btnLiveBack.Visible = true;
+                        if (btnLiveRetry != null) btnLiveRetry.Visible = true;
+                        if (btnLiveNext != null) btnLiveNext.Visible = true;
                     }
                 });
             }
@@ -1383,7 +1429,9 @@ namespace ZapretManager
                     testRunning = false;
                     liveHeader.SetFinishedState("Ошибка тестирования", ex.Message, true, false);
                     btnLiveStop.Visible = false;
-                    btnLiveSkip.Visible = true;
+                    if (btnLiveBack != null) btnLiveBack.Visible = true;
+                    if (btnLiveRetry != null) btnLiveRetry.Visible = true;
+                    if (btnLiveNext != null) btnLiveNext.Visible = true;
                 });
             }
             finally
@@ -1396,7 +1444,7 @@ namespace ZapretManager
 
         void ShowStep4Presets()
         {
-            TransitionToStep(4, delegate
+            TransitionToStep(5, delegate
             {
                 ThemePalette p = Theme.Current;
                 int w = contentHost.ClientSize.Width;
@@ -1505,7 +1553,7 @@ namespace ZapretManager
                 btnSaveWithoutApply = Theme.CreateButton("Сохранить без запуска");
                 btnSaveWithoutApply.Size = new Size(S(178), S(34));
                 btnSaveWithoutApply.Location = new Point(Math.Max(S(120), w - S(424)), footY);
-                btnSaveWithoutApply.Click += delegate { ShowStep5Finish(); };
+                btnSaveWithoutApply.Click += delegate { ShowStep6Finish(); };
 
                 btnApplySelectedPreset = Theme.CreateButton("Применить пресет и продолжить", primary: true);
                 btnApplySelectedPreset.Size = new Size(S(236), S(34));
@@ -1546,17 +1594,137 @@ namespace ZapretManager
                 if (ok)
                     AppliedPreset = chosen;
                 PresetsChanged = true;
-                ShowStep5Finish();
+                ShowStep6Finish();
+            });
+        }
+
+        void ShowStep2Autostart()
+        {
+            TransitionToStep(2, delegate
+            {
+                ThemePalette p = Theme.Current;
+                int w = contentHost.ClientSize.Width;
+                int h = contentHost.ClientSize.Height;
+
+                Label lblHead = new Label
+                {
+                    Text = "Автозапуск с системой",
+                    Font = new Font("Segoe UI Semibold", 13.5f),
+                    ForeColor = p.TextPrimary,
+                    Location = new Point(0, S(6)),
+                    AutoSize = true
+                };
+
+                Label lblSub = new Label
+                {
+                    Text = "Выберите, должен ли Zapret Manager запускаться автоматически вместе с Windows.",
+                    Font = new Font("Segoe UI", 9.0f),
+                    ForeColor = p.TextSecondary,
+                    Location = new Point(0, S(36)),
+                    Size = new Size(w, S(22))
+                };
+
+                Panel card = Theme.CreateCard(14);
+                card.Location = new Point(0, S(74));
+                card.Size = new Size(w, S(204));
+                card.BackColor = p.BgCard;
+
+                PictureBox picIcon = new PictureBox
+                {
+                    Size = new Size(S(44), S(44)),
+                    Location = new Point((w - S(44)) / 2, S(22)),
+                    SizeMode = PictureBoxSizeMode.Zoom,
+                    BackColor = Color.Transparent,
+                    Image = AppIcons.RenderGlyph(GlyphKind.Power, Math.Max(28, S(36)), p.Accent)
+                };
+
+                Label lblQuestion = new Label
+                {
+                    Text = "Вы хотите, чтобы приложение запускалось вместе с системой?",
+                    Font = new Font("Segoe UI Semibold", 11.0f),
+                    ForeColor = p.TextPrimary,
+                    Location = new Point(S(24), S(74)),
+                    Size = new Size(w - S(48), S(28)),
+                    TextAlign = ContentAlignment.MiddleCenter
+                };
+
+                Label lblHint = new Label
+                {
+                    Text = "Zapret Manager будет тихо запускаться в фоне при входе в Windows.\nВы всегда сможете изменить этот параметр в разделе «Настройки».",
+                    Font = new Font("Segoe UI", 8.9f),
+                    ForeColor = p.TextSecondary,
+                    Location = new Point(S(28), S(104)),
+                    Size = new Size(w - S(56), S(38)),
+                    TextAlign = ContentAlignment.TopCenter
+                };
+
+                int btnW = S(176);
+                int btnH = S(40);
+                int gap = S(16);
+                int bx = (w - (btnW * 2 + gap)) / 2;
+                int by = S(148);
+
+                Button btnYes = Theme.CreateButton("Да", primary: selectedAutostart);
+                btnYes.Bounds = new Rectangle(bx, by, btnW, btnH);
+                btnYes.Font = new Font("Segoe UI Semibold", 9.6f);
+                if (btnYes is ModernButton mbYes) mbYes.LeadingGlyph = GlyphKind.Check;
+
+                Button btnNo = Theme.CreateButton("Нет", primary: !selectedAutostart);
+                btnNo.Bounds = new Rectangle(bx + btnW + gap, by, btnW, btnH);
+                btnNo.Font = new Font("Segoe UI Semibold", 9.6f);
+                if (btnNo is ModernButton mbNo) mbNo.LeadingGlyph = GlyphKind.Close;
+
+                Action<bool> applyChoice = delegate(bool enable)
+                {
+                    selectedAutostart = enable;
+                    try
+                    {
+                        Zapret.SetAutostart(enable, Application.ExecutablePath);
+                        Settings.Set("OnboardingAutostart", enable ? "да" : "нет");
+                        AutostartChanged = true;
+                    }
+                    catch { }
+
+                    ThemePalette cur = Theme.Current;
+                    btnYes.Tag = selectedAutostart ? "primary" : "secondary";
+                    btnNo.Tag = !selectedAutostart ? "primary" : "secondary";
+                    Theme.StyleButton(btnYes, cur);
+                    Theme.StyleButton(btnNo, cur);
+                };
+
+                btnYes.Click += delegate { applyChoice(true); };
+                btnNo.Click += delegate { applyChoice(false); };
+
+                card.Controls.Add(picIcon);
+                card.Controls.Add(lblQuestion);
+                card.Controls.Add(lblHint);
+                card.Controls.Add(btnYes);
+                card.Controls.Add(btnNo);
+
+                int footY = h - S(46);
+                Button btnBack = CreateArrowStepButton(isNext: false, "Назад");
+                btnBack.Location = new Point(0, footY);
+                btnBack.Click += delegate { ShowStep1Path(animate: true); };
+
+                Button btnNext = CreateArrowStepButton(isNext: true, "Далее");
+                btnNext.Location = new Point(w - btnNext.Width, footY);
+                btnNext.Click += delegate { ShowStep2InstallZapret(); };
+
+                contentHost.Controls.Add(lblHead);
+                contentHost.Controls.Add(lblSub);
+                contentHost.Controls.Add(card);
+                contentHost.Controls.Add(btnBack);
+                contentHost.Controls.Add(btnNext);
             });
         }
 
         void SkipToFinish()
         {
             if (step2Busy || testRunning || finishApplying) return;
-            ShowStep5Finish(skipped: true);
+            ShowStep6Finish(skipped: true);
         }
 
-        void ShowStep5Finish(bool skipped = false)
+        void ShowStep6Finish(bool skipped = false)
         {
             Settings.SetBool("OnboardingV2Completed", true);
             Theme.MarkFirstRunCompleted();
@@ -1586,7 +1754,7 @@ namespace ZapretManager
                     ? ("Сохранено пресетов: " + builtPresets.Count + " — доступны на главной странице «Обход»")
                     : "Всё готово — настройки можно изменить в любой момент");
 
-            TransitionToStep(5, delegate
+            TransitionToStep(6, delegate
             {
                 FinishAnimationPanel animPanel = new FinishAnimationPanel(dpiScale, "Приятного пользования!", sub)
                 {
@@ -1611,10 +1779,11 @@ namespace ZapretManager
 
         void DrawProgressStepper(Graphics g, ThemePalette p)
         {
-            const int TotalSteps = 5;
+            const int TotalSteps = 6;
             int nodeRadius = Math.Max(5, S(6));
-            int gap = S(52);
-            int startX = cardRect.Left + S(66) + nodeRadius;
+            int gap = S(42);
+            int totalSpan = (TotalSteps - 1) * gap;
+            int startX = cardRect.Left + (cardRect.Width - totalSpan) / 2;
             int cy = cardRect.Top + S(53);
 
             for (int i = 0; i < TotalSteps - 1; i++)
@@ -1718,7 +1887,7 @@ namespace ZapretManager
 
             DrawProgressStepper(g, p);
 
-            if (currentStep != 5 && !step2Busy && !testRunning && !finishApplying)
+            if (currentStep != 6 && !step2Busy && !testRunning && !finishApplying)
             {
                 if (closeHovered)
                 {
@@ -1762,6 +1931,8 @@ namespace ZapretManager
                 }
                 if (blurredBackdrop != null) blurredBackdrop.Dispose();
                 if (logoBmp != null) logoBmp.Dispose();
+                ClearConflictIconCache();
+                stepTip.Dispose();
             }
             base.Dispose(disposing);
         }

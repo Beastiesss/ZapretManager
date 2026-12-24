@@ -159,27 +159,15 @@ namespace ZapretManager
                         using (Bitmap pass3 = new Bitmap(w1, h1, PixelFormat.Format24bppRgb))
                         {
                             using (Graphics g1 = Graphics.FromImage(pass1))
-                            {
-                                g1.InterpolationMode = InterpolationMode.HighQualityBilinear;
-                                g1.DrawImage(raw, 0, 0, w1, h1);
-                            }
+                                DrawClampedResample(g1, raw, w1, h1, InterpolationMode.HighQualityBilinear);
                             using (Graphics g2 = Graphics.FromImage(pass2))
-                            {
-                                g2.InterpolationMode = InterpolationMode.HighQualityBilinear;
-                                g2.DrawImage(pass1, 0, 0, w2, h2);
-                            }
+                                DrawClampedResample(g2, pass1, w2, h2, InterpolationMode.HighQualityBilinear);
                             using (Graphics g3 = Graphics.FromImage(pass3))
-                            {
-                                g3.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                                g3.DrawImage(pass2, 0, 0, w1, h1);
-                            }
+                                DrawClampedResample(g3, pass2, w1, h1, InterpolationMode.HighQualityBicubic);
 
                             Bitmap blurred = new Bitmap(clientSz.Width, clientSz.Height, PixelFormat.Format24bppRgb);
                             using (Graphics gb = Graphics.FromImage(blurred))
-                            {
-                                gb.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                                gb.DrawImage(pass3, 0, 0, clientSz.Width, clientSz.Height);
-                            }
+                                DrawClampedResample(gb, pass3, clientSz.Width, clientSz.Height, InterpolationMode.HighQualityBicubic);
                             return blurred;
                         }
                     }
@@ -188,6 +176,18 @@ namespace ZapretManager
             catch
             {
                 return null;
+            }
+        }
+
+        static void DrawClampedResample(Graphics g, Bitmap src, int dstW, int dstH, InterpolationMode mode)
+        {
+            g.InterpolationMode = mode;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            g.CompositingMode = CompositingMode.SourceCopy;
+            using (ImageAttributes ia = new ImageAttributes())
+            {
+                ia.SetWrapMode(WrapMode.TileFlipXY);
+                g.DrawImage(src, new Rectangle(0, 0, dstW, dstH), 0, 0, src.Width, src.Height, GraphicsUnit.Pixel, ia);
             }
         }
 
@@ -245,23 +245,23 @@ namespace ZapretManager
             Mode = AppThemeMode.Dark,
             IsDark = true,
             HasParticles = false,
-            BgMain = Color.FromArgb(24, 24, 26),
-            BgSidebar = Color.FromArgb(29, 29, 31),
-            BgCard = Color.FromArgb(36, 36, 39),
-            BgInput = Color.FromArgb(26, 26, 28),
-            BgHover = Color.FromArgb(48, 48, 52),
-            BgSelected = Color.FromArgb(54, 54, 59),
-            Border = Color.FromArgb(44, 44, 48),
-            TextPrimary = Color.FromArgb(242, 242, 243),
-            TextSecondary = Color.FromArgb(168, 168, 173),
-            TextMuted = Color.FromArgb(118, 118, 124),
+            BgMain = Color.FromArgb(18, 18, 20),
+            BgSidebar = Color.FromArgb(23, 23, 26),
+            BgCard = Color.FromArgb(28, 28, 31),
+            BgInput = Color.FromArgb(21, 21, 24),
+            BgHover = Color.FromArgb(39, 39, 43),
+            BgSelected = Color.FromArgb(46, 46, 51),
+            Border = Color.FromArgb(44, 44, 49),
+            TextPrimary = Color.FromArgb(244, 244, 246),
+            TextSecondary = Color.FromArgb(170, 170, 176),
+            TextMuted = Color.FromArgb(120, 120, 126),
             Accent = Color.FromArgb(14, 165, 233),
             AccentHover = Color.FromArgb(56, 189, 248),
             AccentText = Color.White,
             Success = Color.FromArgb(34, 197, 94),
             Warning = Color.FromArgb(245, 158, 11),
             Danger = Color.FromArgb(239, 68, 68),
-            LogBg = Color.FromArgb(20, 20, 22)
+            LogBg = Color.FromArgb(14, 14, 16)
         };
 
         public static readonly ThemePalette Light = new ThemePalette
@@ -293,15 +293,15 @@ namespace ZapretManager
             Mode = AppThemeMode.NeuralDark,
             IsDark = true,
             HasParticles = true,
-            BgMain = Color.FromArgb(20, 20, 22),
-            BgSidebar = Color.FromArgb(26, 26, 28),
-            BgCard = Color.FromArgb(33, 33, 36),
-            BgInput = Color.FromArgb(23, 23, 25),
-            BgHover = Color.FromArgb(45, 45, 49),
-            BgSelected = Color.FromArgb(50, 50, 55),
-            Border = Color.FromArgb(40, 40, 44),
-            TextPrimary = Color.FromArgb(244, 244, 245),
-            TextSecondary = Color.FromArgb(170, 170, 175),
+            BgMain = Color.FromArgb(18, 18, 20),
+            BgSidebar = Color.FromArgb(23, 23, 26),
+            BgCard = Color.FromArgb(28, 28, 31),
+            BgInput = Color.FromArgb(21, 21, 24),
+            BgHover = Color.FromArgb(39, 39, 43),
+            BgSelected = Color.FromArgb(46, 46, 51),
+            Border = Color.FromArgb(44, 44, 49),
+            TextPrimary = Color.FromArgb(244, 244, 246),
+            TextSecondary = Color.FromArgb(170, 170, 176),
             TextMuted = Color.FromArgb(120, 120, 126),
             Accent = Color.FromArgb(14, 165, 233),
             AccentHover = Color.FromArgb(56, 189, 248),
@@ -309,7 +309,7 @@ namespace ZapretManager
             Success = Color.FromArgb(34, 197, 94),
             Warning = Color.FromArgb(245, 158, 11),
             Danger = Color.FromArgb(239, 68, 68),
-            LogBg = Color.FromArgb(17, 17, 19),
+            LogBg = Color.FromArgb(14, 14, 16),
             ParticlePoint = Color.White,
             ParticleLine = Color.FromArgb(196, 196, 200),
             ParticleCursor = Color.White
@@ -348,23 +348,23 @@ namespace ZapretManager
             IsDark = true,
             HasParticles = true,
             IsNewYear = true,
-            BgMain = Color.FromArgb(17, 22, 31),
-            BgSidebar = Color.FromArgb(22, 28, 39),
-            BgCard = Color.FromArgb(28, 36, 49),
-            BgInput = Color.FromArgb(20, 26, 36),
-            BgHover = Color.FromArgb(39, 49, 66),
-            BgSelected = Color.FromArgb(46, 58, 78),
-            Border = Color.FromArgb(45, 57, 76),
-            TextPrimary = Color.FromArgb(244, 247, 252),
-            TextSecondary = Color.FromArgb(172, 184, 202),
-            TextMuted = Color.FromArgb(120, 133, 153),
+            BgMain = Color.FromArgb(18, 18, 20),
+            BgSidebar = Color.FromArgb(23, 23, 26),
+            BgCard = Color.FromArgb(28, 28, 31),
+            BgInput = Color.FromArgb(21, 21, 24),
+            BgHover = Color.FromArgb(39, 39, 43),
+            BgSelected = Color.FromArgb(46, 46, 51),
+            Border = Color.FromArgb(44, 44, 49),
+            TextPrimary = Color.FromArgb(244, 244, 246),
+            TextSecondary = Color.FromArgb(170, 170, 176),
+            TextMuted = Color.FromArgb(120, 120, 126),
             Accent = Color.FromArgb(225, 29, 72),
             AccentHover = Color.FromArgb(244, 63, 94),
             AccentText = Color.White,
             Success = Color.FromArgb(34, 197, 94),
             Warning = Color.FromArgb(245, 158, 11),
             Danger = Color.FromArgb(239, 68, 68),
-            LogBg = Color.FromArgb(14, 18, 26),
+            LogBg = Color.FromArgb(14, 14, 16),
             ParticlePoint = Color.FromArgb(245, 250, 255),
             ParticleLine = Color.FromArgb(186, 230, 253),
             ParticleCursor = Color.White
@@ -372,6 +372,67 @@ namespace ZapretManager
 
         public static ThemePalette Current { get; private set; } = Dark;
         public static Color? CustomAccent { get; private set; }
+        public static Color? CustomBackground { get; private set; }
+
+        public static Color SanitizeCustomBackground(Color raw, bool isDark)
+        {
+            float h, s, l;
+            RgbToHsl(raw, out h, out s, out l);
+            if (isDark)
+            {
+                l = Math.Max(0.055f, Math.Min(0.145f, l));
+                s = Math.Max(0f, Math.Min(0.28f, s));
+            }
+            else
+            {
+                l = Math.Max(0.89f, Math.Min(0.975f, l));
+                s = Math.Max(0f, Math.Min(0.24f, s));
+            }
+            return HslToRgb(h, s, l);
+        }
+
+        static void RgbToHsl(Color c, out float h, out float s, out float l)
+        {
+            float r = c.R / 255f;
+            float g = c.G / 255f;
+            float b = c.B / 255f;
+            float max = Math.Max(r, Math.Max(g, b));
+            float min = Math.Min(r, Math.Min(g, b));
+            float d = max - min;
+            l = (max + min) * 0.5f;
+            if (d <= 0.0001f)
+            {
+                h = 0f;
+                s = 0f;
+                return;
+            }
+            s = l > 0.5f ? d / Math.Max(0.0001f, 2f - max - min) : d / Math.Max(0.0001f, max + min);
+            if (max == r) h = 60f * (((g - b) / d) % 6f);
+            else if (max == g) h = 60f * (((b - r) / d) + 2f);
+            else h = 60f * (((r - g) / d) + 4f);
+            if (h < 0f) h += 360f;
+        }
+
+        static Color HslToRgb(float h, float s, float l)
+        {
+            h = ((h % 360f) + 360f) % 360f;
+            s = Math.Max(0f, Math.Min(1f, s));
+            l = Math.Max(0f, Math.Min(1f, l));
+            float c = (1f - Math.Abs(2f * l - 1f)) * s;
+            float x = c * (1f - Math.Abs((h / 60f) % 2f - 1f));
+            float m = l - c * 0.5f;
+            float r = 0f, g = 0f, b = 0f;
+            if (h < 60f) { r = c; g = x; }
+            else if (h < 120f) { r = x; g = c; }
+            else if (h < 180f) { g = c; b = x; }
+            else if (h < 240f) { g = x; b = c; }
+            else if (h < 300f) { r = x; b = c; }
+            else { r = c; b = x; }
+            return Color.FromArgb(
+                Math.Max(0, Math.Min(255, (int)Math.Round((r + m) * 255f))),
+                Math.Max(0, Math.Min(255, (int)Math.Round((g + m) * 255f))),
+                Math.Max(0, Math.Min(255, (int)Math.Round((b + m) * 255f))));
+        }
 
         public static ThemePalette GetBasePalette(AppThemeMode mode)
         {
@@ -387,7 +448,7 @@ namespace ZapretManager
 
         public static ThemePalette GetPalette(AppThemeMode mode)
         {
-            return BuildPalette(mode, CustomAccent);
+            return BuildPalette(mode, CustomAccent, CustomBackground);
         }
 
         public static Color DefaultAccentFor(AppThemeMode mode)
@@ -397,34 +458,79 @@ namespace ZapretManager
 
         public static ThemePalette BuildPalette(AppThemeMode mode, Color? customAccent)
         {
-            ThemePalette b = GetBasePalette(mode);
-            if (!customAccent.HasValue) return b;
+            return BuildPalette(mode, customAccent, CustomBackground);
+        }
 
-            Color c = customAccent.Value;
-            float lum = (0.299f * c.R + 0.587f * c.G + 0.114f * c.B) / 255f;
+        public static ThemePalette BuildPalette(AppThemeMode mode, Color? customAccent, Color? customBackground)
+        {
+            ThemePalette b = GetBasePalette(mode);
+            if (!customAccent.HasValue && !customBackground.HasValue) return b;
+
+            Color accent = customAccent.HasValue ? customAccent.Value : b.Accent;
+            float lum = (0.299f * accent.R + 0.587f * accent.G + 0.114f * accent.B) / 255f;
+
+            Color bgMain = b.BgMain;
+            Color bgSidebar = b.BgSidebar;
+            Color bgCard = b.BgCard;
+            Color bgInput = b.BgInput;
+            Color bgHover = b.BgHover;
+            Color border = b.Border;
+            Color logBg = b.LogBg;
+
+            if (customBackground.HasValue)
+            {
+                bgMain = SanitizeCustomBackground(customBackground.Value, b.IsDark);
+                if (b.IsDark)
+                {
+                    bgSidebar = Blend(bgMain, Color.White, 0.025f);
+                    bgCard = Blend(bgMain, Color.White, 0.052f);
+                    bgInput = Blend(bgMain, Color.White, 0.015f);
+                    bgHover = Blend(bgMain, Color.White, 0.105f);
+                    border = Blend(bgMain, Color.White, 0.13f);
+                    logBg = Blend(bgMain, Color.Black, 0.24f);
+                }
+                else
+                {
+                    bgSidebar = Blend(bgMain, Color.White, 0.65f);
+                    bgCard = Blend(bgMain, Color.White, 0.72f);
+                    bgInput = Blend(bgMain, Color.White, 0.35f);
+                    bgHover = Blend(bgMain, Color.Black, 0.05f);
+                    border = Blend(bgMain, Color.Black, 0.11f);
+                    logBg = Blend(bgMain, Color.White, 0.45f);
+                }
+            }
+
+            Color bgSelected = b.IsDark ? Blend(bgSidebar, accent, 0.18f) : Blend(Color.White, accent, 0.14f);
+            Color accentHover = customAccent.HasValue
+                ? (b.IsDark ? Blend(accent, Color.White, 0.22f) : Blend(accent, Color.Black, 0.14f))
+                : b.AccentHover;
+            Color accentText = customAccent.HasValue
+                ? (lum > 0.65f ? Color.FromArgb(24, 24, 27) : Color.White)
+                : b.AccentText;
+
             return new ThemePalette
             {
                 Mode = b.Mode,
                 IsDark = b.IsDark,
                 HasParticles = b.HasParticles,
                 IsNewYear = b.IsNewYear,
-                BgMain = b.BgMain,
-                BgSidebar = b.BgSidebar,
-                BgCard = b.BgCard,
-                BgInput = b.BgInput,
-                BgHover = b.BgHover,
-                BgSelected = b.IsDark ? Blend(b.BgSidebar, c, 0.18f) : Blend(Color.White, c, 0.14f),
-                Border = b.Border,
+                BgMain = bgMain,
+                BgSidebar = bgSidebar,
+                BgCard = bgCard,
+                BgInput = bgInput,
+                BgHover = bgHover,
+                BgSelected = bgSelected,
+                Border = border,
                 TextPrimary = b.TextPrimary,
                 TextSecondary = b.TextSecondary,
                 TextMuted = b.TextMuted,
-                Accent = c,
-                AccentHover = b.IsDark ? Blend(c, Color.White, 0.22f) : Blend(c, Color.Black, 0.14f),
-                AccentText = lum > 0.65f ? Color.FromArgb(24, 24, 27) : Color.White,
+                Accent = accent,
+                AccentHover = accentHover,
+                AccentText = accentText,
                 Success = b.Success,
                 Warning = b.Warning,
                 Danger = b.Danger,
-                LogBg = b.LogBg,
+                LogBg = logBg,
                 ParticlePoint = b.ParticlePoint,
                 ParticleLine = b.ParticleLine,
                 ParticleCursor = b.ParticleCursor
@@ -474,13 +580,56 @@ namespace ZapretManager
             else
                 CustomAccent = null;
 
-            Current = BuildPalette(mode, CustomAccent);
+            Color parsedBg;
+            if (TryParseHex(Settings.Get("ThemeBg", ""), out parsedBg))
+                CustomBackground = SanitizeCustomBackground(parsedBg, GetBasePalette(mode).IsDark);
+            else
+                CustomBackground = null;
+
+            Current = BuildPalette(mode, CustomAccent, CustomBackground);
+        }
+
+        public static Color LerpColorHsl(Color from, Color to, float t)
+        {
+            t = Math.Max(0f, Math.Min(1f, t));
+            if (t <= 0f) return from;
+            if (t >= 1f) return to;
+
+            float h1, s1, l1, h2, s2, l2;
+            RgbToHsl(from, out h1, out s1, out l1);
+            RgbToHsl(to, out h2, out s2, out l2);
+
+            if (s1 < 0.04f && s2 >= 0.04f) h1 = h2;
+            else if (s2 < 0.04f && s1 >= 0.04f) h2 = h1;
+
+            float dh = h2 - h1;
+            if (dh > 180f) dh -= 360f;
+            else if (dh < -180f) dh += 360f;
+
+            float h = h1 + dh * t;
+            float s = s1 + (s2 - s1) * t;
+            float l = l1 + (l2 - l1) * t;
+            return HslToRgb(h, s, l);
+        }
+
+        public static void SetTransientAccent(Color accent)
+        {
+            Current = BuildPalette(Current.Mode, accent, CustomBackground);
         }
 
         public static void SetTheme(AppThemeMode mode, Color? customAccent)
         {
+            SetTheme(mode, customAccent, CustomBackground);
+        }
+
+        public static void SetTheme(AppThemeMode mode, Color? customAccent, Color? customBackground)
+        {
             CustomAccent = customAccent;
-            Current = BuildPalette(mode, CustomAccent);
+            bool isDark = GetBasePalette(mode).IsDark;
+            CustomBackground = customBackground.HasValue
+                ? (Color?)SanitizeCustomBackground(customBackground.Value, isDark)
+                : null;
+            Current = BuildPalette(mode, CustomAccent, CustomBackground);
             string key = mode == AppThemeMode.Light ? "light"
                        : mode == AppThemeMode.NeuralDark ? "neural-dark"
                        : mode == AppThemeMode.NeuralLight ? "neural-light"
@@ -488,6 +637,7 @@ namespace ZapretManager
                        : "dark";
             Settings.Set("Theme", key);
             Settings.Set("ThemeAccent", customAccent.HasValue ? ToHex(customAccent.Value) : "");
+            Settings.Set("ThemeBg", CustomBackground.HasValue ? ToHex(CustomBackground.Value) : "");
         }
 
         public static void SetMode(AppThemeMode mode)
@@ -534,6 +684,23 @@ namespace ZapretManager
                 }
             }
             catch { }
+        }
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern IntPtr SendMessageW(IntPtr hWnd, int msg, IntPtr wParam, string lParam);
+
+        const int EM_SETCUEBANNER = 0x1501;
+
+        public static void SetCueBanner(TextBox tb, string text)
+        {
+            if (tb == null || string.IsNullOrEmpty(text)) return;
+            Action apply = delegate
+            {
+                if (!tb.IsDisposed && tb.IsHandleCreated)
+                    SendMessageW(tb.Handle, EM_SETCUEBANNER, (IntPtr)1, text);
+            };
+            if (tb.IsHandleCreated) apply();
+            else tb.HandleCreated += delegate { apply(); };
         }
 
         public static void ApplyNativeScrollbars(Control root, ThemePalette p)
@@ -585,7 +752,7 @@ namespace ZapretManager
             return p.IsDark ? Color.FromArgb(46, 46, 51) : Color.FromArgb(226, 226, 230);
         }
 
-        public static Button CreateButton(string text, bool primary = false, Color? customAccent = null)
+        public static Button CreateButton(string text, bool primary = false, Color? customAccent = null, bool dangerOutline = false)
         {
             ModernButton btn = new ModernButton
             {
@@ -593,7 +760,9 @@ namespace ZapretManager
                 Height = 34,
                 Cursor = Cursors.Hand,
                 Font = new Font("Segoe UI Semibold", 9f),
-                Tag = customAccent.HasValue ? (object)customAccent.Value : (primary ? "primary" : "secondary")
+                Tag = customAccent.HasValue
+                    ? (object)customAccent.Value
+                    : (dangerOutline ? "danger-outline" : (primary ? "primary" : "secondary"))
             };
             StyleButton(btn, Current);
             return btn;
@@ -609,6 +778,15 @@ namespace ZapretManager
                 btn.FlatAppearance.BorderSize = 0;
                 btn.FlatAppearance.MouseOverBackColor = ControlPaint.Light(customColor, 0.12f);
                 btn.FlatAppearance.MouseDownBackColor = ControlPaint.Dark(customColor, 0.08f);
+            }
+            else if (string.Equals(btn.Tag as string, "danger-outline", StringComparison.Ordinal))
+            {
+                btn.BackColor = UiAnim.LerpColor(p.BgCard, p.Danger, p.IsDark ? 0.12f : 0.06f);
+                btn.ForeColor = p.Danger;
+                btn.FlatAppearance.BorderSize = 1;
+                btn.FlatAppearance.BorderColor = UiAnim.LerpColor(p.Border, p.Danger, 0.58f);
+                btn.FlatAppearance.MouseOverBackColor = p.Danger;
+                btn.FlatAppearance.MouseDownBackColor = ControlPaint.Dark(p.Danger, 0.12f);
             }
             else if (string.Equals(btn.Tag as string, "primary", StringComparison.Ordinal))
             {
@@ -759,6 +937,30 @@ namespace ZapretManager
                 if (fg == Color.Empty || fg == SystemColors.WindowText || fg == Color.Black)
                     fg = p.TextPrimary;
 
+                string rawCell = e.SubItem.Text ?? "";
+                if (rawCell == "__probing__" || rawCell == "__fail__")
+                {
+                    float gSz = Math.Max(12f, Math.Min(e.Bounds.Height - Scale(lv, 6), Scale(lv, 14)));
+                    RectangleF iconRect = new RectangleF(
+                        e.Bounds.X + Scale(lv, 10),
+                        e.Bounds.Y + (e.Bounds.Height - gSz) * 0.5f,
+                        gSz,
+                        gSz);
+                    SmoothingMode prevSm = e.Graphics.SmoothingMode;
+                    e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                    if (rawCell == "__probing__")
+                    {
+                        float spinDeg = (float)((Environment.TickCount64 * 0.36) % 360.0);
+                        StatusGlyphRenderer.DrawGlyph(e.Graphics, iconRect, StatusIconKind.Spinner, p.Warning, 1f, 1f, spinDeg, 0f);
+                    }
+                    else
+                    {
+                        StatusGlyphRenderer.DrawGlyph(e.Graphics, iconRect, StatusIconKind.Cross, p.Danger, 1f, 1f, 0f, 0f);
+                    }
+                    e.Graphics.SmoothingMode = prevSm;
+                    return;
+                }
+
                 Rectangle textRect = new Rectangle(e.Bounds.X + Scale(lv, 8), e.Bounds.Y, Math.Max(0, e.Bounds.Width - Scale(lv, 12)), e.Bounds.Height);
                 TextRenderer.DrawText(e.Graphics, e.SubItem.Text, lv.Font, textRect, fg,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
@@ -777,8 +979,25 @@ namespace ZapretManager
         float hoverT;
         float rippleT = 1f;
         PointF rippleOrigin;
+        GlyphKind? leadingGlyph;
+        Bitmap cachedLeadBmp;
+        GlyphKind cachedLeadKind;
+        int cachedLeadSize;
+        int cachedLeadArgb;
 
         public int CornerRadius { get; set; } = 6;
+        public bool AccentGlyph { get; set; }
+        public GlyphKind? LeadingGlyph
+        {
+            get { return leadingGlyph; }
+            set
+            {
+                if (leadingGlyph == value) return;
+                leadingGlyph = value;
+                if (cachedLeadBmp != null) { cachedLeadBmp.Dispose(); cachedLeadBmp = null; }
+                Invalidate();
+            }
+        }
 
         public ModernButton()
         {
@@ -944,6 +1163,7 @@ namespace ZapretManager
             Color fill = BackColor;
             Color textCol = ForeColor;
             bool drawBorder = FlatAppearance.BorderSize > 0;
+            bool isDangerOutline = string.Equals(Tag as string, "danger-outline", StringComparison.Ordinal);
 
             if (!Enabled)
             {
@@ -954,10 +1174,12 @@ namespace ZapretManager
             else if (pressed && FlatAppearance.MouseDownBackColor != Color.Empty)
             {
                 fill = FlatAppearance.MouseDownBackColor;
+                if (isDangerOutline) textCol = Color.White;
             }
             else if (hoverT > 0.01f && FlatAppearance.MouseOverBackColor != Color.Empty)
             {
                 fill = UiAnim.LerpColor(BackColor, FlatAppearance.MouseOverBackColor, hoverT);
+                if (isDangerOutline) textCol = UiAnim.LerpColor(ForeColor, Color.White, hoverT);
             }
 
             if (Width > 2 && Height > 2)
@@ -992,8 +1214,9 @@ namespace ZapretManager
                         Color baseBorder = !Enabled
                             ? Theme.DisabledButtonBorder(p)
                             : (FlatAppearance.BorderColor != Color.Empty ? FlatAppearance.BorderColor : Theme.SecondaryButtonBorder(p));
+                        Color hoverTarget = isDangerOutline ? p.Danger : p.Accent;
                         Color borderCol = hovered && Enabled && hoverT > 0.01f
-                            ? UiAnim.LerpColor(baseBorder, p.Accent, hoverT * 0.65f)
+                            ? UiAnim.LerpColor(baseBorder, hoverTarget, hoverT * 0.65f)
                             : baseBorder;
                         using (Pen pen = new Pen(borderCol, 1f))
                             g.DrawPath(pen, path);
@@ -1010,6 +1233,54 @@ namespace ZapretManager
                 int iy = (Height - Image.Height) / 2;
                 g.DrawImage(Image, ix, iy, Image.Width, Image.Height);
             }
+            else if (leadingGlyph.HasValue && string.IsNullOrEmpty(Text))
+            {
+                bool isPrimary = string.Equals(Tag as string, "primary", StringComparison.Ordinal);
+                Color glyphCol = !Enabled
+                    ? p.TextMuted
+                    : ((AccentGlyph && !isPrimary && !isDangerOutline) ? p.Accent : textCol);
+                int gSz = Math.Max(13, Theme.Scale(this, 16));
+                int argb = glyphCol.ToArgb();
+                if (cachedLeadBmp == null || cachedLeadKind != leadingGlyph.Value || cachedLeadSize != gSz || cachedLeadArgb != argb)
+                {
+                    if (cachedLeadBmp != null) cachedLeadBmp.Dispose();
+                    cachedLeadBmp = AppIcons.RenderGlyph(leadingGlyph.Value, gSz, glyphCol);
+                    cachedLeadKind = leadingGlyph.Value;
+                    cachedLeadSize = gSz;
+                    cachedLeadArgb = argb;
+                }
+                int ix = (Width - gSz) / 2;
+                int iy = (Height - gSz) / 2;
+                g.DrawImage(cachedLeadBmp, ix, iy, gSz, gSz);
+            }
+            else if (leadingGlyph.HasValue && !string.IsNullOrEmpty(Text))
+            {
+                bool isPrimary = string.Equals(Tag as string, "primary", StringComparison.Ordinal);
+                Color glyphCol = !Enabled
+                    ? p.TextMuted
+                    : ((AccentGlyph && !isPrimary && !isDangerOutline) ? p.Accent : textCol);
+                int gSz = Math.Max(12, Theme.Scale(this, 14));
+                int gap = Theme.Scale(this, 6);
+                int argb = glyphCol.ToArgb();
+                if (cachedLeadBmp == null || cachedLeadKind != leadingGlyph.Value || cachedLeadSize != gSz || cachedLeadArgb != argb)
+                {
+                    if (cachedLeadBmp != null) cachedLeadBmp.Dispose();
+                    cachedLeadBmp = AppIcons.RenderGlyph(leadingGlyph.Value, gSz, glyphCol);
+                    cachedLeadKind = leadingGlyph.Value;
+                    cachedLeadSize = gSz;
+                    cachedLeadArgb = argb;
+                }
+                Size tSz = TextRenderer.MeasureText(g, Text, Font, new Size(Math.Max(10, Width - gSz - gap - Theme.Scale(this, 10)), Height), TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
+                int maxTw = Math.Max(10, Width - gSz - gap - Theme.Scale(this, 12));
+                int tw = Math.Min(maxTw, tSz.Width + Theme.Scale(this, 2));
+                int totalW = gSz + gap + tw;
+                int startX = Math.Max(Theme.Scale(this, 6), (Width - totalW) / 2);
+                int iy = (Height - gSz) / 2;
+                g.DrawImage(cachedLeadBmp, startX, iy, gSz, gSz);
+                Rectangle tr = new Rectangle(startX + gSz + gap, 0, Math.Max(10, Width - (startX + gSz + gap) - Theme.Scale(this, 4)), Height);
+                TextRenderer.DrawText(g, Text, Font, tr, textCol,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            }
             else
             {
                 TextRenderer.DrawText(g, Text, Font, ClientRectangle, textCol,
@@ -1019,7 +1290,11 @@ namespace ZapretManager
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) animTimer.Dispose();
+            if (disposing)
+            {
+                animTimer.Dispose();
+                if (cachedLeadBmp != null) { cachedLeadBmp.Dispose(); cachedLeadBmp = null; }
+            }
             base.Dispose(disposing);
         }
 

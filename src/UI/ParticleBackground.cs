@@ -247,11 +247,16 @@ namespace ZapretManager
 
         const int SnowBinPx = 4;
         const float MaxSnowDepth = 24f;
+        const long MaxDeferStarveMs = 120;
 
         readonly Random rng;
         readonly System.Windows.Forms.Timer timer;
         readonly Stopwatch clock = new Stopwatch();
+        Control pumpHost;
+        object pumpToken;
         long lastTickTicks;
+        long deferUntilMs;
+        long lastRenderedMs;
         bool dragSuspended;
 
         Particle[] particles;
@@ -281,6 +286,7 @@ namespace ZapretManager
         public bool Enabled { get; private set; }
         public bool SnowMode { get; private set; }
         public bool IsDragSuspended { get { return dragSuspended; } }
+        public int ActiveCount { get { return activeCount; } }
 
         public int SettledFlakeCount { get { return settledFlakes.Count; } }
 
@@ -311,8 +317,25 @@ namespace ZapretManager
         {
             rng = seed.HasValue ? new Random(seed.Value) : new Random();
             particles = new Particle[MaxParticles];
-            timer = new System.Windows.Forms.Timer { Interval = 16 };
+            timer = new System.Windows.Forms.Timer { Interval = 30 };
             timer.Tick += delegate { Tick(); };
+        }
+
+        public bool IsFrameDeferred
+        {
+            get { return clock.IsRunning && clock.ElapsedMilliseconds < deferUntilMs; }
+        }
+
+        public void DeferNextFrame(int delayMs)
+        {
+            if (delayMs <= 0) return;
+            if (!clock.IsRunning)
+            {
+                clock.Restart();
+                lastTickTicks = 0;
+            }
+            long target = clock.ElapsedMilliseconds + delayMs;
+            if (target > deferUntilMs) deferUntilMs = target;
         }
 
         public void SetSnowMode(bool snow)
@@ -325,8 +348,13 @@ namespace ZapretManager
             activeCount = 0;
             spawnAccumulatorSec = 0.0;
             particles = new Particle[TargetCapacity];
-            if (snow && width >= 10 && height >= 10)
-                SeedSnowImmediate(TargetCapacity);
+            if (width >= 10 && height >= 10)
+            {
+                if (snow)
+                    SeedSnowImmediate(TargetCapacity);
+                else
+                    SeedImmediate(Math.Max(24, (TargetCapacity * 3) / 4), initialFade: 0.78f);
+            }
         }
 
         public void Resize(int w, int h)
@@ -355,16 +383,24 @@ namespace ZapretManager
                 snowPile = nextPile;
                 snowSmoothTmp = new float[bins];
             }
-            if (SnowMode && activeCount == 0)
-                SeedSnowImmediate(cap);
+            if (activeCount == 0)
+            {
+                if (SnowMode) SeedSnowImmediate(cap);
+                else if (Enabled) SeedImmediate(Math.Max(20, (cap * 2) / 3), initialFade: 0.45f);
+            }
         }
 
         public void ResetFadeIn()
         {
             activeCount = 0;
             spawnAccumulatorSec = 0.0;
-            if (SnowMode && width >= 10 && height >= 10)
-                SeedSnowImmediate(Math.Max(18, TargetCapacity / 2));
+            if (width >= 10 && height >= 10)
+            {
+                if (SnowMode)
+                    SeedSnowImmediate(Math.Max(18, TargetCapacity / 2));
+                else
+                    SeedImmediate(Math.Max(18, TargetCapacity / 2), initialFade: 0.25f);
+            }
         }
 
         void SeedSnowImmediate(int count)
@@ -440,10 +476,11 @@ namespace ZapretManager
             });
         }
 
-        public void SeedImmediate(int count)
+        public void SeedImmediate(int count, float initialFade = 1f)
         {
             if (width < 10 || height < 10) return;
             int n = Math.Min(count, particles.Length);
+            float f = Math.Max(0.05f, Math.Min(1f, initialFade));
             for (int i = activeCount; i < n; i++)
             {
                 double ang = rng.NextDouble() * Math.PI * 2.0;
@@ -457,7 +494,7 @@ namespace ZapretManager
                     BaseSpeed = spd,
                     Radius = (float)(1.6 + rng.NextDouble() * 1.1),
                     BaseAlpha = rng.Next(110, 195),
-                    Fade = 1f
+                    Fade = f
                 };
             }
             activeCount = Math.Max(activeCount, n);
@@ -638,9 +675,50 @@ namespace ZapretManager
             }
         }
 
+        public void AttachPumpHost(Control host)
+        {
+            if (ReferenceEquals(pumpHost, host)) return;
+            DetachPump();
+            pumpHost = host;
+            if (Enabled && !dragSuspended)
+                StartDriver();
+        }
+
+        void DetachPump()
+        {
+            if (pumpToken != null)
+            {
+                HighFreqFramePump.Unsubscribe(pumpToken);
+                pumpToken = null;
+            }
+        }
+
+        void StartDriver()
+        {
+            if (pumpHost != null && !pumpHost.IsDisposed)
+            {
+                if (timer.Enabled) timer.Stop();
+                if (pumpToken == null)
+                    pumpToken = HighFreqFramePump.Subscribe(pumpHost, Tick, 60.0);
+            }
+            else
+            {
+                DetachPump();
+                if (!timer.Enabled) timer.Start();
+            }
+        }
+
+        void StopDriver()
+        {
+            DetachPump();
+            if (timer.Enabled) timer.Stop();
+        }
+
         public void Start()
         {
             Enabled = true;
+            deferUntilMs = 0;
+            lastRenderedMs = 0;
             if (!dragSuspended)
             {
                 if (!clock.IsRunning)
@@ -648,14 +726,15 @@ namespace ZapretManager
                     clock.Restart();
                     lastTickTicks = 0;
                 }
-                if (!timer.Enabled) timer.Start();
+                StartDriver();
             }
         }
 
         public void Pause()
         {
             Enabled = false;
-            if (timer.Enabled) timer.Stop();
+            deferUntilMs = 0;
+            StopDriver();
             clock.Stop();
         }
 
@@ -665,10 +744,11 @@ namespace ZapretManager
             dragSuspended = suspended;
             if (suspended)
             {
-                if (timer.Enabled) timer.Stop();
+                StopDriver();
             }
             else if (Enabled)
             {
+                deferUntilMs = 0;
                 if (!clock.IsRunning)
                 {
                     clock.Restart();
@@ -678,18 +758,25 @@ namespace ZapretManager
                 {
                     lastTickTicks = clock.ElapsedTicks;
                 }
-                if (!timer.Enabled) timer.Start();
+                StartDriver();
             }
         }
 
         void Tick()
         {
             if (!Enabled || dragSuspended || width < 10 || height < 10) return;
+            if (clock.IsRunning)
+            {
+                long nowMs = clock.ElapsedMilliseconds;
+                if (deferUntilMs > nowMs && (lastRenderedMs == 0 || (nowMs - lastRenderedMs) < MaxDeferStarveMs))
+                    return;
+                lastRenderedMs = nowMs;
+            }
 
             long nowTicks = clock.ElapsedTicks;
             double dtSec = (double)(nowTicks - lastTickTicks) / Stopwatch.Frequency;
             lastTickTicks = nowTicks;
-            if (dtSec <= 0.0 || dtSec > 0.08) dtSec = 1.0 / 60.0;
+            if (dtSec <= 0.0 || dtSec > 0.12) dtSec = 1.0 / 60.0;
 
             StepSimulation(dtSec);
 
@@ -1043,6 +1130,7 @@ namespace ZapretManager
         public void Dispose()
         {
             Pause();
+            DetachPump();
             timer.Dispose();
             linePen.Dispose();
             cursorPen.Dispose();
@@ -1087,6 +1175,7 @@ namespace ZapretManager
             StartPosition = FormStartPosition.Manual;
             Owner = owner;
 
+            field.AttachPumpHost(targetForm);
             field.FrameReady += RenderFrame;
             targetForm.LocationChanged += delegate { SyncBounds(); };
             targetForm.SizeChanged += delegate { SyncBounds(); };
@@ -1150,6 +1239,13 @@ namespace ZapretManager
             }
         }
 
+        public void ForceRedraw()
+        {
+            SyncVisibility();
+            if (Visible && field.Enabled)
+                RenderFrame();
+        }
+
         void RenderFrame()
         {
             if (IsDisposed || dragSuspended || !field.Enabled || !Visible || !IsHandleCreated || targetForm.IsDisposed) return;
@@ -1177,6 +1273,7 @@ namespace ZapretManager
             if (disposing)
             {
                 field.FrameReady -= RenderFrame;
+                field.AttachPumpHost(null);
                 dib.Dispose();
             }
             base.Dispose(disposing);

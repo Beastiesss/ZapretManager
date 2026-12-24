@@ -15,7 +15,9 @@ namespace ZapretManager
     {
         Panel BuildServicePage()
         {
-            Panel page = new ParticleHostPanel { AutoScroll = true, Particles = particles };
+            Panel page = new ParticleHostPanel { AutoScroll = false, Particles = particles };
+            serviceScrollHost = new SmoothScrollContainer { Dock = DockStyle.Fill, BackColor = Theme.Current.BgMain };
+            Panel body = serviceScrollHost.Content;
 
             Panel cardSvc = RegisterCard(Theme.CreateCard(14));
             cardSvc.Dock = DockStyle.Top;
@@ -33,8 +35,9 @@ namespace ZapretManager
             };
 
             btnSvcInstall = RegisterButton(Theme.CreateButton("Установить службу", primary: true));
-            btnSvcInstall.Width = 152;
+            btnSvcInstall.Width = 172;
             btnSvcInstall.Margin = new Padding(0, 0, 8, 0);
+            if (btnSvcInstall is ModernButton mbSvcInst) mbSvcInst.LeadingGlyph = GlyphKind.ShieldCheck;
             btnSvcInstall.Click += delegate
             {
                 string strat = listStrategies.SelectedItem as string ?? Settings.Get("LastStrategy", "");
@@ -44,18 +47,21 @@ namespace ZapretManager
             };
 
             btnSvcRestart = RegisterButton(Theme.CreateButton("Перезапустить"));
-            btnSvcRestart.Width = 128;
+            btnSvcRestart.Width = 142;
             btnSvcRestart.Margin = new Padding(0, 0, 8, 0);
+            if (btnSvcRestart is ModernButton mbSvcRst) mbSvcRst.LeadingGlyph = GlyphKind.Refresh;
             btnSvcRestart.Click += delegate { RunTask(Zapret.Restart, "Перезапуск службы"); };
 
-            btnSvcStop = RegisterButton(Theme.CreateButton("Остановить"));
-            btnSvcStop.Width = 114;
+            btnSvcStop = RegisterButton(Theme.CreateButton("Остановить", dangerOutline: true));
+            btnSvcStop.Width = 126;
             btnSvcStop.Margin = new Padding(0, 0, 8, 0);
+            if (btnSvcStop is ModernButton mbSvcStop) mbSvcStop.LeadingGlyph = GlyphKind.Stop;
             btnSvcStop.Click += delegate { Settings.SetBool("BypassDesired", false); RunTask(() => { Zapret.StopBypass(); return true; }, "Остановка службы"); };
 
-            btnSvcRemove = RegisterButton(Theme.CreateButton("Удалить службу"));
-            btnSvcRemove.Width = 136;
+            btnSvcRemove = RegisterButton(Theme.CreateButton("Удалить службу", dangerOutline: true));
+            btnSvcRemove.Width = 150;
             btnSvcRemove.Margin = new Padding(0, 0, 8, 0);
+            if (btnSvcRemove is ModernButton mbSvcRem) mbSvcRem.LeadingGlyph = GlyphKind.Trash;
             btnSvcRemove.Click += delegate
             {
                 if (Confirm("Удалить службу zapret и выгрузить WinDivert?"))
@@ -66,7 +72,8 @@ namespace ZapretManager
             };
 
             btnSvcRefresh = RegisterButton(Theme.CreateButton("Обновить статус"));
-            btnSvcRefresh.Width = 138;
+            btnSvcRefresh.Width = 154;
+            if (btnSvcRefresh is ModernButton mbSvcRef) mbSvcRef.LeadingGlyph = GlyphKind.Pulse;
             btnSvcRefresh.Click += delegate { RefreshServiceDetails(); RefreshStatus(); };
 
             svcBtns.Controls.Add(btnSvcInstall);
@@ -78,6 +85,7 @@ namespace ZapretManager
 
             Panel spacerConf = new Panel { Dock = DockStyle.Top, Height = 12 };
             Panel cardConf = RegisterCard(Theme.CreateCard(14));
+            cardConflicts = cardConf;
             cardConf.Dock = DockStyle.Top;
             cardConf.Height = 160;
             cardConf.Controls.Add(RegisterPrimary(new Label { Text = "Конфликты и сторонние сервисы (VPN / GoodbyeDPI / Прокси)", Font = new Font("Segoe UI Semibold", 10.2f), Location = new Point(14, 12), AutoSize = true }));
@@ -94,7 +102,7 @@ namespace ZapretManager
                 Size = new Size(740, 62),
                 BackColor = Color.Transparent,
                 WrapContents = true,
-                AutoScroll = true,
+                AutoScroll = false,
                 Visible = false
             };
             cardConf.Controls.Add(lblConflictsStatus);
@@ -106,26 +114,38 @@ namespace ZapretManager
                 conflictsChipsPanel.Width = w;
             };
 
+            FlowLayoutPanel confBtns = new FlowLayoutPanel
+            {
+                Location = new Point(14, 112),
+                Size = new Size(760, 36),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                WrapContents = false
+            };
+
             btnConflictsScan = RegisterButton(Theme.CreateButton("Проверить конфликты"));
-            btnConflictsScan.Location = new Point(14, 112);
-            btnConflictsScan.Size = new Size(166, 32);
+            btnConflictsScan.Size = new Size(186, 32);
+            btnConflictsScan.Margin = new Padding(0, 0, 8, 0);
+            if (btnConflictsScan is ModernButton mbConfScan) mbConfScan.LeadingGlyph = GlyphKind.Radar;
             btnConflictsScan.Click += delegate { ScanConflictsAsync(showToast: true); };
 
-            btnConflictsUnloadSelected = RegisterButton(Theme.CreateButton("Выгрузить выбранные", primary: true));
-            btnConflictsUnloadSelected.Location = new Point(188, 112);
-            btnConflictsUnloadSelected.Size = new Size(192, 32);
+            btnConflictsUnloadSelected = RegisterButton(Theme.CreateButton("Выгрузить выбранные", dangerOutline: true));
+            btnConflictsUnloadSelected.Size = new Size(212, 32);
+            btnConflictsUnloadSelected.Margin = new Padding(0, 0, 8, 0);
+            if (btnConflictsUnloadSelected is ModernButton mbConfUnloadSel) mbConfUnloadSel.LeadingGlyph = GlyphKind.Upload;
             btnConflictsUnloadSelected.Enabled = false;
             btnConflictsUnloadSelected.Click += delegate { UnloadSelectedConflictsAsync(); };
 
-            btnConflictsUnload = RegisterButton(Theme.CreateButton("Выгрузить все"));
-            btnConflictsUnload.Location = new Point(388, 112);
-            btnConflictsUnload.Size = new Size(134, 32);
+            btnConflictsUnload = RegisterButton(Theme.CreateButton("Выгрузить все", dangerOutline: true));
+            btnConflictsUnload.Size = new Size(148, 32);
+            btnConflictsUnload.Margin = new Padding(0, 0, 8, 0);
+            if (btnConflictsUnload is ModernButton mbConfUnloadAll) mbConfUnloadAll.LeadingGlyph = GlyphKind.Trash;
             btnConflictsUnload.Enabled = false;
             btnConflictsUnload.Click += delegate { UnloadConflictsAsync(); };
 
             btnConflictsIgnore = RegisterButton(Theme.CreateButton("Игнорировать"));
-            btnConflictsIgnore.Location = new Point(530, 112);
-            btnConflictsIgnore.Size = new Size(124, 32);
+            btnConflictsIgnore.Size = new Size(140, 32);
+            btnConflictsIgnore.Margin = new Padding(0);
+            if (btnConflictsIgnore is ModernButton mbConfIgn) mbConfIgn.LeadingGlyph = GlyphKind.EyeOff;
             btnConflictsIgnore.Enabled = false;
             btnConflictsIgnore.Click += delegate
             {
@@ -134,41 +154,48 @@ namespace ZapretManager
                 Notify("Предупреждение о конфликтах скрыто до следующего запуска программы.", ToastKind.Info);
             };
 
-            cardConf.Controls.Add(btnConflictsScan);
-            cardConf.Controls.Add(btnConflictsUnloadSelected);
-            cardConf.Controls.Add(btnConflictsUnload);
-            cardConf.Controls.Add(btnConflictsIgnore);
+            confBtns.Controls.Add(btnConflictsScan);
+            confBtns.Controls.Add(btnConflictsUnloadSelected);
+            confBtns.Controls.Add(btnConflictsUnload);
+            confBtns.Controls.Add(btnConflictsIgnore);
+            cardConf.Controls.Add(confBtns);
 
             Panel spacer1 = new Panel { Dock = DockStyle.Top, Height = 12 };
-            Panel cardTools = RegisterCard(Theme.CreateCard(14));
-            cardTools.Dock = DockStyle.Top;
-            cardTools.Height = 102;
-            cardTools.Controls.Add(RegisterPrimary(new Label { Text = "Инструменты", Font = new Font("Segoe UI Semibold", 10.2f), Location = new Point(14, 12), AutoSize = true }));
+            Panel cardToolsLocal = RegisterCard(Theme.CreateCard(14));
+            cardTools = cardToolsLocal;
+            cardToolsLocal.Dock = DockStyle.Top;
+            cardToolsLocal.Height = 102;
+            cardToolsLocal.Controls.Add(RegisterPrimary(new Label { Text = "Инструменты", Font = new Font("Segoe UI Semibold", 10.2f), Location = new Point(14, 12), AutoSize = true }));
 
             FlowLayoutPanel toolsFlow = new FlowLayoutPanel { Location = new Point(14, 44), Size = new Size(760, 44), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right, WrapContents = true };
             btnSvcDiag = RegisterButton(Theme.CreateButton("Диагностика"));
-            btnSvcDiag.Width = 116;
+            btnSvcDiag.Width = 136;
             btnSvcDiag.Margin = new Padding(0, 0, 8, 6);
+            if (btnSvcDiag is ModernButton mbSvcDiag) mbSvcDiag.LeadingGlyph = GlyphKind.Info;
             btnSvcDiag.Click += delegate { RunDiagnostics(); };
 
             btnSvcTests = RegisterButton(Theme.CreateButton("Тесты (PowerShell)"));
-            btnSvcTests.Width = 144;
+            btnSvcTests.Width = 164;
             btnSvcTests.Margin = new Padding(0, 0, 8, 6);
+            if (btnSvcTests is ModernButton mbSvcTests) mbSvcTests.LeadingGlyph = GlyphKind.Terminal;
             btnSvcTests.Click += delegate { RunTask(() => { Zapret.OpenTests(); return true; }, "Тесты"); };
 
             btnSvcHosts = RegisterButton(Theme.CreateButton("Обновить hosts"));
-            btnSvcHosts.Width = 130;
+            btnSvcHosts.Width = 148;
             btnSvcHosts.Margin = new Padding(0, 0, 8, 6);
+            if (btnSvcHosts is ModernButton mbSvcHosts) mbSvcHosts.LeadingGlyph = GlyphKind.Globe;
             btnSvcHosts.Click += delegate { RunTask(Zapret.UpdateHosts, "Обновление hosts"); };
 
             btnSvcRestartDiscord = RegisterButton(Theme.CreateButton("Перезапустить Discord"));
-            btnSvcRestartDiscord.Width = 172;
+            btnSvcRestartDiscord.Width = 192;
             btnSvcRestartDiscord.Margin = new Padding(0, 0, 8, 6);
+            if (btnSvcRestartDiscord is ModernButton mbSvcDs) mbSvcDs.LeadingGlyph = GlyphKind.DiscordMascot;
             btnSvcRestartDiscord.Click += delegate { RunTask(ProfileManager.RestartDiscord, "Перезапуск Discord"); };
 
             btnSvcCache = RegisterButton(Theme.CreateButton("Очистить кэш Discord"));
-            btnSvcCache.Width = 158;
+            btnSvcCache.Width = 180;
             btnSvcCache.Margin = new Padding(0, 0, 8, 6);
+            if (btnSvcCache is ModernButton mbSvcCache) mbSvcCache.LeadingGlyph = GlyphKind.Trash;
             btnSvcCache.Click += delegate { ClearCache(); };
 
             toolsFlow.Controls.Add(btnSvcDiag);
@@ -176,7 +203,7 @@ namespace ZapretManager
             toolsFlow.Controls.Add(btnSvcHosts);
             toolsFlow.Controls.Add(btnSvcRestartDiscord);
             toolsFlow.Controls.Add(btnSvcCache);
-            cardTools.Controls.Add(toolsFlow);
+            cardToolsLocal.Controls.Add(toolsFlow);
 
             Panel spacer2 = new Panel { Dock = DockStyle.Top, Height = 12 };
             Panel cardProfile = RegisterCard(Theme.CreateCard(14));
@@ -186,24 +213,27 @@ namespace ZapretManager
 
             btnProfileExport = RegisterButton(Theme.CreateButton("Экспорт профиля (.json)"));
             btnProfileExport.Location = new Point(14, 44);
-            btnProfileExport.Size = new Size(188, 34);
+            btnProfileExport.Size = new Size(210, 34);
+            if (btnProfileExport is ModernButton mbProfExp) mbProfExp.LeadingGlyph = GlyphKind.Upload;
             btnProfileExport.Click += delegate { ExportProfileUi(); };
 
             btnProfileImport = RegisterButton(Theme.CreateButton("Импорт профиля (.json)"));
-            btnProfileImport.Location = new Point(210, 44);
-            btnProfileImport.Size = new Size(188, 34);
+            btnProfileImport.Location = new Point(232, 44);
+            btnProfileImport.Size = new Size(210, 34);
+            if (btnProfileImport is ModernButton mbProfImp) mbProfImp.LeadingGlyph = GlyphKind.Download;
             btnProfileImport.Click += delegate { ImportProfileUi(); };
 
             cardProfile.Controls.Add(btnProfileExport);
             cardProfile.Controls.Add(btnProfileImport);
 
-            page.Controls.Add(cardProfile);
-            page.Controls.Add(spacer2);
-            page.Controls.Add(cardTools);
-            page.Controls.Add(spacer1);
-            page.Controls.Add(cardConf);
-            page.Controls.Add(spacerConf);
-            page.Controls.Add(cardSvc);
+            body.Controls.Add(cardProfile);
+            body.Controls.Add(spacer2);
+            body.Controls.Add(cardToolsLocal);
+            body.Controls.Add(spacer1);
+            body.Controls.Add(cardConf);
+            body.Controls.Add(spacerConf);
+            body.Controls.Add(cardSvc);
+            page.Controls.Add(serviceScrollHost);
             return page;
         }
 
@@ -610,7 +640,7 @@ namespace ZapretManager
                     return;
 
                 DnsPreset chosen = dlg.SelectedPreset;
-                if (btnDnsApply != null) btnDnsApply.Enabled = false;
+                if (btnResetSubDns != null) btnResetSubDns.Enabled = false;
                 SetStatusText("Применение DNS: " + chosen.Name + "…");
                 Task.Run(delegate
                 {

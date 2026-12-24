@@ -98,8 +98,45 @@ namespace ZapretManager
         }
     }
 
+    public enum PresetSyncState
+    {
+        None,
+        ExactMatch,
+        ModifiedParams,
+        DifferentStrategy
+    }
+
     public static class PresetManager
     {
+        public static PresetSyncState EvaluateSyncState(
+            BypassPreset preset,
+            string currentStrategy,
+            string currentIpset,
+            string currentYoutubeWs,
+            string currentDiscordFake,
+            string currentGameFake,
+            bool isV2)
+        {
+            if (preset == null || string.IsNullOrWhiteSpace(preset.Strategy))
+                return PresetSyncState.None;
+            if (!string.Equals(preset.Strategy, currentStrategy, StringComparison.OrdinalIgnoreCase))
+                return PresetSyncState.DifferentStrategy;
+
+            if (!string.IsNullOrEmpty(preset.IpsetMode) &&
+                !string.Equals(preset.IpsetMode, currentIpset ?? "", StringComparison.OrdinalIgnoreCase))
+                return PresetSyncState.ModifiedParams;
+            if (isV2 && !string.IsNullOrEmpty(preset.YoutubeWsMode) &&
+                !string.Equals(preset.YoutubeWsMode, currentYoutubeWs ?? "", StringComparison.OrdinalIgnoreCase))
+                return PresetSyncState.ModifiedParams;
+            if (!string.IsNullOrEmpty(preset.DiscordFake) &&
+                !string.Equals(preset.DiscordFake, currentDiscordFake ?? "", StringComparison.OrdinalIgnoreCase))
+                return PresetSyncState.ModifiedParams;
+            if (!string.IsNullOrEmpty(preset.GameFake) &&
+                !string.Equals(preset.GameFake, currentGameFake ?? "", StringComparison.OrdinalIgnoreCase))
+                return PresetSyncState.ModifiedParams;
+
+            return PresetSyncState.ExactMatch;
+        }
         static readonly object gate = new object();
         static List<BypassPreset> cache;
 

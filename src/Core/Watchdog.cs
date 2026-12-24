@@ -84,7 +84,7 @@ namespace ZapretManager
         }
 
         static readonly Regex RxDiscordMediaWss = new Regex(
-            @"wss://[a-z0-9][a-z0-9\-]*\.discord\.media:(?:2053|2083|2087|2096|8443|443)/?",
+            @"wss://[a-z0-9][a-z0-9\-]*\.discord\.media:(?:2053|2083|2087|2096|8443|443)(?:/[a-z0-9_\-]+)*/?",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         static readonly Regex RxDiscordVoiceUdp = new Regex(
@@ -257,14 +257,47 @@ namespace ZapretManager
 
         public static DiscordVoiceEndpointInfo ParseDiscordVoiceEndpointFromLog(string logText)
         {
+            return ParseDiscordVoiceEndpointFromLog(logText, null, null);
+        }
+
+        public static DiscordVoiceEndpointInfo ParseDiscordVoiceEndpointFromLog(string logText, DateTime? referenceNow, TimeSpan? maxMediaWssAge)
+        {
             DiscordVoiceEndpointInfo info = new DiscordVoiceEndpointInfo();
             if (string.IsNullOrEmpty(logText)) return info;
 
-            MatchCollection wssMatches = RxDiscordMediaWss.Matches(logText);
-            if (wssMatches.Count > 0)
+            if (referenceNow.HasValue && maxMediaWssAge.HasValue)
             {
-                string raw = wssMatches[wssMatches.Count - 1].Value.TrimEnd('/');
-                info.MediaWssUrl = raw + "/?v=8";
+                DateTime cutoff = referenceNow.Value - maxMediaWssAge.Value;
+                DateTime maxFuture = referenceNow.Value.AddMinutes(5);
+                DateTime currentTime = DateTime.MinValue;
+                bool hasTime = false;
+                string latestFreshWss = null;
+                foreach (string rawLine in logText.Split('\n'))
+                {
+                    string trimmed = rawLine.TrimStart();
+                    if (TryParseLogLineTime(trimmed, out DateTime parsedTs))
+                    {
+                        currentTime = parsedTs;
+                        hasTime = true;
+                    }
+                    Match m = RxDiscordMediaWss.Match(trimmed);
+                    if (m.Success && (!hasTime || (currentTime >= cutoff && currentTime <= maxFuture)))
+                    {
+                        string raw = m.Value.TrimEnd('/');
+                        latestFreshWss = raw + "/?v=8";
+                    }
+                }
+                if (!string.IsNullOrEmpty(latestFreshWss))
+                    info.MediaWssUrl = latestFreshWss;
+            }
+            else
+            {
+                MatchCollection wssMatches = RxDiscordMediaWss.Matches(logText);
+                if (wssMatches.Count > 0)
+                {
+                    string raw = wssMatches[wssMatches.Count - 1].Value.TrimEnd('/');
+                    info.MediaWssUrl = raw + "/?v=8";
+                }
             }
 
             MatchCollection udpMatches = RxDiscordVoiceUdp.Matches(logText);
@@ -338,7 +371,7 @@ namespace ZapretManager
                 try
                 {
                     string tail = ReadTail(fi.FullName, 262144);
-                    DiscordVoiceEndpointInfo parsed = ParseDiscordVoiceEndpointFromLog(tail);
+                    DiscordVoiceEndpointInfo parsed = ParseDiscordVoiceEndpointFromLog(tail, DateTime.Now, TimeSpan.FromMinutes(15));
                     if (!result.HasMediaWss && parsed.HasMediaWss)
                         result.MediaWssUrl = parsed.MediaWssUrl;
                     if (!result.HasVoiceUdp && parsed.HasVoiceUdp)

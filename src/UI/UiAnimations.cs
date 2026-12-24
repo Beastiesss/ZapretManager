@@ -653,6 +653,52 @@ namespace ZapretManager
             return DisplayedMs + " мс";
         }
 
+        public void SetRowResultFromSpinner(bool ok, long measuredMs, double nowMs)
+        {
+            if (!ok || measuredMs < 0)
+            {
+                State = PingChannelState.SettledFailed;
+                IsShowingPlus = false;
+                TargetMs = -1;
+                currentDisplayValue = -1.0;
+                IsAnimating = false;
+                return;
+            }
+
+            if (measuredMs > CeilingValue)
+            {
+                State = PingChannelState.SettledOk;
+                IsShowingPlus = true;
+                TargetMs = measuredMs;
+                currentDisplayValue = 10000.0;
+                IsAnimating = false;
+                return;
+            }
+
+            IsShowingPlus = false;
+            rollFromValue = 0.0;
+            TargetMs = measuredMs;
+            rollStartMs = nowMs;
+            rollDurationMs = 260.0;
+            currentDisplayValue = 0.0;
+            State = PingChannelState.RollingLiveChange;
+            IsAnimating = true;
+        }
+
+        public static string FormatCompactHeaderPillText(string serviceName, bool showPing, bool isProbing, bool hasSnapshot, bool isOk, PingRollChannel channel)
+        {
+            if (!showPing)
+                return serviceName;
+
+            if (channel != null && (channel.IsProbing || channel.IsRolling))
+                return serviceName + "  " + channel.FormatCellPing("…", "×");
+            if (!hasSnapshot || !isOk)
+                return serviceName;
+            if (channel != null && channel.State == PingChannelState.SettledOk)
+                return serviceName + "  " + channel.FormatCellPing("", "×");
+            return serviceName;
+        }
+
         public static string FormatHeaderPillText(string serviceName, bool showPing, bool isProbing, bool hasSnapshot, bool isOk, PingRollChannel channel)
         {
             if (!showPing)

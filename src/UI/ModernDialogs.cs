@@ -106,23 +106,26 @@ namespace ZapretManager
     {
         public static readonly (string Title, string Body)[] CurrentChanges = new[]
         {
-            ("Праздничная «Новогодняя» тема",
-             "Зимнее оформление с падающим снегом и сугробами внизу окна, гирляндой сверху (лампочки можно лопать кликом со звуком), шапочкой на иконке, снежинками на кнопках запуска и котиком в шапке и сапожках под цвет акцента."),
-            ("Мониторинг массовых сбоев Discord и YouTube",
-             "Программа сверяется со статусом серверов и отчётами о сбоях: предупреждает о глобальных неполадках на стороне сервисов и не меняет рабочую стратегию зря, если проблема не в обходе."),
-            ("Компактный статус сервисов и живой счётчик пинга",
-             "Индикаторы Discord и YouTube в шапке показывают доступность сервиса (пинг виден при наведении и закрепляется кликом), а при проверке задержка плавно отсчитывается от 9999+ до реального значения."),
-            ("Плавное перетаскивание окна и оптимизация",
-             "Устранены подтормаживания и замедление курсора при перемещении окна на любых мышах, а фоновая отрисовка эффектов и уведомлений стала заметно легче.")
+            ("Обновлённый интерфейс и плавная прокрутка 120 FPS",
+             "Переработана главная панель управления, добавлена плавная прокрутка с аккуратными тонкими ползунками во всех разделах, выдвижное боковое меню с затемнением, векторные иконки на всех кнопках и выбор автозапуска в мастере настройки."),
+            ("Новые «Списки доменов» с иконками и пингом",
+             "Популярные сервисы оформлены карточками с переключателями, быстрым поиском, подгрузкой фирменных иконок, проверкой доступности каждого сайта и плавным перетаскиванием мышкой."),
+            ("Раздел «Помощь и FAQ» с поиском и подсветкой",
+             "Справочник частых проблем простым языком: введите свой вопрос, и программа подскажет решение с кнопками быстрого перехода и подсветкой нужной настройки."),
+            ("Умный «Терминал» и экспорт проблем",
+             "Живой поток событий с расшифровкой сетевых сбоев, нумерацией строк, цветовым выделением ошибок, простым и расширенным режимами, а также выгрузкой выбранного фрагмента лога с пояснением в ZIP, TXT или JSON."),
+            ("Свои пресеты тем, цвет фона и плавные переходы",
+             "Настройка цвета фона и акцента пипеткой с защитой читаемости, сохранение собственных пресетов, плавное переключение тем и цветов без мерцания, а также экспорт сборок Zapret в ZIP-архив.")
         };
 
         public const string BuiltInReleaseNotes =
-            "## Что нового в 2.5.1\n" +
+            "## Что нового в 2.6.0\n" +
             "---\n" +
-            "- **Праздничная «Новогодняя» тема.** Зимнее оформление с падающим снегом и сугробами внизу окна, гирляндой сверху (лампочки можно лопать кликом со звуком), шапочкой на иконке, снежинками на кнопках запуска и котиком в шапке и сапожках под цвет акцента.\n" +
-            "- **Мониторинг массовых сбоев Discord и YouTube.** Программа сверяется со статусом серверов и отчётами о сбоях: предупреждает о глобальных неполадках на стороне сервисов и не меняет рабочую стратегию зря, если проблема не в обходе.\n" +
-            "- **Компактный статус сервисов и живой счётчик пинга.** Индикаторы Discord и YouTube в шапке показывают доступность сервиса (пинг виден при наведении и закрепляется кликом), а при проверке задержка плавно отсчитывается от 9999+ до реального значения.\n" +
-            "- **Плавное перетаскивание окна и оптимизация.** Устранены подтормаживания и замедление курсора при перемещении окна на любых мышах, а фоновая отрисовка эффектов и уведомлений стала заметно легче.";
+            "- **Обновлённый интерфейс и плавная прокрутка 120 FPS.** Переработана главная панель управления, добавлена плавная прокрутка с аккуратными тонкими ползунками во всех разделах, выдвижное боковое меню с затемнением, векторные иконки на всех кнопках и выбор автозапуска в мастере настройки.\n" +
+            "- **Новые «Списки доменов» с иконками и пингом.** Популярные сервисы оформлены карточками с переключателями, быстрым поиском, подгрузкой фирменных иконок, проверкой доступности каждого сайта и плавным перетаскиванием мышкой.\n" +
+            "- **Раздел «Помощь и FAQ» с поиском и подсветкой.** Справочник частых проблем простым языком: введите свой вопрос, и программа подскажет решение с кнопками быстрого перехода и подсветкой нужной настройки.\n" +
+            "- **Умный «Терминал» и экспорт проблем.** Живой поток событий с расшифровкой сетевых сбоев, нумерацией строк, цветовым выделением ошибок, простым и расширенным режимами, а также выгрузкой выбранного фрагмента лога с пояснением в ZIP, TXT или JSON.\n" +
+            "- **Свои пресеты тем, цвет фона и плавные переходы.** Настройка цвета фона и акцента пипеткой с защитой читаемости, сохранение собственных пресетов, плавное переключение тем и цветов без мерцания, а также экспорт сборок Zapret в ZIP-архив.";
 
         public static string ResolveCurrentReleaseNotes(string explicitNotes = null)
         {
@@ -134,21 +137,20 @@ namespace ZapretManager
             return BuiltInReleaseNotes;
         }
 
-        internal static Panel BuildReleaseNotesPanel(string rawMarkdown, int width, int height, ThemePalette p, Color accentCol, int maxAutoHeight = 0)
+        internal static SmoothScrollContainer BuildReleaseNotesPanel(string rawMarkdown, int width, int height, ThemePalette p, Color accentCol, int maxAutoHeight = 0)
         {
             string formatted = UpdateDropdownPopup.FormatReleaseNotes(rawMarkdown);
             if (string.IsNullOrWhiteSpace(formatted))
                 formatted = "Описание изменений доступно на странице релиза GitHub.";
 
-            Panel listPanel = new Panel
+            SmoothScrollContainer listPanel = new SmoothScrollContainer
             {
                 Size = new Size(width, height),
                 BackColor = p.BgCard,
-                AutoScroll = true
+                BottomPadding = 8
             };
-            listPanel.HorizontalScroll.Maximum = 0;
-            listPanel.HorizontalScroll.Visible = false;
-            listPanel.HandleCreated += delegate { Theme.ApplyNativeScrollbars(listPanel, p); };
+            listPanel.RefreshTheme(p.BgCard);
+            Panel content = listPanel.Content;
 
             Font fHead = new Font("Segoe UI Semibold", 9.3f);
             Font fBody = new Font("Segoe UI", 8.5f);
@@ -159,7 +161,7 @@ namespace ZapretManager
             };
 
             Func<int, int> sc = px => Theme.Scale(listPanel, px);
-            int contentW = Math.Max(sc(140), width - SystemInformation.VerticalScrollBarWidth - sc(10));
+            int contentW = Math.Max(sc(140), width - sc(16));
             int cy = sc(4);
             bool firstNonEmpty = true;
             string[] lines = formatted.Split('\n');
@@ -207,8 +209,8 @@ namespace ZapretManager
                     };
                     lb.Click += delegate { listPanel.Focus(); };
 
-                    listPanel.Controls.Add(dot);
-                    listPanel.Controls.Add(lb);
+                    content.Controls.Add(dot);
+                    content.Controls.Add(lb);
                     cy += h + sc(7);
                 }
                 else if (firstNonEmpty || (trimmed.Length <= 64 && !trimmed.EndsWith(".")))
@@ -239,8 +241,8 @@ namespace ZapretManager
                         BackColor = p.Border
                     };
 
-                    listPanel.Controls.Add(lh);
-                    listPanel.Controls.Add(sep);
+                    content.Controls.Add(lh);
+                    content.Controls.Add(sep);
                     cy += h + sc(12);
                 }
                 else
@@ -264,14 +266,14 @@ namespace ZapretManager
                     };
                     lb.Click += delegate { listPanel.Focus(); };
 
-                    listPanel.Controls.Add(lb);
+                    content.Controls.Add(lb);
                     cy += h + sc(7);
                 }
 
                 firstNonEmpty = false;
             }
 
-            listPanel.Controls.Add(new Panel
+            content.Controls.Add(new Panel
             {
                 Location = new Point(0, cy),
                 Size = new Size(1, sc(8)),
@@ -282,8 +284,8 @@ namespace ZapretManager
             {
                 int targetH = Math.Max(height, Math.Min(maxAutoHeight, totalH));
                 listPanel.Height = targetH;
-                listPanel.AutoScroll = totalH > targetH;
             }
+            listPanel.RefreshScrollBounds();
             listPanel.Click += delegate { listPanel.Focus(); };
             return listPanel;
         }
@@ -731,6 +733,9 @@ namespace ZapretManager
         [DllImport("user32.dll", SetLastError = true)]
         static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
+        static readonly Font TipTitleFont = new Font("Segoe UI Semibold", 9.3f);
+        static readonly Font TipBodyFont = new Font("Segoe UI", 8.7f);
+
         readonly string titleText;
         readonly string bodyText;
         readonly Stopwatch fadeClock = new Stopwatch();
@@ -841,19 +846,19 @@ namespace ZapretManager
                 g.DrawRectangle(border, 0, 0, Width - 1, Height - 1);
 
             int padX = sc(16);
-            using (Font tf = new Font("Segoe UI Semibold", 9.3f))
-                TextRenderer.DrawText(g, titleText, tf, new Rectangle(padX, sc(10), Math.Max(40, Width - sc(26)), sc(20)), p.TextPrimary,
-                    TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, titleText, TipTitleFont, new Rectangle(padX, sc(10), Math.Max(40, Width - sc(26)), sc(20)), p.TextPrimary,
+                TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
 
             int bodyTop = sc(32);
-            using (Font bf = new Font("Segoe UI", 8.7f))
-                TextRenderer.DrawText(g, bodyText, bf, new Rectangle(padX, bodyTop, Math.Max(40, Width - padX * 2), Math.Max(sc(16), Height - sc(42))), p.TextSecondary,
-                    TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, bodyText, TipBodyFont, new Rectangle(padX, bodyTop, Math.Max(40, Width - padX * 2), Math.Max(sc(16), Height - sc(42))), p.TextSecondary,
+                TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPadding);
         }
     }
 
     public sealed class HelpBadgeControl : Control
     {
+        static readonly Font BadgeFont = new Font("Segoe UI Semibold", 8.5f);
+
         readonly string helpTitle;
         readonly string helpBody;
         bool hovered;
@@ -926,7 +931,7 @@ namespace ZapretManager
         {
             ThemePalette p = Theme.Current;
             Graphics g = e.Graphics;
-            g.Clear(Parent != null ? Parent.BackColor : p.BgCard);
+            g.Clear(Theme.ResolveParentBg(this, p.BgCard));
             g.SmoothingMode = SmoothingMode.AntiAlias;
 
             Color fill = hovered ? p.Accent : p.BgInput;
@@ -939,9 +944,8 @@ namespace ZapretManager
             using (Pen pen = new Pen(borderCol, 1f))
                 g.DrawEllipse(pen, 1, 1, d, d);
 
-            using (Font f = new Font("Segoe UI Semibold", 8.5f))
-                TextRenderer.DrawText(g, "?", f, new Rectangle(0, 0, Width, Height), textCol,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, "?", BadgeFont, new Rectangle(0, 0, Width, Height), textCol,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         }
 
         protected override void Dispose(bool disposing)
@@ -953,8 +957,20 @@ namespace ZapretManager
 
     public sealed class ThemePickerOverlay : Form
     {
+        static readonly Font FTitle = new Font("Segoe UI Semibold", 11.5f);
+        static readonly Font FLabel = new Font("Segoe UI Semibold", 8.6f);
+        static readonly Font FHex = new Font("Segoe UI", 8.2f);
+        static readonly Font FBtnSm = new Font("Segoe UI Semibold", 8.5f);
+        static readonly Font FBtnReg = new Font("Segoe UI", 8.5f);
+        static readonly Font FApply = new Font("Segoe UI Semibold", 9.3f);
+        static readonly Font FPanelHead = new Font("Segoe UI Semibold", 9.6f);
+        static readonly Font FPanelSub = new Font("Segoe UI", 7.9f);
+        static readonly Font FCardTitle = new Font("Segoe UI Semibold", 9.3f);
+        static readonly Font FCardSub = new Font("Segoe UI", 8.0f);
+
         readonly Form ownerForm;
         readonly Action<AppThemeMode> onSelect;
+        readonly Action<AppThemeMode, Color?, Color?> onSelectFull;
         readonly Bitmap blurredBackdrop;
         readonly System.Windows.Forms.Timer animTimer;
         readonly Stopwatch clock = new Stopwatch();
@@ -962,11 +978,13 @@ namespace ZapretManager
 
         readonly AppThemeMode initialMode;
         readonly Color? initialAccent;
+        readonly Color? initialBackground;
         readonly int initialNeuralCount;
         readonly int initialNeuralOpacity;
         readonly int initialNeuralRadius;
         AppThemeMode selectedMode;
         Color? selectedAccent;
+        Color? selectedBackground;
         int neuralCount;
         int neuralOpacity;
         int neuralRadius;
@@ -975,11 +993,14 @@ namespace ZapretManager
         bool closing;
         int hoveredIndex = -1;
         int hoveredSwatch = -1;
+        int hoveredBgSwatch = -1;
         int hoveredSlider = -1;
         bool closeHovered;
         bool applyHovered;
         bool paletteHovered;
         bool resetHovered;
+        bool bgPaletteHovered;
+        bool bgResetHovered;
         bool particlesResetHovered;
 
         readonly float dpiScale;
@@ -989,11 +1010,15 @@ namespace ZapretManager
         readonly Rectangle paletteBarRect;
         readonly Rectangle paletteBtnRect;
         readonly Rectangle resetAccentRect;
+        readonly Rectangle bgBarRect;
+        readonly Rectangle bgPaletteBtnRect;
+        readonly Rectangle bgResetRect;
         readonly Rectangle particlesPanelRect;
         readonly Rectangle particlesResetRect;
         readonly Rectangle[] sliderTrackRects = new Rectangle[3];
         readonly Rectangle[] cardRects = new Rectangle[5];
         readonly Rectangle[] swatchRects = new Rectangle[8];
+        readonly Rectangle[] bgSwatchRects = new Rectangle[6];
         static readonly Color[] AccentPresets = new[]
         {
             Color.FromArgb(14, 165, 233),
@@ -1005,6 +1030,24 @@ namespace ZapretManager
             Color.FromArgb(16, 185, 129),
             Color.FromArgb(20, 184, 166)
         };
+        static readonly Color[] DarkBgPresets = new[]
+        {
+            Color.FromArgb(18, 18, 20),
+            Color.FromArgb(15, 18, 24),
+            Color.FromArgb(20, 17, 25),
+            Color.FromArgb(16, 22, 20),
+            Color.FromArgb(24, 19, 17),
+            Color.FromArgb(26, 26, 30)
+        };
+        static readonly Color[] LightBgPresets = new[]
+        {
+            Color.FromArgb(244, 244, 245),
+            Color.FromArgb(238, 242, 248),
+            Color.FromArgb(244, 240, 248),
+            Color.FromArgb(239, 246, 242),
+            Color.FromArgb(248, 243, 238),
+            Color.FromArgb(234, 234, 238)
+        };
         static readonly (AppThemeMode Mode, string Title, string Sub)[] Themes = new[]
         {
             (AppThemeMode.Dark,        "Тёмная",         "Классическая тёмная"),
@@ -1014,14 +1057,22 @@ namespace ZapretManager
             (AppThemeMode.NewYear,     "Новогодняя",     "Снег, гирлянда, шапочка и праздник")
         };
 
+        public ThemePickerOverlay(Form owner, Action<AppThemeMode, Color?, Color?> fullSelectCallback)
+            : this(owner, (Action<AppThemeMode>)null)
+        {
+            onSelectFull = fullSelectCallback;
+        }
+
         public ThemePickerOverlay(Form owner, Action<AppThemeMode> selectCallback)
         {
             ownerForm = owner;
             onSelect = selectCallback;
             initialMode = Theme.Current.Mode;
             initialAccent = Theme.CustomAccent;
+            initialBackground = Theme.CustomBackground;
             selectedMode = initialMode;
             selectedAccent = initialAccent;
+            selectedBackground = initialBackground;
 
             int tmp;
             initialNeuralCount = int.TryParse(Settings.Get("NeuralCount", "46"), out tmp) ? Math.Max(15, Math.Min(80, tmp)) : 46;
@@ -1049,19 +1100,19 @@ namespace ZapretManager
             blurredBackdrop = Theme.CaptureBlurredClientBackdrop(ownerForm);
 
             int dw = Math.Min(sc(792), Math.Max(sc(560), clientSz.Width - sc(36)));
-            int dh = Math.Min(sc(588), Math.Max(sc(440), clientSz.Height - sc(28)));
+            int dh = Math.Min(sc(638), Math.Max(sc(480), clientSz.Height - sc(24)));
             dw = Math.Min(dw, Math.Max(260, clientSz.Width - sc(16)));
-            dh = Math.Min(dh, Math.Max(240, clientSz.Height - sc(16)));
+            dh = Math.Min(dh, Math.Max(260, clientSz.Height - sc(16)));
             dialogRect = new Rectangle((clientSz.Width - dw) / 2, (clientSz.Height - dh) / 2, dw, dh);
             closeBtnRect = new Rectangle(dialogRect.Right - sc(36), dialogRect.Top + sc(12), sc(24), sc(24));
-            applyBtnRect = new Rectangle(dialogRect.Left + (dw - sc(164)) / 2, dialogRect.Bottom - sc(48), sc(164), sc(34));
+            applyBtnRect = new Rectangle(dialogRect.Left + (dw - sc(164)) / 2, dialogRect.Bottom - sc(46), sc(164), sc(34));
 
-            int padX = sc(20), padTop = sc(50), padBottom = sc(126), gapX = sc(12), gapY = sc(10);
+            int padX = sc(20), padTop = sc(48), padBottom = sc(182), gapX = sc(12), gapY = sc(10);
             int rightColW = sc(224);
             int colGap = sc(14);
             int leftW = dw - padX * 2 - rightColW - colGap;
             int totalCardsH = dh - padTop - padBottom;
-            int nyCardH = Math.Max(sc(88), (int)Math.Round(totalCardsH * 0.30));
+            int nyCardH = Math.Max(sc(82), (int)Math.Round(totalCardsH * 0.30));
             int ch = (totalCardsH - nyCardH - gapY * 2) / 2;
             int cw = (leftW - gapX) / 2;
             for (int i = 0; i < 4; i++)
@@ -1078,23 +1129,30 @@ namespace ZapretManager
                 dialogRect.Top + padTop + 2 * (ch + gapY),
                 leftW, nyCardH);
 
-            int barY = dialogRect.Bottom - sc(120);
-            paletteBarRect = new Rectangle(dialogRect.Left + padX, barY, leftW, sc(60));
+            int barY = dialogRect.Bottom - sc(174);
+            paletteBarRect = new Rectangle(dialogRect.Left + padX, barY, leftW, sc(56));
             int swSize = sc(20), swGap = sc(6);
             int swStartX = paletteBarRect.Left + sc(12);
-            int swY = paletteBarRect.Top + sc(30);
+            int swY = paletteBarRect.Top + sc(27);
             for (int i = 0; i < AccentPresets.Length; i++)
                 swatchRects[i] = new Rectangle(swStartX + i * (swSize + swGap), swY, swSize, swSize);
+            resetAccentRect = new Rectangle(paletteBarRect.Right - sc(66), paletteBarRect.Top + sc(24), sc(56), sc(26));
+            paletteBtnRect = new Rectangle(resetAccentRect.Left - sc(98), paletteBarRect.Top + sc(24), sc(92), sc(26));
 
-            resetAccentRect = new Rectangle(paletteBarRect.Right - sc(66), paletteBarRect.Top + sc(26), sc(56), sc(28));
-            paletteBtnRect = new Rectangle(resetAccentRect.Left - sc(98), paletteBarRect.Top + sc(26), sc(92), sc(28));
+            int bgBarY = paletteBarRect.Bottom + sc(6);
+            bgBarRect = new Rectangle(dialogRect.Left + padX, bgBarY, leftW, sc(56));
+            int bswY = bgBarRect.Top + sc(27);
+            for (int i = 0; i < bgSwatchRects.Length; i++)
+                bgSwatchRects[i] = new Rectangle(swStartX + i * (swSize + swGap), bswY, swSize, swSize);
+            bgResetRect = new Rectangle(bgBarRect.Right - sc(66), bgBarRect.Top + sc(24), sc(56), sc(26));
+            bgPaletteBtnRect = new Rectangle(bgResetRect.Left - sc(98), bgBarRect.Top + sc(24), sc(92), sc(26));
 
             int pLeft = dialogRect.Left + padX + leftW + colGap;
-            particlesPanelRect = new Rectangle(pLeft, dialogRect.Top + padTop, rightColW, paletteBarRect.Bottom - (dialogRect.Top + padTop));
+            particlesPanelRect = new Rectangle(pLeft, dialogRect.Top + padTop, rightColW, bgBarRect.Bottom - (dialogRect.Top + padTop));
             int slX = particlesPanelRect.Left + sc(14);
             int slW = particlesPanelRect.Width - sc(28);
-            int slBaseY = particlesPanelRect.Top + sc(82);
-            int slStep = sc(68);
+            int slBaseY = particlesPanelRect.Top + sc(86);
+            int slStep = sc(74);
             int slH = Math.Max(4, sc(6));
             for (int i = 0; i < 3; i++)
                 sliderTrackRects[i] = new Rectangle(slX, slBaseY + i * slStep, slW, slH);
@@ -1146,9 +1204,33 @@ namespace ZapretManager
         {
             return selectedMode != initialMode
                 || !ColorsEqual(selectedAccent, initialAccent)
+                || !ColorsEqual(selectedBackground, initialBackground)
                 || neuralCount != initialNeuralCount
                 || neuralOpacity != initialNeuralOpacity
                 || neuralRadius != initialNeuralRadius;
+        }
+
+        Color[] CurrentBgPresets()
+        {
+            return Theme.GetBasePalette(selectedMode).IsDark ? DarkBgPresets : LightBgPresets;
+        }
+
+        void OpenCustomBackgroundDialog()
+        {
+            bool isDark = Theme.GetBasePalette(selectedMode).IsDark;
+            Color cur = selectedBackground ?? Theme.GetBasePalette(selectedMode).BgMain;
+            using (ModernColorPickerDialog dlg = new ModernColorPickerDialog(
+                this,
+                cur,
+                raw => Theme.SanitizeCustomBackground(raw, isDark),
+                "Цвет фона (ограничено для читаемости)"))
+            {
+                if (dlg.ShowDialog(this) == DialogResult.OK)
+                {
+                    selectedBackground = Theme.SanitizeCustomBackground(dlg.SelectedColor, isDark);
+                    Invalidate();
+                }
+            }
         }
 
         void UpdateSliderFromX(int idx, int mouseX)
@@ -1214,8 +1296,15 @@ namespace ZapretManager
                 Settings.Set("NeuralCount", neuralCount.ToString());
                 Settings.Set("NeuralOpacity", neuralOpacity.ToString());
                 Settings.Set("NeuralRadius", neuralRadius.ToString());
-                Theme.SetTheme(selectedMode, selectedAccent);
-                if (onSelect != null) onSelect(selectedMode);
+                if (onSelectFull != null)
+                {
+                    onSelectFull(selectedMode, selectedAccent, selectedBackground);
+                }
+                else
+                {
+                    Theme.SetTheme(selectedMode, selectedAccent, selectedBackground);
+                    if (onSelect != null) onSelect(selectedMode);
+                }
             }
             BeginClose();
         }
@@ -1298,26 +1387,37 @@ namespace ZapretManager
                     }
                 }
             }
+            int nextBgSwatch = -1;
+            for (int i = 0; i < bgSwatchRects.Length; i++)
+            {
+                Rectangle hit = Rectangle.Inflate(bgSwatchRects[i], swPad, swPad);
+                if (hit.Contains(e.Location)) { nextBgSwatch = i; break; }
+            }
             bool nextClose = closeBtnRect.Contains(e.Location);
             bool nextApply = HasChanges() && applyBtnRect.Contains(e.Location);
             bool nextPal = paletteBtnRect.Contains(e.Location);
             bool nextReset = selectedAccent.HasValue && resetAccentRect.Contains(e.Location);
+            bool nextBgPal = bgPaletteBtnRect.Contains(e.Location);
+            bool nextBgReset = selectedBackground.HasValue && bgResetRect.Contains(e.Location);
             bool particleModified = neuralCount != 46 || neuralOpacity != 54 || (usesRad && neuralRadius != 115);
             bool nextPReset = particlesActive && particleModified && particlesResetRect.Contains(e.Location);
-            if (nextHover != hoveredIndex || nextSwatch != hoveredSwatch || nextSlider != hoveredSlider
+            if (nextHover != hoveredIndex || nextSwatch != hoveredSwatch || nextBgSwatch != hoveredBgSwatch || nextSlider != hoveredSlider
                 || nextClose != closeHovered || nextApply != applyHovered || nextPal != paletteHovered
-                || nextReset != resetHovered || nextPReset != particlesResetHovered)
+                || nextReset != resetHovered || nextBgPal != bgPaletteHovered || nextBgReset != bgResetHovered || nextPReset != particlesResetHovered)
             {
                 hoveredIndex = nextHover;
                 hoveredSwatch = nextSwatch;
+                hoveredBgSwatch = nextBgSwatch;
                 hoveredSlider = nextSlider;
                 closeHovered = nextClose;
                 applyHovered = nextApply;
                 paletteHovered = nextPal;
                 resetHovered = nextReset;
+                bgPaletteHovered = nextBgPal;
+                bgResetHovered = nextBgReset;
                 particlesResetHovered = nextPReset;
-                Cursor = (hoveredIndex >= 0 || hoveredSwatch >= 0 || hoveredSlider >= 0
-                    || closeHovered || applyHovered || paletteHovered || resetHovered || particlesResetHovered)
+                Cursor = (hoveredIndex >= 0 || hoveredSwatch >= 0 || hoveredBgSwatch >= 0 || hoveredSlider >= 0
+                    || closeHovered || applyHovered || paletteHovered || resetHovered || bgPaletteHovered || bgResetHovered || particlesResetHovered)
                     ? Cursors.Hand : Cursors.Default;
                 Invalidate();
             }
@@ -1363,7 +1463,33 @@ namespace ZapretManager
                 }
                 return;
             }
+            if (bgPaletteBtnRect.Contains(e.Location))
+            {
+                OpenCustomBackgroundDialog();
+                return;
+            }
+            if (bgResetRect.Contains(e.Location))
+            {
+                if (selectedBackground.HasValue)
+                {
+                    selectedBackground = null;
+                    Invalidate();
+                }
+                return;
+            }
             int swPad = Math.Max(2, (int)Math.Round(2 * dpiScale));
+            Color[] bgList = CurrentBgPresets();
+            for (int i = 0; i < bgSwatchRects.Length; i++)
+            {
+                Rectangle hit = Rectangle.Inflate(bgSwatchRects[i], swPad, swPad);
+                if (hit.Contains(e.Location))
+                {
+                    bool isDark = Theme.GetBasePalette(selectedMode).IsDark;
+                    selectedBackground = i == 0 ? (Color?)null : Theme.SanitizeCustomBackground(bgList[i], isDark);
+                    Invalidate();
+                    return;
+                }
+            }
             for (int i = 0; i < swatchRects.Length; i++)
             {
                 Rectangle hit = Rectangle.Inflate(swatchRects[i], swPad, swPad);
@@ -1378,7 +1504,11 @@ namespace ZapretManager
             {
                 if (cardRects[i].Contains(e.Location))
                 {
+                    bool prevDark = Theme.GetBasePalette(selectedMode).IsDark;
                     selectedMode = Themes[i].Mode;
+                    bool nextDark = Theme.GetBasePalette(selectedMode).IsDark;
+                    if (prevDark != nextDark)
+                        selectedBackground = selectedBackground.HasValue ? (Color?)Theme.SanitizeCustomBackground(selectedBackground.Value, nextDark) : null;
                     Invalidate();
                     return;
                 }
@@ -1391,7 +1521,7 @@ namespace ZapretManager
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             ThemePalette p = Theme.Current;
-            ThemePalette previewSel = Theme.BuildPalette(selectedMode, selectedAccent);
+            ThemePalette previewSel = Theme.BuildPalette(selectedMode, selectedAccent, selectedBackground);
             Color activeAccent = previewSel.Accent;
             Func<int, int> sc = px => (int)Math.Round(px * dpiScale);
 
@@ -1413,8 +1543,7 @@ namespace ZapretManager
                     g.DrawPath(border, panelPath);
             }
 
-            using (Font tf = new Font("Segoe UI Semibold", 11.5f))
-                TextRenderer.DrawText(g, "Выбор темы и цвета", tf, new Point(dialogRect.Left + sc(20), dialogRect.Top + sc(15)), p.TextPrimary);
+            TextRenderer.DrawText(g, "Выбор темы и цвета", FTitle, new Point(dialogRect.Left + sc(20), dialogRect.Top + sc(14)), p.TextPrimary);
 
             if (closeHovered)
             {
@@ -1431,7 +1560,7 @@ namespace ZapretManager
             }
 
             for (int i = 0; i < Themes.Length; i++)
-                DrawThemePreviewCard(g, cardRects[i], Themes[i].Mode, selectedAccent, Themes[i].Title, Themes[i].Sub, selectedMode == Themes[i].Mode, i == hoveredIndex, dpiScale);
+                DrawThemePreviewCard(g, cardRects[i], Themes[i].Mode, selectedAccent, selectedBackground, Themes[i].Title, Themes[i].Sub, selectedMode == Themes[i].Mode, i == hoveredIndex, dpiScale);
 
             using (GraphicsPath barPath = RoundedRect(paletteBarRect, 9f * dpiScale))
             {
@@ -1440,12 +1569,10 @@ namespace ZapretManager
                 using (Pen barPen = new Pen(p.Border, 1f))
                     g.DrawPath(barPen, barPath);
             }
-            using (Font lf = new Font("Segoe UI Semibold", 8.6f))
-                TextRenderer.DrawText(g, "Акцентный цвет", lf, new Point(paletteBarRect.Left + sc(12), paletteBarRect.Top + sc(6)), p.TextSecondary);
-            using (Font hf = new Font("Segoe UI", 8.2f))
-                TextRenderer.DrawText(g, Theme.ToHex(activeAccent), hf,
-                    new Rectangle(paletteBarRect.Right - sc(90), paletteBarRect.Top + sc(6), sc(78), sc(16)), p.TextMuted,
-                    TextFormatFlags.Right | TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, "Акцентный цвет", FLabel, new Point(paletteBarRect.Left + sc(12), paletteBarRect.Top + sc(5)), p.TextSecondary);
+            TextRenderer.DrawText(g, Theme.ToHex(activeAccent), FHex,
+                new Rectangle(paletteBarRect.Right - sc(90), paletteBarRect.Top + sc(5), sc(78), sc(16)), p.TextMuted,
+                TextFormatFlags.Right | TextFormatFlags.NoPadding);
 
             int swPad = Math.Max(2, sc(2));
             for (int i = 0; i < swatchRects.Length; i++)
@@ -1473,7 +1600,7 @@ namespace ZapretManager
                 using (Pen ppen = new Pen(paletteHovered ? activeAccent : p.Border, 1f))
                     g.DrawPath(ppen, pp);
             }
-            Rectangle dotR = new Rectangle(paletteBtnRect.Left + sc(8), paletteBtnRect.Top + sc(7), sc(14), sc(14));
+            Rectangle dotR = new Rectangle(paletteBtnRect.Left + sc(8), paletteBtnRect.Top + sc(6), sc(14), sc(14));
             using (LinearGradientBrush rgb = new LinearGradientBrush(dotR, Color.FromArgb(244, 63, 94), Color.FromArgb(14, 165, 233), 45f))
             {
                 ColorBlend cb = new ColorBlend
@@ -1484,10 +1611,9 @@ namespace ZapretManager
                 rgb.InterpolationColors = cb;
                 g.FillEllipse(rgb, dotR);
             }
-            using (Font pf = new Font("Segoe UI Semibold", 8.5f))
-                TextRenderer.DrawText(g, "Палитра…", pf,
-                    new Rectangle(paletteBtnRect.Left + sc(24), paletteBtnRect.Top, paletteBtnRect.Width - sc(28), paletteBtnRect.Height),
-                    p.TextPrimary, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, "Палитра…", FBtnSm,
+                new Rectangle(paletteBtnRect.Left + sc(24), paletteBtnRect.Top, paletteBtnRect.Width - sc(28), paletteBtnRect.Height),
+                p.TextPrimary, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
 
             bool canReset = selectedAccent.HasValue;
             using (GraphicsPath rp = RoundedRect(resetAccentRect, 6f * dpiScale))
@@ -1497,9 +1623,72 @@ namespace ZapretManager
                 using (Pen rpen = new Pen(p.Border, 1f))
                     g.DrawPath(rpen, rp);
             }
-            using (Font rf = new Font("Segoe UI", 8.5f))
-                TextRenderer.DrawText(g, "Сброс", rf, resetAccentRect, canReset ? p.TextPrimary : p.TextMuted,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, "Сброс", FBtnReg, resetAccentRect, canReset ? p.TextPrimary : p.TextMuted,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+
+            bool selIsDark = Theme.GetBasePalette(selectedMode).IsDark;
+            Color effBg = previewSel.BgMain;
+            using (GraphicsPath bgBarPath = RoundedRect(bgBarRect, 9f * dpiScale))
+            {
+                using (SolidBrush bgBarFill = new SolidBrush(p.BgCard))
+                    g.FillPath(bgBarFill, bgBarPath);
+                using (Pen bgBarPen = new Pen(p.Border, 1f))
+                    g.DrawPath(bgBarPen, bgBarPath);
+            }
+            TextRenderer.DrawText(g, "Цвет фона (ограничено для читаемости)", FLabel,
+                new Point(bgBarRect.Left + sc(12), bgBarRect.Top + sc(5)), p.TextSecondary);
+            TextRenderer.DrawText(g, Theme.ToHex(effBg), FHex,
+                new Rectangle(bgBarRect.Right - sc(90), bgBarRect.Top + sc(5), sc(78), sc(16)), p.TextMuted,
+                TextFormatFlags.Right | TextFormatFlags.NoPadding);
+
+            Color[] bgPresets = CurrentBgPresets();
+            for (int i = 0; i < bgSwatchRects.Length; i++)
+            {
+                Rectangle sr = bgSwatchRects[i];
+                Color col = Theme.SanitizeCustomBackground(bgPresets[i], selIsDark);
+                bool isSel = selectedBackground.HasValue
+                    ? selectedBackground.Value.ToArgb() == col.ToArgb()
+                    : (i == 0);
+
+                using (SolidBrush sb = new SolidBrush(col))
+                    g.FillEllipse(sb, sr);
+                using (Pen edge = new Pen(isSel ? activeAccent : p.Border, isSel ? Math.Max(1.6f, 2f * dpiScale) : 1f))
+                    g.DrawEllipse(edge, isSel ? Rectangle.Inflate(sr, swPad, swPad) : sr);
+                if (i == hoveredBgSwatch && !isSel)
+                {
+                    using (Pen hp = new Pen(p.TextSecondary, 1.2f))
+                        g.DrawEllipse(hp, Rectangle.Inflate(sr, swPad, swPad));
+                }
+            }
+
+            using (GraphicsPath bpp = RoundedRect(bgPaletteBtnRect, 6f * dpiScale))
+            {
+                using (SolidBrush bpb = new SolidBrush(bgPaletteHovered ? p.BgHover : p.BgInput))
+                    g.FillPath(bpb, bpp);
+                using (Pen bppen = new Pen(bgPaletteHovered ? activeAccent : p.Border, 1f))
+                    g.DrawPath(bppen, bpp);
+            }
+            Rectangle bDot = new Rectangle(bgPaletteBtnRect.Left + sc(8), bgPaletteBtnRect.Top + sc(6), sc(14), sc(14));
+            using (SolidBrush bdb = new SolidBrush(effBg))
+            using (Pen bdp = new Pen(p.Border, 1f))
+            {
+                g.FillEllipse(bdb, bDot);
+                g.DrawEllipse(bdp, bDot);
+            }
+            TextRenderer.DrawText(g, "Палитра…", FBtnSm,
+                new Rectangle(bgPaletteBtnRect.Left + sc(24), bgPaletteBtnRect.Top, bgPaletteBtnRect.Width - sc(28), bgPaletteBtnRect.Height),
+                p.TextPrimary, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+
+            bool canBgReset = selectedBackground.HasValue;
+            using (GraphicsPath brp = RoundedRect(bgResetRect, 6f * dpiScale))
+            {
+                using (SolidBrush brb = new SolidBrush(canBgReset && bgResetHovered ? p.BgHover : p.BgInput))
+                    g.FillPath(brb, brp);
+                using (Pen brpen = new Pen(p.Border, 1f))
+                    g.DrawPath(brpen, brp);
+            }
+            TextRenderer.DrawText(g, "Сброс", FBtnReg, bgResetRect, canBgReset ? p.TextPrimary : p.TextMuted,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
 
             DrawParticlesPanel(g, p, activeAccent);
 
@@ -1518,9 +1707,8 @@ namespace ZapretManager
                         g.DrawPath(bpen, bp);
                 }
             }
-            using (Font bf = new Font("Segoe UI Semibold", 9.3f))
-                TextRenderer.DrawText(g, "Применить", bf, applyBtnRect, btnFore,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, "Применить", FApply, applyBtnRect, btnFore,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         }
 
         void DrawParticlesPanel(Graphics g, ThemePalette p, Color activeAccent)
@@ -1537,16 +1725,14 @@ namespace ZapretManager
                     g.DrawPath(bp, pp);
             }
 
-            using (Font fHead = new Font("Segoe UI Semibold", 9.6f))
-                TextRenderer.DrawText(g, isNy ? "Настройка снега" : "Настройка частиц", fHead,
-                    new Point(particlesPanelRect.Left + sc(14), particlesPanelRect.Top + sc(12)),
-                    active ? p.TextPrimary : p.TextSecondary);
+            TextRenderer.DrawText(g, isNy ? "Настройка снега" : "Настройка частиц", FPanelHead,
+                new Point(particlesPanelRect.Left + sc(14), particlesPanelRect.Top + sc(12)),
+                active ? p.TextPrimary : p.TextSecondary);
 
-            using (Font fSub = new Font("Segoe UI", 8f))
-                TextRenderer.DrawText(g,
-                    isNy ? "Курсор не влияет на падающий снег" : (active ? "Параметры фона «Сеть»" : "Доступно для тем «Сеть»"),
-                    fSub,
-                    new Point(particlesPanelRect.Left + sc(14), particlesPanelRect.Top + sc(32)), p.TextMuted);
+            TextRenderer.DrawText(g,
+                isNy ? "Курсор не влияет на падающий снег" : (active ? "Параметры фона «Сеть»" : "Доступно для тем «Сеть»"),
+                FPanelSub,
+                new Point(particlesPanelRect.Left + sc(14), particlesPanelRect.Top + sc(32)), p.TextMuted);
 
             DrawCustomSlider(g, p, active, activeAccent, 0, isNy ? "Количество снежинок" : "Количество точек", neuralCount.ToString(), neuralCount, 15, 80);
             DrawCustomSlider(g, p, active, activeAccent, 1, isNy ? "Прозрачность снега" : "Прозрачность", neuralOpacity + "%", neuralOpacity, 15, 90);
@@ -1560,25 +1746,20 @@ namespace ZapretManager
                 using (Pen rpen = new Pen(p.Border, 1f))
                     g.DrawPath(rpen, rp);
             }
-            using (Font rf = new Font("Segoe UI Semibold", 8.5f))
-                TextRenderer.DrawText(g, isNy ? "Сбросить настройки" : "Сбросить частицы", rf, particlesResetRect,
-                    canPReset ? p.TextPrimary : p.TextMuted,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, isNy ? "Сбросить настройки" : "Сбросить частицы", FBtnSm, particlesResetRect,
+                canPReset ? p.TextPrimary : p.TextMuted,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         }
 
         void DrawCustomSlider(Graphics g, ThemePalette p, bool active, Color activeAccent, int idx, string label, string valText, int val, int min, int max)
         {
             Func<int, int> sc = px => (int)Math.Round(px * dpiScale);
             Rectangle tr = sliderTrackRects[idx];
-            using (Font fl = new Font("Segoe UI", 8.5f))
-            using (Font fv = new Font("Segoe UI Semibold", 8.5f))
-            {
-                TextRenderer.DrawText(g, label, fl, new Point(tr.Left, tr.Top - sc(22)), active ? p.TextSecondary : p.TextMuted);
-                TextRenderer.DrawText(g, valText, fv,
-                    new Rectangle(tr.Left, tr.Top - sc(22), tr.Width, sc(18)),
-                    active ? p.TextPrimary : p.TextMuted,
-                    TextFormatFlags.Right | TextFormatFlags.NoPadding);
-            }
+            TextRenderer.DrawText(g, label, FBtnReg, new Point(tr.Left, tr.Top - sc(22)), active ? p.TextSecondary : p.TextMuted);
+            TextRenderer.DrawText(g, valText, FBtnSm,
+                new Rectangle(tr.Left, tr.Top - sc(22), tr.Width, sc(18)),
+                active ? p.TextPrimary : p.TextMuted,
+                TextFormatFlags.Right | TextFormatFlags.NoPadding);
 
             float trR = 3f * dpiScale;
             using (GraphicsPath tp = RoundedRect(tr, trR))
@@ -1602,11 +1783,11 @@ namespace ZapretManager
                 g.DrawEllipse(kp, kx - r, ky - r, r * 2f, r * 2f);
         }
 
-        static void DrawThemePreviewCard(Graphics g, Rectangle rect, AppThemeMode mode, Color? accentOverride, string title, string sub, bool selected, bool hovered, float dpiScale)
+        static void DrawThemePreviewCard(Graphics g, Rectangle rect, AppThemeMode mode, Color? accentOverride, Color? bgOverride, string title, string sub, bool selected, bool hovered, float dpiScale)
         {
             Func<int, int> sc = px => (int)Math.Round(px * dpiScale);
             ThemePalette cur = Theme.Current;
-            ThemePalette tp = Theme.BuildPalette(mode, accentOverride);
+            ThemePalette tp = Theme.BuildPalette(mode, accentOverride, bgOverride);
             Color hiAccent = tp.Accent;
 
             using (GraphicsPath cp = RoundedRect(rect, 9f * dpiScale))
@@ -1751,12 +1932,8 @@ namespace ZapretManager
                         g.DrawPath(pBorder, pp);
                 }
 
-                using (Font fTitle = new Font("Segoe UI Semibold", 9.3f))
-                using (Font fSub = new Font("Segoe UI", 8f))
-                {
-                    TextRenderer.DrawText(g, title, fTitle, new Point(rect.X + sc(10), rect.Bottom - sc(39)), selected ? hiAccent : cur.TextPrimary);
-                    TextRenderer.DrawText(g, sub, fSub, new Point(rect.X + sc(10), rect.Bottom - sc(20)), cur.TextSecondary);
-                }
+                TextRenderer.DrawText(g, title, FCardTitle, new Point(rect.X + sc(10), rect.Bottom - sc(39)), selected ? hiAccent : cur.TextPrimary);
+                TextRenderer.DrawText(g, sub, FCardSub, new Point(rect.X + sc(10), rect.Bottom - sc(20)), cur.TextSecondary);
 
                 if (selected)
                 {
@@ -1807,6 +1984,12 @@ namespace ZapretManager
 
     public sealed class ModernColorPickerDialog : Form
     {
+        static readonly Font FTitle = new Font("Segoe UI Semibold", 10.5f);
+        static readonly Font FRgb = new Font("Segoe UI", 8.2f);
+        static readonly Font FBtn = new Font("Segoe UI Semibold", 9f);
+
+        readonly Func<Color, Color> colorSanitizer;
+        readonly string titleText;
         float hue;
         float sat;
         float val;
@@ -1830,10 +2013,19 @@ namespace ZapretManager
         readonly Rectangle okRect;
         readonly TextBox txtHex;
 
-        public Color SelectedColor { get { return HsvToColor(hue, sat, val); } }
-
-        public ModernColorPickerDialog(Form owner, Color initialColor)
+        public Color SelectedColor
         {
+            get
+            {
+                Color raw = HsvToColor(hue, sat, val);
+                return colorSanitizer != null ? colorSanitizer(raw) : raw;
+            }
+        }
+
+        public ModernColorPickerDialog(Form owner, Color initialColor, Func<Color, Color> sanitizer = null, string title = "Палитра цвета")
+        {
+            colorSanitizer = sanitizer;
+            titleText = string.IsNullOrWhiteSpace(title) ? "Палитра цвета" : title;
             ColorToHsv(initialColor, out hue, out sat, out val);
 
             Control dpiRef = owner ?? (Control)this;
@@ -2063,8 +2255,8 @@ namespace ZapretManager
                     g.DrawRectangle(hpen, hexFrame);
             }
 
-            using (Font tf = new Font("Segoe UI Semibold", 10.5f))
-                TextRenderer.DrawText(g, "Палитра цвета", tf, new Point(pad18, top14), p.TextPrimary);
+            TextRenderer.DrawText(g, titleText, FTitle, new Rectangle(pad18, top14, Math.Max(100, closeRect.Left - pad18 - 8), (int)Math.Round(22 * dpiScale)), p.TextPrimary,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
 
             if (closeHovered)
             {
@@ -2132,10 +2324,9 @@ namespace ZapretManager
             }
             string rgbText = string.Format("RGB: {0}, {1}, {2}", cur.R, cur.G, cur.B);
             int rgbLeft = txtHex.Right + (int)Math.Round(8 * dpiScale);
-            using (Font rf = new Font("Segoe UI", 8.2f))
-                TextRenderer.DrawText(g, rgbText, rf,
-                    new Rectangle(rgbLeft, previewRect.Top, Math.Max(40, svRect.Right - rgbLeft), previewRect.Height), p.TextSecondary,
-                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, rgbText, FRgb,
+                new Rectangle(rgbLeft, previewRect.Top, Math.Max(40, svRect.Right - rgbLeft), previewRect.Height), p.TextSecondary,
+                TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
 
             using (GraphicsPath cp = RoundedRect(cancelRect, r))
             {
@@ -2144,9 +2335,8 @@ namespace ZapretManager
                 using (Pen cpen = new Pen(p.Border, 1f))
                     g.DrawPath(cpen, cp);
             }
-            using (Font bf = new Font("Segoe UI Semibold", 9f))
-                TextRenderer.DrawText(g, "Отмена", bf, cancelRect, p.TextPrimary,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, "Отмена", FBtn, cancelRect, p.TextPrimary,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
 
             float lum = (0.299f * cur.R + 0.587f * cur.G + 0.114f * cur.B) / 255f;
             Color okText = lum > 0.65f ? Color.FromArgb(24, 24, 27) : Color.White;
@@ -2154,9 +2344,8 @@ namespace ZapretManager
             using (GraphicsPath op = RoundedRect(okRect, r))
             using (SolidBrush ob = new SolidBrush(okFill))
                 g.FillPath(ob, op);
-            using (Font bf = new Font("Segoe UI Semibold", 9f))
-                TextRenderer.DrawText(g, "Выбрать", bf, okRect, okText,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, "Выбрать", FBtn, okRect, okText,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         }
 
         static GraphicsPath RoundedRect(RectangleF r, float radius)
@@ -2218,12 +2407,18 @@ namespace ZapretManager
 
     public sealed class PresetDropdownPopup : Form
     {
+        static readonly Font FEmpty = new Font("Segoe UI", 8.8f);
+        static readonly Font FName = new Font("Segoe UI Semibold", 9.0f);
+        static readonly Font FParams = new Font("Segoe UI", 7.9f);
+        static readonly Font FBadge = new Font("Segoe UI Semibold", 7.6f);
+        static readonly Font FDel = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+
         const int PopupWidth = 536;
         const int StartHeight = 14;
         const double OpenDurationMs = 190.0;
         const double CloseDurationMs = 140.0;
 
-        sealed class PresetListCanvas : Panel
+        sealed class PresetListCanvas : Panel, ISmoothWheelConsumer
         {
             public PresetListCanvas()
             {
@@ -2232,6 +2427,11 @@ namespace ZapretManager
                 SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             }
         }
+
+        readonly SmoothScrollEngine listScroll = new SmoothScrollEngine();
+        readonly System.Windows.Forms.Timer scrollAnimTimer;
+        readonly Stopwatch scrollClock = new Stopwatch();
+        long lastScrollTicks;
 
         readonly int scaledPopupWidth;
         readonly int scaledStartHeight;
@@ -2389,6 +2589,19 @@ namespace ZapretManager
 
             animTimer = new System.Windows.Forms.Timer { Interval = 16 };
             animTimer.Tick += OnAnimTick;
+            scrollAnimTimer = new System.Windows.Forms.Timer { Interval = 16 };
+            scrollAnimTimer.Tick += delegate
+            {
+                if (IsDisposed) { scrollAnimTimer.Stop(); return; }
+                long now = scrollClock.ElapsedTicks;
+                double dt = (double)(now - lastScrollTicks) / Stopwatch.Frequency;
+                lastScrollTicks = now;
+                if (dt <= 0.0 || dt > 0.08) dt = 1.0 / 60.0;
+                bool active = listScroll.Step(dt);
+                scrollOffset = (int)Math.Round(listScroll.CurrentY);
+                listCanvas.Invalidate();
+                if (!active) { scrollAnimTimer.Stop(); scrollClock.Stop(); }
+            };
             Deactivate += delegate { BeginClose(); };
             HandleCreated += delegate { Theme.ApplyNativeScrollbars(this, p); };
             KeyDown += delegate(object s, KeyEventArgs e)
@@ -2404,8 +2617,9 @@ namespace ZapretManager
             int listH = items.Count == 0
                 ? S(56)
                 : Math.Min(6, items.Count) * rowHeight + S(6);
-            int maxScroll = Math.Max(0, items.Count * rowHeight + S(6) - listH);
-            if (scrollOffset > maxScroll) scrollOffset = maxScroll;
+            int totalH = items.Count == 0 ? 0 : (items.Count * rowHeight + S(6));
+            listScroll.SetBounds(totalH, listH, clampImmediate: true);
+            scrollOffset = (int)Math.Round(listScroll.CurrentY);
             listCanvas.Height = listH;
             footerPanel.Location = new Point(0, headerHeight + listH);
             targetHeight = headerHeight + listH + footerHeight + S(2);
@@ -2495,20 +2709,11 @@ namespace ZapretManager
 
         void ScrollListByDelta(int wheelDelta)
         {
-            if (items.Count == 0) return;
-            int totalH = items.Count * rowHeight + S(6);
-            int maxScroll = Math.Max(0, totalH - listCanvas.Height);
-            if (maxScroll <= 0) return;
-            int step = -(int)Math.Round((wheelDelta / 120.0) * (rowHeight / 2.0));
-            if (step == 0 && wheelDelta != 0)
-                step = -Math.Sign(wheelDelta) * S(12);
-            int next = Math.Max(0, Math.Min(maxScroll, scrollOffset + step));
-            if (next != scrollOffset)
-            {
-                scrollOffset = next;
-                HideRowTooltip();
-                listCanvas.Invalidate();
-            }
+            if (items.Count == 0 || !listScroll.HasScrollbar) return;
+            listScroll.AddWheelDelta(wheelDelta, rowHeight);
+            if (!scrollClock.IsRunning) { scrollClock.Restart(); lastScrollTicks = 0; }
+            if (!scrollAnimTimer.Enabled) scrollAnimTimer.Start();
+            HideRowTooltip();
         }
 
         void ShowRowTooltip(int idx, Rectangle rowRect)
@@ -2553,85 +2758,81 @@ namespace ZapretManager
 
             if (items.Count == 0)
             {
-                using (Font ef = new Font("Segoe UI", 8.8f))
-                    TextRenderer.DrawText(g, "Сохранённых пресетов пока нет — запустите мастер настройки", ef,
-                        listCanvas.ClientRectangle, p.TextMuted,
-                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                TextRenderer.DrawText(g, "Сохранённых пресетов пока нет — запустите мастер настройки", FEmpty,
+                    listCanvas.ClientRectangle, p.TextMuted,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
                 return;
             }
 
             int yStart = S(4);
-            using (Font fName = new Font("Segoe UI Semibold", 9.0f))
-            using (Font fParams = new Font("Segoe UI", 7.9f))
-            using (Font fBadge = new Font("Segoe UI Semibold", 7.6f))
-            using (Font fDel = new Font("Segoe UI", 8.5f, FontStyle.Bold))
+            for (int i = 0; i < items.Count; i++)
             {
-                for (int i = 0; i < items.Count; i++)
+                Rectangle rr = GetRowRect(i, yStart);
+                if (listScroll.HasScrollbar) rr.Width = Math.Max(80, rr.Width - S(8));
+                if (rr.Bottom < 0 || rr.Top > listCanvas.Height) continue;
+
+                BypassPreset pr = items[i];
+                bool isActive = !string.IsNullOrEmpty(activeStrategyName)
+                    && string.Equals(pr.Strategy, activeStrategyName, StringComparison.OrdinalIgnoreCase);
+                bool isHover = hoverIdx == i;
+
+                Color fill = isHover ? p.BgHover : (isActive ? p.BgSelected : p.BgInput);
+                Color border = isActive ? p.Accent : (isHover ? p.Accent : p.Border);
+                using (GraphicsPath rp = RoundedRect(rr, S(6)))
                 {
-                    Rectangle rr = GetRowRect(i, yStart);
-                    if (rr.Bottom < 0 || rr.Top > listCanvas.Height) continue;
-
-                    BypassPreset pr = items[i];
-                    bool isActive = !string.IsNullOrEmpty(activeStrategyName)
-                        && string.Equals(pr.Strategy, activeStrategyName, StringComparison.OrdinalIgnoreCase);
-                    bool isHover = hoverIdx == i;
-
-                    Color fill = isHover ? p.BgHover : (isActive ? p.BgSelected : p.BgInput);
-                    Color border = isActive ? p.Accent : (isHover ? p.Accent : p.Border);
-                    using (GraphicsPath rp = RoundedRect(rr, S(6)))
-                    {
-                        using (SolidBrush br = new SolidBrush(fill))
-                            g.FillPath(br, rp);
-                        using (Pen pen = new Pen(border, 1f))
-                            g.DrawPath(pen, rp);
-                    }
-
-                    Rectangle delRect = GetDeleteRect(rr);
-                    if (isHover && hoverDelete)
-                    {
-                        using (SolidBrush db = new SolidBrush(Color.FromArgb(42, p.Danger)))
-                            g.FillRectangle(db, delRect);
-                    }
-                    TextRenderer.DrawText(g, "✕", fDel, delRect,
-                        isHover && hoverDelete ? p.Danger : p.TextMuted,
-                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-
-                    int pingW = S(52);
-                    Rectangle pingRect = new Rectangle(delRect.Left - S(4) - pingW, rr.Y + S(5), pingW, S(20));
-                    long shownPing = pr.VoiceOk && pr.VoicePingMs >= 0 ? pr.VoicePingMs : pr.AvgPingMs;
-                    string pingText = shownPing >= 0 ? (shownPing + " мс") : "—";
-                    Color pingCol = shownPing >= 0
-                        ? (shownPing <= 80 ? p.Success : (shownPing <= 180 ? p.Accent : p.Warning))
-                        : p.TextMuted;
-                    TextRenderer.DrawText(g, pingText, fBadge, pingRect, pingCol,
-                        TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-
-                    int badgeX = pingRect.Left - S(6);
-                    badgeX = DrawMiniBadge(g, fBadge, pr.YouTubeOk ? "YT OK" : "YT —", pr.YouTubeOk ? p.Success : p.Danger, badgeX, rr.Y + S(6));
-                    string voiceTxt = pr.VoiceTested ? (pr.VoiceOk ? "Голос OK" : "Голос —") : "Голос ?";
-                    Color voiceCol = pr.VoiceTested ? (pr.VoiceOk ? p.Success : p.Danger) : p.TextMuted;
-                    badgeX = DrawMiniBadge(g, fBadge, voiceTxt, voiceCol, badgeX - S(4), rr.Y + S(6));
-                    badgeX = DrawMiniBadge(g, fBadge, pr.DiscordOk ? "DC OK" : "DC —", pr.DiscordOk ? p.Success : p.Danger, badgeX - S(4), rr.Y + S(6));
-
-                    int leftX = rr.X + S(10);
-                    if (isActive)
-                    {
-                        using (SolidBrush actBr = new SolidBrush(p.Success))
-                            g.FillEllipse(actBr, leftX, rr.Y + S(10), S(7), S(7));
-                        leftX += S(13);
-                    }
-
-                    int nameW = Math.Max(S(80), badgeX - leftX - S(8));
-                    TextRenderer.DrawText(g, pr.Name ?? pr.Strategy, fName,
-                        new Rectangle(leftX, rr.Y + S(4), nameW, S(20)), p.TextPrimary,
-                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
-
-                    int subW = Math.Max(S(100), delRect.Left - (rr.X + S(10)) - S(8));
-                    TextRenderer.DrawText(g, pr.ParamsSummary(), fParams,
-                        new Rectangle(rr.X + S(10), rr.Y + S(24), subW, S(16)), p.TextSecondary,
-                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+                    using (SolidBrush br = new SolidBrush(fill))
+                        g.FillPath(br, rp);
+                    using (Pen pen = new Pen(border, 1f))
+                        g.DrawPath(pen, rp);
                 }
+
+                Rectangle delRect = GetDeleteRect(rr);
+                if (isHover && hoverDelete)
+                {
+                    using (SolidBrush db = new SolidBrush(Color.FromArgb(42, p.Danger)))
+                        g.FillRectangle(db, delRect);
+                }
+                TextRenderer.DrawText(g, "✕", FDel, delRect,
+                    isHover && hoverDelete ? p.Danger : p.TextMuted,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+
+                int pingW = S(52);
+                Rectangle pingRect = new Rectangle(delRect.Left - S(4) - pingW, rr.Y + S(5), pingW, S(20));
+                long shownPing = pr.VoiceOk && pr.VoicePingMs >= 0 ? pr.VoicePingMs : pr.AvgPingMs;
+                string pingText = shownPing >= 0 ? (shownPing + " мс") : "—";
+                Color pingCol = shownPing >= 0
+                    ? (shownPing <= 80 ? p.Success : (shownPing <= 180 ? p.Accent : p.Warning))
+                    : p.TextMuted;
+                TextRenderer.DrawText(g, pingText, FBadge, pingRect, pingCol,
+                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+
+                int badgeX = pingRect.Left - S(6);
+                badgeX = DrawMiniBadge(g, FBadge, pr.YouTubeOk ? "YT OK" : "YT —", pr.YouTubeOk ? p.Success : p.Danger, badgeX, rr.Y + S(6));
+                string voiceTxt = pr.VoiceTested ? (pr.VoiceOk ? "Голос OK" : "Голос —") : "Голос ?";
+                Color voiceCol = pr.VoiceTested ? (pr.VoiceOk ? p.Success : p.Danger) : p.TextMuted;
+                badgeX = DrawMiniBadge(g, FBadge, voiceTxt, voiceCol, badgeX - S(4), rr.Y + S(6));
+                badgeX = DrawMiniBadge(g, FBadge, pr.DiscordOk ? "DC OK" : "DC —", pr.DiscordOk ? p.Success : p.Danger, badgeX - S(4), rr.Y + S(6));
+
+                int leftX = rr.X + S(10);
+                if (isActive)
+                {
+                    using (SolidBrush actBr = new SolidBrush(p.Success))
+                        g.FillEllipse(actBr, leftX, rr.Y + S(10), S(7), S(7));
+                    leftX += S(13);
+                }
+
+                int nameW = Math.Max(S(80), badgeX - leftX - S(8));
+                TextRenderer.DrawText(g, pr.Name ?? pr.Strategy, FName,
+                    new Rectangle(leftX, rr.Y + S(4), nameW, S(20)), p.TextPrimary,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+
+                int subW = Math.Max(S(100), delRect.Left - (rr.X + S(10)) - S(8));
+                TextRenderer.DrawText(g, pr.ParamsSummary(), FParams,
+                    new Rectangle(rr.X + S(10), rr.Y + S(24), subW, S(16)), p.TextSecondary,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
             }
+            if (listScroll.HasScrollbar)
+                listScroll.DrawScrollbar(g, listCanvas.Width, listCanvas.Height, Theme.GetDpiFactor(this), p);
         }
 
         static GraphicsPath RoundedRect(Rectangle r, int radius)
@@ -2764,6 +2965,8 @@ namespace ZapretManager
             {
                 HideRowTooltip();
                 if (animTimer != null) animTimer.Dispose();
+                if (scrollAnimTimer != null) { scrollAnimTimer.Stop(); scrollAnimTimer.Dispose(); }
+                scrollClock.Stop();
             }
             base.Dispose(disposing);
         }

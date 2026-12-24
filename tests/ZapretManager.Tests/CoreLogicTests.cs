@@ -42,6 +42,30 @@ namespace ZapretManager.Tests
             Run("NewYear theme palette applies festive hat icons and preserves custom accent", TestNewYearThemePaletteAndFestiveIcons);
             Run("ParticleField SnowMode accumulates bottom snowdrift, ignores cursor, and pops snowflakes", TestSnowfallAccumulationAndCursorImmunity);
             Run("LayeredDibSurface Clear/Resize and ParticleField Drag Suspension", TestLayeredDibSurfaceAndDragSuspension);
+            Run("PresetManager.EvaluateSyncState detects exact match, modified params, and different strategy", TestPresetSyncEvaluation);
+            Run("DomainListStore normalizes URLs, merges built-ins, preserves toggle order, and writes fallback", TestDomainListStoreNormalizeParseAndSync);
+            Run("AnimatedStatusIconState pulses every 2s and FormatCompactHeaderPillText avoids truncation", TestCompactHeaderPillFormattingAndStatusIconAnim);
+            Run("FaqMatcher filters beginner Russian queries and categories accurately", TestFaqSearchMatching);
+            Run("SmartWatchdog preserves Discord media WS route path, filters stale entries, and detects ephemeral 404", TestDiscordMediaWssPathPreservationAnd404Detection);
+            Run("New FAQ and Version GlyphKind icons render non-empty bitmaps", TestNewFaqAndVersionGlyphsRender);
+            Run("ParticleField DeferNextFrame and StepSimulation remain stable", TestParticleFieldDeferAndStep);
+            Run("SmoothScrollEngine clamps bounds and animates inertia smoothly", TestSmoothScrollEngineInertiaAndClamp);
+            Run("Theme.SanitizeCustomBackground clamps lightness/saturation and unifies dark defaults", TestThemeSanitizeCustomBackgroundAndDefaultDarkPalette);
+            Run("ParticleField seeds neural dots immediately when switching off SnowMode", TestParticleFieldSwitchNewYearToNeuralSeedsImmediately);
+            Run("SegmentedControl animates VisualIndex smoothly on selection change", TestSegmentedControlSlideAnimation);
+            Run("FaviconService.TintToAccentContour produces monochrome accent contour icon", TestFaviconAccentContourTint);
+            Run("CustomThemePresetStore round-trips theme and particle presets to JSON", TestCustomThemePresetStoreRoundTrip);
+            Run("WinwsLogTailer.AnonymizeUserPaths masks Windows usernames in paths", TestAnonymizeUserPaths);
+            Run("WinwsLogTailer reads appended lines incrementally, handles truncation, and classifies severity", TestWinwsLogTailerAndClassification);
+            Run("Round 4 new GlyphKind icons render non-empty bitmaps", TestRound4NewGlyphsRenderCleanly);
+            Run("ParticleField does not stay deferred after Pause and Start", TestParticleFieldDoesNotFreezeAfterDeferPauseStart);
+            Run("CustomThemePresetStore writes readable UTF-8 Cyrillic JSON without \\u04 escapes", TestJsonExportAndPresetsUseReadableUtf8Cyrillic);
+            Run("Round 5 new GlyphKind icons (Gear, ArrowLeft, ArrowDown) render cleanly", TestRound5NewGlyphsRenderCleanly);
+            Run("Theme.LerpColorHsl takes shortest hue arc and preserves endpoints", TestThemeLerpColorHslShortestArc);
+            Run("WinwsPacketContextTracker enriches drop lines with cause, host, and process", TestWinwsLogTailerDropEnrichment);
+            Run("SmoothScrollEngine.OffsetScrollImmediate shifts both CurrentY and TargetY cleanly", TestSmoothScrollOffsetImmediate);
+            Run("ToggleSwitch.SwitchOnlyHitbox toggles default and restricts hitbox flag", TestToggleSwitchOnlyHitboxFlag);
+            Run("ProceduralCatRenderer invokes fallback cleanly and 120 Hz SmoothScrollEngine glides smoothly", TestProceduralCatRendererAndParticleStarvationGuard);
 
             Console.WriteLine();
             Console.WriteLine(string.Format("TOTAL: {0} passed, {1} failed", passed, failed));
@@ -387,9 +411,9 @@ namespace ZapretManager.Tests
             AssertTrue(formatted.Contains("• Voice UDP test"), "Converts dash bullet to dot bullet");
             AssertTrue(formatted.Contains("• Item 2"), "Converts asterisk bullet to dot bullet");
 
-            AssertEqual("2.5.1", SelfUpdater.CurrentVersion, "CurrentVersion matches 2.5.1");
+            AssertEqual("2.6.0", SelfUpdater.CurrentVersion, "CurrentVersion matches 2.6.0");
             AssertTrue(WhatsNewDialog.BuiltInReleaseNotes.Contains("Что нового в " + SelfUpdater.CurrentVersion), "BuiltInReleaseNotes contains heading");
-            AssertTrue(WhatsNewDialog.BuiltInReleaseNotes.Contains("Новогодняя") && WhatsNewDialog.BuiltInReleaseNotes.Contains("пинг"), "BuiltInReleaseNotes mentions NewYear theme and ping");
+            AssertTrue(WhatsNewDialog.BuiltInReleaseNotes.Contains("120 FPS") && WhatsNewDialog.BuiltInReleaseNotes.Contains("FAQ"), "BuiltInReleaseNotes mentions 120 FPS UI and FAQ");
             string formattedBuiltIn = UpdateDropdownPopup.FormatReleaseNotes(WhatsNewDialog.BuiltInReleaseNotes);
             AssertTrue(formattedBuiltIn.Contains("• "), "BuiltInReleaseNotes formats bullets");
             AssertTrue(!formattedBuiltIn.Contains("##"), "BuiltInReleaseNotes strips ##");
@@ -1154,6 +1178,584 @@ namespace ZapretManager.Tests
                 AssertTrue(pf.Enabled && !pf.IsDragSuspended, "SetDragSuspended(false) restores active state");
                 pf.StepSimulation(1.0 / 60.0);
                 AssertTrue(pf.GetParticlePosition(0) != before, "Particle simulation advances smoothly after resume");
+            }
+        }
+
+        static void TestPresetSyncEvaluation()
+        {
+            BypassPreset preset = new BypassPreset
+            {
+                Id = "p1",
+                Name = "general (SIMPLE FAKE)",
+                Strategy = "general (SIMPLE FAKE)",
+                IpsetMode = "any",
+                YoutubeWsMode = "ws-disorder",
+                DiscordFake = "quic_initial_www_google_com",
+                GameFake = "quic_initial_www_google_com"
+            };
+
+            AssertEqual(PresetSyncState.ExactMatch,
+                PresetManager.EvaluateSyncState(preset, "general (SIMPLE FAKE)", "any", "ws-disorder", "quic_initial_www_google_com", "quic_initial_www_google_com", isV2: true),
+                "Exact match on v2");
+            AssertEqual(PresetSyncState.DifferentStrategy,
+                PresetManager.EvaluateSyncState(preset, "general (ALT9)", "any", "ws-disorder", "quic_initial_www_google_com", "quic_initial_www_google_com", isV2: true),
+                "Different active strategy detected");
+            AssertEqual(PresetSyncState.ModifiedParams,
+                PresetManager.EvaluateSyncState(preset, "general (SIMPLE FAKE)", "none", "ws-disorder", "quic_initial_www_google_com", "quic_initial_www_google_com", isV2: true),
+                "Modified IPSet detected");
+            AssertEqual(PresetSyncState.ModifiedParams,
+                PresetManager.EvaluateSyncState(preset, "general (SIMPLE FAKE)", "any", "ws-fake", "quic_initial_www_google_com", "quic_initial_www_google_com", isV2: true),
+                "Modified YouTube WS detected on v2");
+            AssertEqual(PresetSyncState.ExactMatch,
+                PresetManager.EvaluateSyncState(preset, "general (SIMPLE FAKE)", "any", "ws-fake", "quic_initial_www_google_com", "quic_initial_www_google_com", isV2: false),
+                "YouTube WS ignored on v1");
+        }
+
+        static void TestDomainListStoreNormalizeParseAndSync()
+        {
+            AssertEqual("youtube.com", DomainListStore.NormalizeDomainToken("https://www.youtube.com/watch?v=abc"), "URL stripped to bare domain");
+            AssertEqual("sub.example.org", DomainListStore.NormalizeDomainToken("*.sub.example.org:443/api"), "Wildcard/port stripped");
+            AssertEqual(null, DomainListStore.NormalizeDomainToken("# comment"), "Comment rejected");
+            AssertEqual(null, DomainListStore.NormalizeDomainToken("domain.example.abc"), "Flowseal placeholder rejected");
+
+            List<string> parsed = DomainListStore.ParseDomainInput("https://site.com/a, site.com; www.cdn.site.com\n# comment");
+            AssertEqual(2, parsed.Count, "Deduplicated domain count");
+            AssertEqual("site.com", parsed[0], "First normalized domain");
+            AssertEqual("cdn.site.com", parsed[1], "Second normalized domain");
+
+            List<DomainListEntry> merged = DomainListStore.BuildMergedEntries(false, new List<DomainListEntry>(), "https://mygame.gg/play\r\n");
+            AssertTrue(merged.Count > ServicePresets.All.Length, "Built-in presets and custom domain merged");
+            AssertEqual("mygame.gg", merged[0].Title, "Discovered custom domain placed at top");
+            AssertTrue(merged[0].Enabled, "Discovered custom domain enabled");
+
+            string emptyRaw = DomainListStore.BuildRawTxtFromEntries(new List<DomainListEntry>
+            {
+                new DomainListEntry { Id = "x", Title = "Off", Domains = new List<string> { "off.example.com" }, Enabled = false }
+            });
+            AssertTrue(emptyRaw.Contains("domain.example.abc"), "Flowseal non-empty fallback written when no active domains");
+
+            List<DomainListEntry> excMerged = DomainListStore.BuildMergedEntries(true, new List<DomainListEntry>(), "gosuslugi.ru\nesia.gosuslugi.ru\nnalog.gov.ru\ngov.ru");
+            DomainListEntry gosuslugi = excMerged.Find(e => e.Title == "Госуслуги");
+            AssertTrue(gosuslugi != null && gosuslugi.Enabled, "Exclusion built-in auto-enabled when its domains exist in txt");
+        }
+
+        static void TestCompactHeaderPillFormattingAndStatusIconAnim()
+        {
+            PingRollChannel ch = new PingRollChannel();
+            ch.BeginProbe(0.0);
+            AssertEqual("Discord", PingRollChannel.FormatCompactHeaderPillText("Discord", showPing: false, isProbing: true, hasSnapshot: false, isOk: false, channel: ch),
+                "Compact pill keeps clean service name during probe");
+            AssertEqual("Discord  9999+ мс", PingRollChannel.FormatCompactHeaderPillText("Discord", showPing: true, isProbing: true, hasSnapshot: false, isOk: false, channel: ch),
+                "Compact pill shows rolling ping when hovered/pinned");
+
+            ch.SetProbeResult(true, 145, 50.0);
+            ch.Step(900.0);
+            AssertEqual("Discord", PingRollChannel.FormatCompactHeaderPillText("Discord", showPing: false, isProbing: false, hasSnapshot: true, isOk: true, channel: ch),
+                "Compact settled pill keeps clean service name");
+            AssertEqual("Discord  145 мс", PingRollChannel.FormatCompactHeaderPillText("Discord", showPing: true, isProbing: false, hasSnapshot: true, isOk: true, channel: ch),
+                "Compact settled pill shows ms when pinned/hovered");
+
+            AnimatedStatusIconState anim = new AnimatedStatusIconState();
+            anim.SetKind(StatusIconKind.Spinner, 100.0);
+            AssertTrue(anim.NeedsAnimation(150.0), "Spinner keeps animating");
+            anim.SetKind(StatusIconKind.Check, 200.0);
+            AssertTrue(anim.NeedsAnimation(250.0), "Check crossfade animates during transition");
+            AssertTrue(!anim.NeedsAnimation(500.0), "Check settles cleanly after transition");
+
+            anim.SetKind(StatusIconKind.UpdateArrow, 600.0);
+            AssertTrue(anim.NeedsAnimation(5000.0), "UpdateArrow stays animated for 2s pulse");
+            float p0 = AnimatedStatusIconState.GetUpdatePulse01(0.0);
+            float p1 = AnimatedStatusIconState.GetUpdatePulse01(1000.0);
+            float p2 = AnimatedStatusIconState.GetUpdatePulse01(2000.0);
+            AssertTrue(p0 < 0.05f && p1 > 0.95f && p2 < 0.05f, "UpdateArrow pulse cycle is exactly 2000ms");
+        }
+
+        static void TestFaqSearchMatching()
+        {
+            AssertTrue(FaqMatcher.Matches("ютуб видео", "Все", "YouTube", "Не открывается YouTube", "Нажмите автоподбор", new[] { "youtube", "ютуб", "видео" }),
+                "Matches multi-token Russian query");
+            AssertTrue(!FaqMatcher.Matches("ютуб", "Discord", "YouTube", "Не открывается YouTube", "Нажмите автоподбор", new[] { "youtube", "ютуб" }),
+                "Category filter rejects unrelated category");
+            AssertTrue(FaqMatcher.Matches("5000 голос", "Discord", "Discord", "Нет голоса", "Подбор параметров", new[] { "голос", "5000", "rtc" }),
+                "Matches Discord voice 5000 query");
+            AssertTrue(FaqMatcher.Matches("", "Все", "Система", "Проблема", "Решение", new string[0]),
+                "Empty query matches all");
+        }
+
+        static void TestDiscordMediaWssPathPreservationAnd404Detection()
+        {
+            DateTime now = new DateTime(2026, 12, 24, 2, 30, 0);
+            string logWithPath =
+                "[2026-12-23 21:08:34.622] [info] [RTCControlSocket(stream)] [CONNECT] wss://c-old01.discord.media:2083/oldsession/\n" +
+                "[2026-12-24 02:25:10.004] [info] [RTCControlSocket(default)] [CONNECT] wss://eeu.discord.media:443/1043286212523343872/\n";
+
+            DiscordVoiceEndpointInfo fresh = SmartWatchdog.ParseDiscordVoiceEndpointFromLog(logWithPath, now, TimeSpan.FromMinutes(15));
+            AssertTrue(fresh.HasMediaWss, "Fresh routed discord.media WSS parsed");
+            AssertEqual("wss://eeu.discord.media:443/1043286212523343872/?v=8", fresh.MediaWssUrl, "Full route path preserved");
+
+            DiscordVoiceEndpointInfo stale = SmartWatchdog.ParseDiscordVoiceEndpointFromLog(
+                "[2026-12-23 21:08:34.622] [info] [RTCControlSocket(default)] [CONNECT] wss://c-old01.discord.media:2083/old/\n",
+                now, TimeSpan.FromMinutes(15));
+            AssertTrue(!stale.HasMediaWss, "Stale >15m media WSS filtered out");
+
+            AssertTrue(NetworkProbe.IsEphemeralDiscordMediaHttp404("wss://eeu.discord.media:443/?v=8", "The server returned status code '404' when status code '101' was expected."),
+                "Detects ephemeral discord.media 404");
+            AssertTrue(!NetworkProbe.IsEphemeralDiscordMediaHttp404("wss://gateway.discord.gg/?v=10&encoding=json", "The server returned status code '404'"),
+                "Does not treat gateway.discord.gg 404 as ephemeral media pod");
+        }
+
+        static void TestNewFaqAndVersionGlyphsRender()
+        {
+            GlyphKind[] kinds = new[]
+            {
+                GlyphKind.Circle, GlyphKind.Gamepad, GlyphKind.YouTubePlay, GlyphKind.DiscordMascot,
+                GlyphKind.GlobePlus, GlyphKind.RouteSplit, GlyphKind.Sparkles, GlyphKind.Palette,
+                GlyphKind.Refresh, GlyphKind.ShieldCheck, GlyphKind.Radar
+            };
+            foreach (GlyphKind k in kinds)
+            {
+                using (System.Drawing.Bitmap bmp = AppIcons.RenderGlyph(k, 24, System.Drawing.Color.FromArgb(225, 29, 72)))
+                {
+                    int opaque = 0;
+                    for (int y = 0; y < bmp.Height; y++)
+                    {
+                        for (int x = 0; x < bmp.Width; x++)
+                        {
+                            if (bmp.GetPixel(x, y).A > 40) opaque++;
+                        }
+                    }
+                    AssertTrue(opaque > 15, "Glyph " + k + " renders visible pixels (count=" + opaque + ")");
+                }
+            }
+        }
+
+        static void TestParticleFieldDeferAndStep()
+        {
+            using (ParticleField pf = new ParticleField(123))
+            {
+                pf.Resize(800, 600);
+                pf.SetSnowMode(true);
+                pf.Start();
+                pf.DeferNextFrame(50);
+                int frames = 0;
+                pf.FrameReady += delegate { frames++; };
+                pf.StepSimulation(1.0 / 33.0);
+                AssertEqual(0, frames, "StepSimulation runs physics without firing FrameReady");
+                AssertTrue(pf.Enabled, "ParticleField remains enabled after DeferNextFrame");
+            }
+        }
+
+        static void TestSmoothScrollEngineInertiaAndClamp()
+        {
+            SmoothScrollEngine eng = new SmoothScrollEngine();
+            eng.SetBounds(1000, 300, clampImmediate: true);
+            AssertEqual(700, eng.MaxScroll, "MaxScroll = 1000 - 300");
+            AssertTrue(eng.HasScrollbar, "HasScrollbar when content > viewport");
+
+            eng.AddWheelDelta(-120, 90);
+            AssertEqual(90f, eng.TargetY, "TargetY advances on wheel down");
+            AssertEqual(0f, eng.CurrentY, "CurrentY starts smoothly at 0");
+            bool stillMoving = eng.Step(1.0 / 60.0);
+            AssertTrue(stillMoving, "Still moving after 1 frame");
+            AssertTrue(eng.CurrentY > 5f && eng.CurrentY < 90f, "CurrentY eases smoothly toward TargetY");
+
+            for (int i = 0; i < 60; i++) eng.Step(1.0 / 60.0);
+            AssertTrue(Math.Abs(eng.CurrentY - 90f) < 1f, "Settles at TargetY");
+
+            eng.ScrollTo(9999f, immediate: true);
+            AssertEqual(700f, eng.CurrentY, "Clamped to MaxScroll");
+            eng.Reset();
+            AssertEqual(0f, eng.CurrentY, "Reset returns to 0");
+        }
+
+        static void TestThemeSanitizeCustomBackgroundAndDefaultDarkPalette()
+        {
+            AssertEqual(Theme.Dark.BgMain.ToArgb(), Theme.NeuralDark.BgMain.ToArgb(), "Dark and NeuralDark share BgMain");
+            AssertEqual(Theme.Dark.BgMain.ToArgb(), Theme.NewYear.BgMain.ToArgb(), "Dark and NewYear share BgMain");
+            AssertEqual(Theme.Dark.BgCard.ToArgb(), Theme.NewYear.BgCard.ToArgb(), "Dark and NewYear share BgCard");
+
+            System.Drawing.Color clampedDark = Theme.SanitizeCustomBackground(System.Drawing.Color.White, isDark: true);
+            float lumDark = (0.299f * clampedDark.R + 0.587f * clampedDark.G + 0.114f * clampedDark.B) / 255f;
+            AssertTrue(lumDark < 0.20f, "White clamped to dark-safe range (lum=" + lumDark + ")");
+
+            System.Drawing.Color clampedLight = Theme.SanitizeCustomBackground(System.Drawing.Color.Black, isDark: false);
+            float lumLight = (0.299f * clampedLight.R + 0.587f * clampedLight.G + 0.114f * clampedLight.B) / 255f;
+            AssertTrue(lumLight > 0.85f, "Black clamped to light-safe range (lum=" + lumLight + ")");
+
+            ThemePalette built = Theme.BuildPalette(AppThemeMode.Dark, null, System.Drawing.Color.FromArgb(255, 0, 255));
+            float neonLum = (0.299f * built.BgMain.R + 0.587f * built.BgMain.G + 0.114f * built.BgMain.B) / 255f;
+            AssertTrue(neonLum < 0.20f, "Neon bg clamped dark (lum=" + neonLum + ")");
+        }
+
+        static void TestParticleFieldSwitchNewYearToNeuralSeedsImmediately()
+        {
+            using (ParticleField pf = new ParticleField(77))
+            {
+                pf.Resize(1024, 768);
+                pf.SetSnowMode(true);
+                pf.Start();
+                AssertTrue(pf.ActiveCount >= 20, "Snow mode seeds immediately");
+
+                pf.SetSnowMode(false);
+                AssertTrue(!pf.SnowMode, "SnowMode is false");
+                AssertTrue(pf.ActiveCount >= 20, "Neural mode seeds dots immediately after switching off SnowMode (count=" + pf.ActiveCount + ")");
+            }
+        }
+
+        static void TestSegmentedControlSlideAnimation()
+        {
+            using (SegmentedControl seg = new SegmentedControl())
+            {
+                seg.Items = new[] { "A", "B", "C" };
+                seg.BeginAnimationFrom(0, 2);
+                AssertEqual(0f, seg.VisualIndex, "Starts at index 0");
+                seg.StepAnimationForTest(105.0);
+                AssertTrue(seg.VisualIndex > 1.2f && seg.VisualIndex < 2.0f, "Cubic ease-out mid-flight (vis=" + seg.VisualIndex + ")");
+                seg.StepAnimationForTest(250.0);
+                AssertEqual(2f, seg.VisualIndex, "Settles at index 2");
+            }
+        }
+
+        static void TestFaviconAccentContourTint()
+        {
+            System.Drawing.Color accent = System.Drawing.Color.FromArgb(225, 29, 72);
+            using (System.Drawing.Bitmap src = new System.Drawing.Bitmap(32, 32, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+            {
+                using (System.Drawing.Graphics g = System.Drawing.Graphics.FromImage(src))
+                {
+                    g.Clear(System.Drawing.Color.White);
+                    using (System.Drawing.SolidBrush br = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(24, 119, 242)))
+                        g.FillEllipse(br, 6, 6, 20, 20);
+                }
+                using (System.Drawing.Bitmap outBmp = FaviconService.TintToAccentContour(src, accent, 22))
+                {
+                    AssertTrue(outBmp != null && outBmp.Width == 22 && outBmp.Height == 22, "Output size 22x22");
+                    int visible = 0;
+                    int bgCleared = 0;
+                    for (int y = 0; y < outBmp.Height; y++)
+                    {
+                        for (int x = 0; x < outBmp.Width; x++)
+                        {
+                            System.Drawing.Color px = outBmp.GetPixel(x, y);
+                            if (px.A > 40)
+                            {
+                                visible++;
+                                AssertEqual(accent.R, px.R, "Accent R channel");
+                                AssertEqual(accent.G, px.G, "Accent G channel");
+                                AssertEqual(accent.B, px.B, "Accent B channel");
+                            }
+                            else if ((x == 0 || x == 21) && (y == 0 || y == 21))
+                            {
+                                bgCleared++;
+                            }
+                        }
+                    }
+                    AssertTrue(visible > 15, "Contour icon has visible accent pixels (count=" + visible + ")");
+                    AssertTrue(bgCleared >= 3, "Solid square background corners cleared");
+                }
+            }
+        }
+
+        static void TestCustomThemePresetStoreRoundTrip()
+        {
+            string tempFile = Path.Combine(Path.GetTempPath(), "zm_theme_presets_" + Guid.NewGuid().ToString("N") + ".json");
+            try
+            {
+                List<CustomThemePreset> src = new List<CustomThemePreset>
+                {
+                    new CustomThemePreset
+                    {
+                        Name = "Мой неон",
+                        Mode = "NeuralDark",
+                        AccentHex = "#E11D48",
+                        BgHex = "#141418",
+                        NeuralCount = 52,
+                        NeuralOpacity = 70,
+                        NeuralRadius = 160
+                    },
+                    new CustomThemePreset
+                    {
+                        Name = "Светлый офис",
+                        Mode = "Light",
+                        AccentHex = "#0EA5E9",
+                        BgHex = "",
+                        NeuralCount = 24,
+                        NeuralOpacity = 40,
+                        NeuralRadius = 120
+                    }
+                };
+
+                CustomThemePresetStore.Save(src, tempFile);
+                List<CustomThemePreset> loaded = CustomThemePresetStore.Load(tempFile);
+                AssertEqual(2, loaded.Count, "Loaded preset count");
+                AssertEqual("Мой неон", loaded[0].Name, "Preset 0 name");
+                AssertEqual(AppThemeMode.NeuralDark, CustomThemePresetStore.ParseMode(loaded[0].Mode), "Preset 0 mode");
+                AssertEqual("#E11D48", loaded[0].AccentHex, "Preset 0 accent");
+                AssertEqual(52, loaded[0].NeuralCount, "Preset 0 neural count");
+                AssertEqual(70, loaded[0].NeuralOpacity, "Preset 0 neural opacity");
+                AssertEqual(160, loaded[0].NeuralRadius, "Preset 0 neural radius");
+                AssertTrue(CustomThemePresetStore.TryParseHex(loaded[0].BgHex).HasValue, "Preset 0 bg parsed");
+                AssertTrue(!CustomThemePresetStore.TryParseHex(loaded[1].BgHex).HasValue, "Preset 1 empty bg stays null");
+            }
+            finally
+            {
+                try { if (File.Exists(tempFile)) File.Delete(tempFile); } catch { }
+            }
+        }
+
+        static void TestAnonymizeUserPaths()
+        {
+            string s1 = WinwsLogTailer.AnonymizeUserPaths(@"Failed to open C:\Users\Ivan\AppData\Local\zapret\winws.log");
+            AssertEqual(@"Failed to open C:\Users\<USER>\AppData\Local\zapret\winws.log", s1, "Masks C:\\Users\\Ivan");
+
+            string s2 = WinwsLogTailer.AnonymizeUserPaths(@"Path D:/Users/Admin/Documents/test.txt");
+            AssertEqual(@"Path D:/Users/<USER>/Documents/test.txt", s2, "Masks D:/Users/Admin");
+
+            string prof = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (!string.IsNullOrWhiteSpace(prof))
+            {
+                string s3 = WinwsLogTailer.AnonymizeUserPaths("File: " + Path.Combine(prof, "test.log"));
+                AssertTrue(!s3.Contains(Environment.UserName, StringComparison.OrdinalIgnoreCase) || Environment.UserName.Length < 2,
+                    "Current user profile name removed from output: " + s3);
+                AssertTrue(s3.Contains("<USER>"), "Replaced with <USER> token: " + s3);
+            }
+        }
+
+        static void TestWinwsLogTailerAndClassification()
+        {
+            AssertEqual(LogKind.Err, WinwsLogTailer.ClassifyWinwsLine("FATAL: WinDivert open error 5"), "Err classification");
+            AssertEqual(LogKind.Warn, WinwsLogTailer.ClassifyWinwsLine("TCP RST packet received from 1.2.3.4"), "Warn classification");
+            AssertEqual(LogKind.Ok, WinwsLogTailer.ClassifyWinwsLine("WinDivert initialized successfully"), "Ok classification");
+            AssertEqual(LogKind.Info, WinwsLogTailer.ClassifyWinwsLine("packet id=42 proto=tcp dport=443"), "Info classification");
+
+            string tempFile = Path.Combine(Path.GetTempPath(), "zm_tailer_" + Guid.NewGuid().ToString("N") + ".log");
+            try
+            {
+                WinwsLogTailer tailer = new WinwsLogTailer(tempFile);
+                File.WriteAllText(tempFile, "line1\nline2\n");
+                List<string> first = tailer.ReadNewLines();
+                AssertEqual(2, first.Count, "First read count");
+                AssertEqual("line1", first[0], "First line");
+
+                AssertEqual(0, tailer.ReadNewLines().Count, "No new lines yet");
+
+                File.AppendAllText(tempFile, "line3\npartial");
+                List<string> second = tailer.ReadNewLines();
+                AssertEqual(1, second.Count, "Only complete lines returned");
+                AssertEqual("line3", second[0], "Appended complete line");
+
+                File.AppendAllText(tempFile, "_done\n");
+                List<string> third = tailer.ReadNewLines();
+                AssertEqual(1, third.Count, "Carried line completed");
+                AssertEqual("partial_done", third[0], "Carried text preserved");
+
+                File.WriteAllText(tempFile, "fresh1\n");
+                List<string> fourth = tailer.ReadNewLines();
+                AssertEqual(1, fourth.Count, "Reset after truncation");
+                AssertEqual("fresh1", fourth[0], "Fresh line after truncation");
+            }
+            finally
+            {
+                try { if (File.Exists(tempFile)) File.Delete(tempFile); } catch { }
+            }
+        }
+
+        static void TestRound4NewGlyphsRenderCleanly()
+        {
+            GlyphKind[] kinds = new[]
+            {
+                GlyphKind.Play, GlyphKind.FolderPlus, GlyphKind.User, GlyphKind.Wrench,
+                GlyphKind.Eyedropper, GlyphKind.Copy, GlyphKind.TelegramPlane,
+                GlyphKind.MenuExpand, GlyphKind.ChevronLeft
+            };
+            System.Drawing.Color col = System.Drawing.Color.FromArgb(14, 165, 233);
+            for (int i = 0; i < kinds.Length; i++)
+            {
+                using (System.Drawing.Bitmap bmp = AppIcons.RenderGlyph(kinds[i], 16, col))
+                {
+                    AssertTrue(bmp != null && bmp.Width == 16 && bmp.Height == 16, kinds[i] + " bitmap 16x16");
+                    int nonEmpty = 0;
+                    for (int y = 0; y < 16; y++)
+                        for (int x = 0; x < 16; x++)
+                            if (bmp.GetPixel(x, y).A > 30) nonEmpty++;
+                    AssertTrue(nonEmpty >= 12, kinds[i] + " rendered pixels=" + nonEmpty);
+                }
+            }
+        }
+
+        static void TestParticleFieldDoesNotFreezeAfterDeferPauseStart()
+        {
+            using (ParticleField pf = new ParticleField(seed: 42))
+            {
+                pf.Start();
+                pf.Resize(800, 600);
+                AssertTrue(pf.ActiveCount > 0, "Particles seeded after Start + Resize");
+                pf.DeferNextFrame(5000);
+                AssertTrue(pf.IsFrameDeferred, "Frame should be deferred right after DeferNextFrame");
+                pf.Pause();
+                pf.Start();
+                AssertTrue(!pf.IsFrameDeferred, "Defer must be cleared after Pause/Start");
+
+                pf.StepSimulation(1.0 / 30.0);
+                System.Drawing.PointF before = pf.GetParticlePosition(0);
+                pf.StepSimulation(1.0 / 20.0);
+                System.Drawing.PointF after = pf.GetParticlePosition(0);
+                AssertTrue(before != after, "Particle must move after Pause/Start restart");
+            }
+        }
+
+        static void TestJsonExportAndPresetsUseReadableUtf8Cyrillic()
+        {
+            string tempFile = Path.Combine(Path.GetTempPath(), "zm_utf8_preset_" + Guid.NewGuid().ToString("N") + ".json");
+            try
+            {
+                CustomThemePresetStore.Save(new List<CustomThemePreset>
+                {
+                    new CustomThemePreset { Name = "Новогодняя тема", Mode = "NewYear" }
+                }, tempFile);
+                string raw = File.ReadAllText(tempFile, System.Text.Encoding.UTF8);
+                AssertTrue(raw.Contains("Новогодняя тема"), "JSON contains readable Cyrillic text");
+                AssertTrue(!raw.Contains("\\u04"), "JSON must not escape Cyrillic as \\u04XX");
+            }
+            finally
+            {
+                try { if (File.Exists(tempFile)) File.Delete(tempFile); } catch { }
+            }
+        }
+
+        static void TestRound5NewGlyphsRenderCleanly()
+        {
+            GlyphKind[] kinds = new[] { GlyphKind.Gear, GlyphKind.ArrowLeft, GlyphKind.ArrowDown };
+            System.Drawing.Color col = System.Drawing.Color.FromArgb(14, 165, 233);
+            for (int i = 0; i < kinds.Length; i++)
+            {
+                using (System.Drawing.Bitmap bmp = AppIcons.RenderGlyph(kinds[i], 16, col))
+                {
+                    AssertTrue(bmp != null && bmp.Width == 16 && bmp.Height == 16, kinds[i] + " bitmap 16x16");
+                    int nonEmpty = 0;
+                    for (int y = 0; y < 16; y++)
+                        for (int x = 0; x < 16; x++)
+                            if (bmp.GetPixel(x, y).A > 30) nonEmpty++;
+                    AssertTrue(nonEmpty >= 12, kinds[i] + " rendered pixels=" + nonEmpty);
+                }
+            }
+        }
+
+        static void TestThemeLerpColorHslShortestArc()
+        {
+            System.Drawing.Color red = System.Drawing.Color.FromArgb(239, 68, 68);
+            System.Drawing.Color purple = System.Drawing.Color.FromArgb(168, 85, 247);
+
+            AssertEqual(red.ToArgb(), Theme.LerpColorHsl(red, purple, 0f).ToArgb(), "t=0 returns exact start color");
+            AssertEqual(purple.ToArgb(), Theme.LerpColorHsl(red, purple, 1f).ToArgb(), "t=1 returns exact end color");
+
+            System.Drawing.Color mid = Theme.LerpColorHsl(red, purple, 0.5f);
+            AssertTrue(mid.R > mid.G + 60 && mid.B > mid.G + 40,
+                string.Format("Expected magenta/pink midpoint, got RGB({0},{1},{2})", mid.R, mid.G, mid.B));
+        }
+
+        static void TestWinwsLogTailerDropEnrichment()
+        {
+            WinwsPacketContextTracker tracker = new WinwsPacketContextTracker((isUdp, port) =>
+            {
+                if (!isUdp && port == 55000) return "Discord.exe";
+                if (isUdp && port == 61000) return "aces.exe";
+                return "";
+            });
+
+            tracker.EnrichLine("packet: id=5164 len=120 IP4: 192.168.1.5:55000 => 162.159.135.232:443 proto=tcp");
+            tracker.EnrichLine("hostname=discord.com");
+            tracker.EnrichLine("rawsend packet len=120");
+            WinwsLogEntry okDrop = tracker.EnrichLine("packet: id=5164 drop");
+            AssertEqual(LogKind.Info, okDrop.Kind, "Desynced drop downgraded to Info");
+            AssertTrue(okDrop.Text.Contains("штатно") && okDrop.Text.Contains("discord.com") && okDrop.Text.Contains("Discord.exe"),
+                "Desynced drop enriched: " + okDrop.Text);
+
+            tracker.EnrichLine("packet: id=9001 len=60 IP4: 192.168.1.5:55111 => 149.154.167.99:443 proto=tcp");
+            WinwsLogEntry warnDrop = tracker.EnrichLine("packet: id=9001 drop");
+            AssertEqual(LogKind.Warn, warnDrop.Kind, "Unexplained drop stays Warn");
+            AssertTrue(warnDrop.Text.Contains("Telegram"), "Unexplained drop identifies Telegram IP: " + warnDrop.Text);
+
+            WinwsLogEntry replay = tracker.EnrichLine("LUA: dropping replay packet because reasm was already sent");
+            AssertEqual(LogKind.Info, replay.Kind, "Replay drop downgraded to Info");
+            AssertTrue(replay.Text.Contains("повторный пакет"), "Replay drop explained: " + replay.Text);
+
+            tracker.EnrichLine("packet: id=7777 len=90 IP4: 192.168.1.5:61000 => 104.16.1.1:443 proto=udp");
+            WinwsLogEntry delayed = tracker.EnrichLine("DROPPING delayed packet #2");
+            AssertEqual(LogKind.Warn, delayed.Kind, "Delayed drop stays Warn");
+            AssertTrue(delayed.Text.Contains("отложенный пакет") && delayed.Text.Contains("aces.exe"),
+                "Delayed drop explained with process: " + delayed.Text);
+        }
+
+        static void TestSmoothScrollOffsetImmediate()
+        {
+            SmoothScrollEngine eng = new SmoothScrollEngine();
+            eng.SetBounds(1000, 200, clampImmediate: true);
+            eng.ScrollTo(500f, immediate: true);
+            eng.OffsetScrollImmediate(-120f);
+            AssertEqual(380f, eng.CurrentY, "CurrentY shifted cleanly by -120");
+            AssertEqual(380f, eng.TargetY, "TargetY shifted cleanly by -120");
+
+            eng.OffsetScrollImmediate(-9999f);
+            AssertEqual(0f, eng.CurrentY, "CurrentY clamped to 0");
+            AssertEqual(0f, eng.TargetY, "TargetY clamped to 0");
+        }
+
+        static void TestToggleSwitchOnlyHitboxFlag()
+        {
+            using (ToggleSwitch ts = new ToggleSwitch { Size = new System.Drawing.Size(44, 26), SwitchOnlyHitbox = true })
+            {
+                AssertTrue(ts.SwitchOnlyHitbox, "SwitchOnlyHitbox property persists");
+                AssertTrue(!ts.Checked, "Default unchecked");
+                ts.Checked = true;
+                AssertTrue(ts.Checked, "Checked toggles cleanly");
+            }
+        }
+
+        static void TestProceduralCatRendererAndParticleStarvationGuard()
+        {
+            CatPoseKind[] poses = new[]
+            {
+                CatPoseKind.IdleSit, CatPoseKind.Walk1, CatPoseKind.SadFront, CatPoseKind.StareFront, CatPoseKind.Grabbed
+            };
+            using (ProceduralCatRenderer r = new ProceduralCatRenderer())
+            {
+                AssertTrue(!r.HasSprites, "ProceduralCatRenderer reports HasSprites=false");
+                using (System.Drawing.Bitmap bmp = new System.Drawing.Bitmap(172, 172))
+                using (System.Drawing.Graphics g = System.Drawing.Graphics.FromImage(bmp))
+                {
+                    foreach (CatPoseKind pose in poses)
+                    {
+                        bool invoked = false;
+                        CatPoseKind got = CatPoseKind.IdleSit;
+                        r.RenderPose(g, pose, Theme.Dark, pose == CatPoseKind.Grabbed, 0f, 0f, 0f, 0f, 0f,
+                            (rg, rp, pKind) => { invoked = true; got = pKind; });
+                        AssertTrue(invoked && got == pose, "ProceduralCatRenderer invoked fallback for " + pose);
+                    }
+                }
+            }
+
+            SmoothScrollEngine eng = new SmoothScrollEngine();
+            eng.SetBounds(2000, 400, clampImmediate: true);
+            eng.AddWheelDelta(-120, 76);
+            float firstTarget = eng.TargetY;
+            eng.AddWheelDelta(-120, 76);
+            float secondDelta = eng.TargetY - firstTarget;
+            AssertTrue(secondDelta > 76f, "Rapid same-direction wheel boosts scroll momentum: delta=" + secondDelta);
+            int steps = 0;
+            while (eng.Step(1.0 / 120.0) && steps < 240) steps++;
+            AssertTrue(steps > 10 && Math.Abs(eng.CurrentY - eng.TargetY) < 0.01f,
+                "120 Hz smooth scroll settles cleanly in " + steps + " frames");
+
+            using (ParticleField pf = new ParticleField(seed: 19))
+            {
+                pf.Start();
+                pf.Resize(640, 480);
+                pf.DeferNextFrame(50);
+                AssertTrue(pf.IsFrameDeferred, "Short defer marks ParticleField deferred");
+                pf.Pause();
+                pf.Start();
+                AssertTrue(!pf.IsFrameDeferred, "Restart clears defer immediately");
             }
         }
     }

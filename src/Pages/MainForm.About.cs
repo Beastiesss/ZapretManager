@@ -1,11 +1,9 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Text;
-using System.Threading;
-using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace ZapretManager
@@ -14,7 +12,9 @@ namespace ZapretManager
     {
         Panel BuildAboutPage()
         {
-            Panel page = new ParticleHostPanel { AutoScroll = true };
+            Panel page = new ParticleHostPanel { AutoScroll = false };
+            aboutScrollHost = new SmoothScrollContainer { Dock = DockStyle.Fill, BackColor = Theme.Current.BgMain };
+            Panel body = aboutScrollHost.Content;
 
             Panel cardDesc = RegisterCard(Theme.CreateCard(16));
             cardDesc.Dock = DockStyle.Top;
@@ -46,7 +46,7 @@ namespace ZapretManager
             }));
             Label lblAboutDesc = RegisterSecondary(new Label
             {
-                Text = "Программа упрощает установку и обновление версий Zapret, изолированный подбор лучшей стратегии без разрыва сети, мониторинг пинга Discord / YouTube в реальном времени, редактирование пользовательских списков доменов и работу со службой Windows.",
+                Text = "Программа упрощает установку и обновление версий Zapret, изолированный подбор лучшей стратегии без разрыва сети, мониторинг пинга Discord / YouTube в реальном времени, удобное управление списками доменов и работу со службой Windows.",
                 Font = new Font("Segoe UI", 9f),
                 Location = new Point(16, 82),
                 Size = new Size(680, 56)
@@ -84,37 +84,87 @@ namespace ZapretManager
 
             cardFeedback.Controls.Add(RegisterPrimary(new Label
             {
-                Text = "Обратная связь и Вопрос-Ответ",
+                Text = "Обратная связь",
                 Font = new Font("Segoe UI Semibold", 10.8f),
                 Location = new Point(16, 14),
                 AutoSize = true
             }));
 
-            cardFeedback.Controls.Add(RegisterSecondary(new Label { Text = "Telegram:", Location = new Point(16, 54), Size = new Size(146, 22), Font = new Font("Segoe UI Semibold", 9.2f) }));
-            LinkLabel lnkTg = RegisterLink(new LinkLabel { Text = "@yafukuda", Location = new Point(166, 54), AutoSize = true, Font = new Font("Segoe UI", 9.5f) });
-            lnkTg.LinkClicked += delegate { OpenUrl("https://t.me/yafukuda"); };
-            Button btnCopyTg = RegisterButton(Theme.CreateButton("Скопировать"));
-            btnCopyTg.Size = new Size(118, 30);
-            btnCopyTg.Click += delegate { CopyTextToClipboard("@yafukuda"); };
+            aboutFeedbackIcons.Clear();
+            Func<GlyphKind, int, Action, string, PictureBox> addFeedbackIcon = delegate(GlyphKind kind, int y, Action onClick, string tipText)
+            {
+                PictureBox pb = new PictureBox
+                {
+                    Location = new Point(16, y),
+                    Size = new Size(18, 18),
+                    SizeMode = PictureBoxSizeMode.Zoom,
+                    BackColor = Theme.Current.BgCard,
+                    Cursor = Cursors.Hand,
+                    Tag = kind,
+                    Image = AppIcons.RenderGlyph(kind, 18, Theme.Current.Accent)
+                };
+                pb.Click += delegate { if (onClick != null) onClick(); };
+                if (sidebarTip != null && !string.IsNullOrEmpty(tipText)) sidebarTip.SetToolTip(pb, tipText);
+                aboutFeedbackIcons.Add(pb);
+                cardFeedback.Controls.Add(pb);
+                return pb;
+            };
+
+            Func<Button, string, string, Button> makeCompactCopyBtn = delegate(Button btn, string valueToCopy, string tipText)
+            {
+                btn.Size = new Size(28, 26);
+                if (btn is ModernButton mb) { mb.LeadingGlyph = GlyphKind.Copy; mb.AccentGlyph = true; }
+                if (sidebarTip != null) sidebarTip.SetToolTip(btn, tipText);
+                btn.Click += delegate
+                {
+                    CopyTextToClipboard(valueToCopy);
+                    if (btn is ModernButton mbOk)
+                    {
+                        mbOk.LeadingGlyph = GlyphKind.Check;
+                        System.Windows.Forms.Timer resetT = new System.Windows.Forms.Timer { Interval = 1200 };
+                        resetT.Tick += delegate
+                        {
+                            resetT.Stop();
+                            resetT.Dispose();
+                            if (!btn.IsDisposed) mbOk.LeadingGlyph = GlyphKind.Copy;
+                        };
+                        resetT.Start();
+                    }
+                };
+                return btn;
+            };
+
+            string tgUrl = "https://t.me/younghearted";
+            string issuesUrl = SelfUpdater.RepoUrl + "/issues";
+
+            addFeedbackIcon(GlyphKind.TelegramPlane, 55, () => OpenUrl(tgUrl), "Открыть Telegram @younghearted");
+            Label lblTgKey = RegisterSecondary(new Label { Text = "Telegram:", Location = new Point(42, 54), Size = new Size(142, 22), Font = new Font("Segoe UI Semibold", 9.2f), Cursor = Cursors.Hand });
+            lblTgKey.Click += delegate { OpenUrl(tgUrl); };
+            cardFeedback.Controls.Add(lblTgKey);
+            LinkLabel lnkTg = RegisterLink(new LinkLabel { Text = "@younghearted", Location = new Point(190, 54), AutoSize = true, Font = new Font("Segoe UI", 9.5f) });
+            lnkTg.LinkClicked += delegate { OpenUrl(tgUrl); };
+            Button btnCopyTg = makeCompactCopyBtn(RegisterButton(Theme.CreateButton("")), "@younghearted", "Скопировать @younghearted");
             cardFeedback.Controls.Add(lnkTg);
             cardFeedback.Controls.Add(btnCopyTg);
 
-            cardFeedback.Controls.Add(RegisterSecondary(new Label { Text = "Discord:", Location = new Point(16, 94), Size = new Size(146, 22), Font = new Font("Segoe UI Semibold", 9.2f) }));
-            cardFeedback.Controls.Add(RegisterPrimary(new Label { Text = "beastieya", Location = new Point(166, 94), AutoSize = true, Font = new Font("Segoe UI", 9.5f) }));
-            Button btnCopyDs = RegisterButton(Theme.CreateButton("Скопировать"));
-            btnCopyDs.Size = new Size(118, 30);
-            btnCopyDs.Click += delegate { CopyTextToClipboard("beastieya"); };
+            addFeedbackIcon(GlyphKind.DiscordMascot, 95, () => CopyTextToClipboard("beastieya"), "Скопировать тег Discord: beastieya");
+            Label lblDsKey = RegisterSecondary(new Label { Text = "Discord:", Location = new Point(42, 94), Size = new Size(142, 22), Font = new Font("Segoe UI Semibold", 9.2f), Cursor = Cursors.Hand });
+            lblDsKey.Click += delegate { CopyTextToClipboard("beastieya"); };
+            cardFeedback.Controls.Add(lblDsKey);
+            LinkLabel lnkDs = RegisterLink(new LinkLabel { Text = "beastieya", Location = new Point(190, 94), AutoSize = true, Font = new Font("Segoe UI", 9.5f) });
+            lnkDs.LinkClicked += delegate { CopyTextToClipboard("beastieya"); };
+            if (sidebarTip != null) sidebarTip.SetToolTip(lnkDs, "Нажмите, чтобы скопировать тег Discord");
+            Button btnCopyDs = makeCompactCopyBtn(RegisterButton(Theme.CreateButton("")), "beastieya", "Скопировать beastieya");
+            cardFeedback.Controls.Add(lnkDs);
             cardFeedback.Controls.Add(btnCopyDs);
 
-            cardFeedback.Controls.Add(RegisterSecondary(new Label { Text = "Вопрос-ответ / Баги:", Location = new Point(16, 134), Size = new Size(146, 22), Font = new Font("Segoe UI Semibold", 9.2f) }));
-            string issuesUrl = SelfUpdater.RepoUrl + "/issues";
-            LinkLabel lnkIssues = RegisterLink(new LinkLabel { Text = "Beastiesss/ZapretManager/issues", Location = new Point(166, 134), AutoSize = true, Font = new Font("Segoe UI", 9.2f) });
+            addFeedbackIcon(GlyphKind.Help, 135, () => OpenUrl(issuesUrl), "Открыть GitHub Issues");
+            Label lblFaqKey = RegisterSecondary(new Label { Text = "Вопрос-ответ / Баги:", Location = new Point(42, 134), Size = new Size(142, 22), Font = new Font("Segoe UI Semibold", 9.2f), Cursor = Cursors.Hand });
+            lblFaqKey.Click += delegate { OpenUrl(issuesUrl); };
+            cardFeedback.Controls.Add(lblFaqKey);
+            LinkLabel lnkIssues = RegisterLink(new LinkLabel { Text = "Beastiesss/ZapretManager/issues", Location = new Point(190, 134), AutoSize = true, Font = new Font("Segoe UI", 9.2f) });
             lnkIssues.LinkClicked += delegate { OpenUrl(issuesUrl); };
-            Button btnOpenIssues = RegisterButton(Theme.CreateButton("Открыть GitHub Issues", primary: true));
-            btnOpenIssues.Size = new Size(180, 32);
-            btnOpenIssues.Click += delegate { OpenUrl(issuesUrl); };
             cardFeedback.Controls.Add(lnkIssues);
-            cardFeedback.Controls.Add(btnOpenIssues);
 
             Label lblFeedbackNote = RegisterSecondary(new Label
             {
@@ -135,118 +185,68 @@ namespace ZapretManager
 
             cardFeedback.Resize += delegate
             {
-                int pad = S(16);
-                int rightBtnX = Math.Max(S(380), cardFeedback.ClientSize.Width - btnOpenIssues.Width - pad);
-                btnCopyTg.Location = new Point(rightBtnX, S(48));
-                btnCopyDs.Location = new Point(rightBtnX, S(88));
-                btnOpenIssues.Location = new Point(rightBtnX, S(128));
-                btnCatPaw.Location = new Point(rightBtnX + (btnCopyTg.Width - btnCatPaw.Width) / 2, S(12));
-                int boxX = Math.Max(S(280), rightBtnX - catBox.Width - S(24));
-                catBox.Location = new Point(boxX, S(42));
+                int pad = S(14);
+                btnCopyTg.Location = new Point(lnkTg.Right + S(8), S(50));
+                btnCopyDs.Location = new Point(lnkDs.Right + S(8), S(90));
+                btnCatPaw.Location = new Point(cardFeedback.ClientSize.Width - btnCatPaw.Width - pad, S(12));
+                catBox.Location = new Point(Math.Max(S(290), cardFeedback.ClientSize.Width - catBox.Width - pad), S(48));
                 lblFeedbackNote.Width = Math.Max(S(200), cardFeedback.ClientSize.Width - S(32));
             };
 
-            Panel spacerFaq = new Panel { Dock = DockStyle.Top, Height = 12 };
-            Panel cardFaq = RegisterCard(Theme.CreateCard(16));
-            cardFaq.Dock = DockStyle.Top;
-            cardFaq.AutoSize = true;
-            cardFaq.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            cardFaq.Padding = new Padding(16, 14, 16, 14);
+            Panel spacerHelp = new Panel { Dock = DockStyle.Top, Height = 12 };
+            Panel cardHelp = RegisterCard(Theme.CreateCard(16));
+            cardHelp.Dock = DockStyle.Top;
+            cardHelp.Height = 96;
 
-            Label lblFaqHead = RegisterPrimary(new Label
+            Label lblHelpTitle = RegisterPrimary(new Label
             {
-                Text = "FAQ — Частые вопросы",
-                Font = new Font("Segoe UI Semibold", 10.8f),
-                Location = new Point(16, 14),
+                Text = "Нужна помощь с настройкой?",
+                Font = new Font("Segoe UI Semibold", 10.6f),
+                Location = new Point(16, 16),
                 AutoSize = true
             });
-            cardFaq.Controls.Add(lblFaqHead);
-
-            (string Q, string A)[] faqItems = new[]
+            Label lblHelpSub = RegisterSecondary(new Label
             {
-                (
-                    "Не открывается YouTube или Discord — какую стратегию выбрать?",
-                    "Нажмите «Автоподбор лучшей стратегии» на вкладке «Обход» или «Протестировать стратегии» во вкладке «Тестирование». Программа изолированно проверит все general*.bat без разрыва текущей сети и покажет рабочие варианты с пингом по каждому серверу."
-                ),
-                (
-                    "Чем отличается «Установить службу» от обычного «Запустить»?",
-                    "«Запустить» включает обход до закрытия/перезагрузки ПК. «Установить службу» регистрирует системную службу Windows (zapret), которая работает в фоне и стартует автоматически вместе с системой."
-                ),
-                (
-                    "Зачем отключать VPN, GoodbyeDPI, Xray или системный прокси?",
-                    "Два DPI-обхода или VPN с TUN-драйвером перехватывают один и тот же сетевой трафик и мешают работе WinDivert. В разделе «Служба и система» конфликтующие процессы можно выгрузить в один клик."
-                ),
-                (
-                    "Сохранятся ли мои списки доменов при обновлении версии Zapret?",
-                    "Да. При скачивании или импорте новой версии zapret-discord-youtube менеджер автоматически переносит ваши пользовательские списки list-general-user.txt и list-exclude-user.txt."
-                ),
-                (
-                    "Почему антивирус или Windows SmartScreen может предупреждать о файле?",
-                    "Исходный код полностью открыт под лицензией MIT и собирается без цифровой подписи Microsoft, а для обхода DPI используется драйвер WinDivert из официальных релизов Flowseal."
-                ),
-                (
-                    "Как настроить цвет интерфейса и частицы фона?",
-                    "Откройте «Настройки» → кнопка «Тема». В окне можно выбрать одну из 4 тем, задать любой акцентный цвет через палитру и настроить количество, прозрачность и радиус частиц для тем «Сеть»."
-                )
+                Text = "Все частые вопросы (YouTube, Discord, голос 5000 мс, добавление своих сайтов, игры, антивирус и 5 тем оформления) вынесены в отдельный раздел «Помощь и FAQ» с поиском и подсветкой кнопок.",
+                Font = new Font("Segoe UI", 8.8f),
+                Location = new Point(16, 44),
+                Size = new Size(490, 38)
+            });
+            Button btnGoHelp = RegisterButton(Theme.CreateButton("Открыть «Помощь и FAQ»", primary: true));
+            btnGoHelp.Size = new Size(204, 34);
+            btnGoHelp.Click += delegate { SwitchPage(7); };
+
+            cardHelp.Controls.Add(lblHelpTitle);
+            cardHelp.Controls.Add(lblHelpSub);
+            cardHelp.Controls.Add(btnGoHelp);
+            cardHelp.Resize += delegate
+            {
+                int rightX = Math.Max(S(360), cardHelp.ClientSize.Width - btnGoHelp.Width - S(16));
+                btnGoHelp.Location = new Point(rightX, S(30));
+                lblHelpSub.Width = Math.Max(S(220), rightX - S(32));
             };
 
-            List<Label> faqAnswerLabels = new List<Label>();
-            List<Label> faqQuestionLabels = new List<Label>();
-            int fy = 46;
-            foreach (var item in faqItems)
-            {
-                Label lq = RegisterPrimary(new Label
-                {
-                    Text = "•  " + item.Q,
-                    Font = new Font("Segoe UI Semibold", 9.3f),
-                    Location = new Point(16, fy),
-                    Size = new Size(680, 20),
-                    AutoSize = false
-                });
-                Label la = RegisterSecondary(new Label
-                {
-                    Text = item.A,
-                    Font = new Font("Segoe UI", 8.8f),
-                    Location = new Point(28, fy + 22),
-                    Size = new Size(668, 38),
-                    AutoSize = false
-                });
-                cardFaq.Controls.Add(lq);
-                cardFaq.Controls.Add(la);
-                faqQuestionLabels.Add(lq);
-                faqAnswerLabels.Add(la);
-                fy += 68;
-            }
-            cardFaq.MinimumSize = new Size(0, fy + 8);
-            cardFaq.Resize += delegate
-            {
-                int availW = Math.Max(S(260), cardFaq.ClientSize.Width - S(36));
-                int cy = S(46);
-                for (int i = 0; i < faqQuestionLabels.Count; i++)
-                {
-                    Label lq = faqQuestionLabels[i];
-                    Label la = faqAnswerLabels[i];
-                    lq.Location = new Point(S(16), cy);
-                    lq.Width = availW;
-                    Size qSz = TextRenderer.MeasureText(lq.Text, lq.Font, new Size(availW, 0), TextFormatFlags.WordBreak);
-                    lq.Height = Math.Max(S(20), qSz.Height + S(2));
-                    cy += lq.Height + S(2);
-
-                    la.Location = new Point(S(28), cy);
-                    la.Width = Math.Max(S(220), availW - S(12));
-                    Size aSz = TextRenderer.MeasureText(la.Text, la.Font, new Size(la.Width, 0), TextFormatFlags.WordBreak);
-                    la.Height = Math.Max(S(20), aSz.Height + S(4));
-                    cy += la.Height + S(10);
-                }
-                cardFaq.Height = cy + S(8);
-            };
-
-            page.Controls.Add(cardFaq);
-            page.Controls.Add(spacerFaq);
-            page.Controls.Add(cardFeedback);
-            page.Controls.Add(spacer);
-            page.Controls.Add(cardDesc);
+            body.Controls.Add(cardHelp);
+            body.Controls.Add(spacerHelp);
+            body.Controls.Add(cardFeedback);
+            body.Controls.Add(spacer);
+            body.Controls.Add(cardDesc);
+            page.Controls.Add(aboutScrollHost);
             return page;
+        }
+
+        void RefreshAboutFeedbackIcons()
+        {
+            Color acc = Theme.Current.Accent;
+            for (int i = 0; i < aboutFeedbackIcons.Count; i++)
+            {
+                PictureBox pb = aboutFeedbackIcons[i];
+                if (pb == null || pb.IsDisposed || !(pb.Tag is GlyphKind kind)) continue;
+                Image old = pb.Image;
+                pb.BackColor = Theme.Current.BgCard;
+                pb.Image = AppIcons.RenderGlyph(kind, 18, acc);
+                if (old != null) old.Dispose();
+            }
         }
     }
 }

@@ -38,43 +38,56 @@ namespace ZapretManager
             }
             catch { }
 
-            using (HttpClientHandler handler = new HttpClientHandler { UseProxy = false, AllowAutoRedirect = true })
-            using (HttpClient client = new HttpClient(handler))
+            async Task<string> SendRequestAsync(bool useProxy)
             {
-                client.Timeout = TimeSpan.FromSeconds(15);
-                client.DefaultRequestHeaders.UserAgent.ParseAdd(userAgent);
-                client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
-
-                using (HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Get, url))
+                using (HttpClientHandler handler = new HttpClientHandler { UseProxy = useProxy, AllowAutoRedirect = true })
+                using (HttpClient client = new HttpClient(handler))
                 {
-                    if (!string.IsNullOrEmpty(cachedJson) && !string.IsNullOrEmpty(cachedEtag))
-                        req.Headers.TryAddWithoutValidation("If-None-Match", cachedEtag);
+                    client.Timeout = TimeSpan.FromSeconds(15);
+                    client.DefaultRequestHeaders.UserAgent.ParseAdd(userAgent);
+                    client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
 
-                    using (HttpResponseMessage resp = await client.SendAsync(req, token).ConfigureAwait(false))
+                    using (HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Get, url))
                     {
-                        if (resp.StatusCode == HttpStatusCode.NotModified && !string.IsNullOrEmpty(cachedJson))
-                            return cachedJson;
+                        if (!string.IsNullOrEmpty(cachedJson) && !string.IsNullOrEmpty(cachedEtag))
+                            req.Headers.TryAddWithoutValidation("If-None-Match", cachedEtag);
 
-                        if ((resp.StatusCode == HttpStatusCode.Forbidden || (int)resp.StatusCode == 429) && !string.IsNullOrEmpty(cachedJson))
+                        using (HttpResponseMessage resp = await client.SendAsync(req, token).ConfigureAwait(false))
                         {
-                            Log.Write("GitHub API вернул " + (int)resp.StatusCode + " (лимит запросов) — использован локальный кэш.", LogKind.Warn);
-                            return cachedJson;
-                        }
+                            if (resp.StatusCode == HttpStatusCode.NotModified && !string.IsNullOrEmpty(cachedJson))
+                                return cachedJson;
 
-                        resp.EnsureSuccessStatusCode();
-                        string fresh = await resp.Content.ReadAsStringAsync(token).ConfigureAwait(false);
-                        try
-                        {
-                            Directory.CreateDirectory(cacheDir);
-                            File.WriteAllText(jsonPath, fresh, new UTF8Encoding(false));
-                            string newEtag = resp.Headers.ETag != null ? resp.Headers.ETag.ToString() : null;
-                            if (!string.IsNullOrEmpty(newEtag))
-                                File.WriteAllText(etagPath, newEtag, new UTF8Encoding(false));
+                            if ((resp.StatusCode == HttpStatusCode.Forbidden || (int)resp.StatusCode == 429) && !string.IsNullOrEmpty(cachedJson))
+                            {
+                                Log.Write("GitHub API вернул " + (int)resp.StatusCode + " (лимит запросов) — использован локальный кэш.", LogKind.Warn);
+                                return cachedJson;
+                            }
+
+                            resp.EnsureSuccessStatusCode();
+                            string fresh = await resp.Content.ReadAsStringAsync(token).ConfigureAwait(false);
+                            try
+                            {
+                                Directory.CreateDirectory(cacheDir);
+                                File.WriteAllText(jsonPath, fresh, new UTF8Encoding(false));
+                                string newEtag = resp.Headers.ETag != null ? resp.Headers.ETag.ToString() : null;
+                                if (!string.IsNullOrEmpty(newEtag))
+                                    File.WriteAllText(etagPath, newEtag, new UTF8Encoding(false));
+                            }
+                            catch { }
+                            return fresh;
                         }
-                        catch { }
-                        return fresh;
                     }
                 }
+            }
+
+            try
+            {
+                return await SendRequestAsync(useProxy: false).ConfigureAwait(false);
+            }
+            catch (HttpRequestException ex)
+            {
+                Log.Write("Прямой запрос к GitHub не удался (" + ex.Message + ") — повтор через системный прокси…", LogKind.Warn);
+                return await SendRequestAsync(useProxy: true).ConfigureAwait(false);
             }
         }
 
@@ -343,31 +356,44 @@ namespace ZapretManager
             string extractDir = Path.Combine(Path.GetTempPath(), "zm_ext_" + id);
 
             if (status != null) status("Скачивание " + rel.ZipFileName + "…");
-            using (HttpClientHandler handler = new HttpClientHandler { UseProxy = false, AllowAutoRedirect = true })
-            using (HttpClient client = new HttpClient(handler))
+            async Task DownloadZipAsync(bool useProxy)
             {
-                client.Timeout = TimeSpan.FromMinutes(5);
-                client.DefaultRequestHeaders.UserAgent.ParseAdd("ZapretManager/" + CurrentVersion);
-
-                using (HttpResponseMessage resp = await client.GetAsync(rel.ZipDownloadUrl, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false))
+                using (HttpClientHandler handler = new HttpClientHandler { UseProxy = useProxy, AllowAutoRedirect = true })
+                using (HttpClient client = new HttpClient(handler))
                 {
-                    resp.EnsureSuccessStatusCode();
-                    long? total = resp.Content.Headers.ContentLength;
-                    using (Stream src = await resp.Content.ReadAsStreamAsync(token).ConfigureAwait(false))
-                    using (FileStream dst = new FileStream(tempZip, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true))
+                    client.Timeout = TimeSpan.FromMinutes(5);
+                    client.DefaultRequestHeaders.UserAgent.ParseAdd("ZapretManager/" + CurrentVersion);
+
+                    using (HttpResponseMessage resp = await client.GetAsync(rel.ZipDownloadUrl, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false))
                     {
-                        byte[] buf = new byte[81920];
-                        long readTotal = 0;
-                        int n;
-                        while ((n = await src.ReadAsync(buf, 0, buf.Length, token).ConfigureAwait(false)) > 0)
+                        resp.EnsureSuccessStatusCode();
+                        long? total = resp.Content.Headers.ContentLength;
+                        using (Stream src = await resp.Content.ReadAsStreamAsync(token).ConfigureAwait(false))
+                        using (FileStream dst = new FileStream(tempZip, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true))
                         {
-                            await dst.WriteAsync(buf, 0, n, token).ConfigureAwait(false);
-                            readTotal += n;
-                            if (progress != null && total.HasValue && total.Value > 0)
-                                progress.Report((int)Math.Min(100, (readTotal * 100L) / total.Value));
+                            byte[] buf = new byte[81920];
+                            long readTotal = 0;
+                            int n;
+                            while ((n = await src.ReadAsync(buf, 0, buf.Length, token).ConfigureAwait(false)) > 0)
+                            {
+                                await dst.WriteAsync(buf, 0, n, token).ConfigureAwait(false);
+                                readTotal += n;
+                                if (progress != null && total.HasValue && total.Value > 0)
+                                    progress.Report((int)Math.Min(100, (readTotal * 100L) / total.Value));
+                            }
                         }
                     }
                 }
+            }
+
+            try
+            {
+                await DownloadZipAsync(useProxy: false).ConfigureAwait(false);
+            }
+            catch (HttpRequestException ex)
+            {
+                Log.Write("Прямое скачивание обновления не удалось (" + ex.Message + ") — повтор через системный прокси…", LogKind.Warn);
+                await DownloadZipAsync(useProxy: true).ConfigureAwait(false);
             }
 
             bool expectPortableZip = IsPortableAssetName(rel.ZipFileName);

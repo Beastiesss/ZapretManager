@@ -4,8 +4,10 @@ using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.NetworkInformation;
+using System.Net.Security;
 using System.Net.Sockets;
 using System.Net.WebSockets;
+using System.Collections.Concurrent;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -398,7 +400,8 @@ namespace ZapretManager
                 int free = 0;
                 for (int p = start; p <= end; p++)
                 {
-                    if (IsTcpPortAvailable(p, busy))
+                    bool available = busyPortsOverride != null ? !busy.Contains(p) : IsTcpPortAvailable(p, busy);
+                    if (available)
                     {
                         free++;
                         if (free >= minFreeRequired)
@@ -724,12 +727,188 @@ namespace ZapretManager
             return ProbeWebSocketIsolatedAsync("wss://gateway.discord.gg/?v=10&encoding=json", portStart, portEnd, holdMs, token);
         }
 
-        public static Task<(bool Ok, long LatencyMs, string Detail)> ProbeDiscordMediaWssIsolatedAsync(
+        static readonly ConcurrentDictionary<string, long> untrustedCaHosts = new ConcurrentDictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        static readonly HttpClient ServicePingClient = CreateServicePingClient();
+
+        static HttpClient CreateServicePingClient()
+        {
+            SocketsHttpHandler handler = new SocketsHttpHandler
+            {
+                UseProxy = false,
+                AllowAutoRedirect = true,
+                PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+                PooledConnectionIdleTimeout = TimeSpan.FromMinutes(1),
+                MaxConnectionsPerServer = 4,
+                SslOptions = new SslClientAuthenticationOptions
+                {
+                    RemoteCertificateValidationCallback = delegate(object sender, System.Security.Cryptography.X509Certificates.X509Certificate cert,
+                        System.Security.Cryptography.X509Certificates.X509Chain chain, SslPolicyErrors sslErrors)
+                    {
+                        if (sslErrors == SslPolicyErrors.None) return true;
+                        if (sslErrors == SslPolicyErrors.RemoteCertificateChainErrors && cert != null)
+                        {
+                            string host = "";
+                            if (sender is SslStream ssl && !string.IsNullOrEmpty(ssl.TargetHostName))
+                                host = ssl.TargetHostName;
+                            if (!string.IsNullOrEmpty(host))
+                                untrustedCaHosts[host] = DateTime.UtcNow.Ticks;
+                            return true;
+                        }
+                        return false;
+                    }
+                }
+            };
+            HttpClient client = new HttpClient(handler)
+            {
+                Timeout = TimeSpan.FromSeconds(5)
+            };
+            client.DefaultRequestHeaders.UserAgent.ParseAdd(
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
+            client.DefaultRequestHeaders.Accept.ParseAdd("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
+            return client;
+        }
+
+        public static async Task<(bool Ok, long LatencyMs, string TestedDomain, string Detail)> PingServiceDomainAsync(
+            IList<string> domains, CancellationToken token)
+        {
+            string domain = null;
+            if (domains != null)
+            {
+                for (int i = 0; i < domains.Count; i++)
+                {
+                    string norm = DomainListStore.NormalizeDomainToken(domains[i]);
+                    if (!string.IsNullOrEmpty(norm))
+                    {
+                        domain = norm;
+                        break;
+                    }
+                }
+            }
+            if (string.IsNullOrEmpty(domain))
+                return (false, -1, "", "Нет домена");
+
+            long ignoredTick;
+            untrustedCaHosts.TryRemove(domain, out ignoredTick);
+            untrustedCaHosts.TryRemove("www." + domain, out ignoredTick);
+
+            string url = "https://" + domain + "/";
+            using (CancellationTokenSource opCts = CancellationTokenSource.CreateLinkedTokenSource(token))
+            {
+                opCts.CancelAfter(4800);
+                System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
+                bool needGetFallback = false;
+                try
+                {
+                    using (HttpRequestMessage headReq = new HttpRequestMessage(HttpMethod.Head, url))
+                    using (HttpResponseMessage resp = await ServicePingClient.SendAsync(headReq, HttpCompletionOption.ResponseHeadersRead, opCts.Token).ConfigureAwait(false))
+                    {
+                        int code = (int)resp.StatusCode;
+                        if (code == 405 || code == 403 || code == 400)
+                        {
+                            needGetFallback = true;
+                        }
+                        else
+                        {
+                            sw.Stop();
+                            bool customCa = untrustedCaHosts.ContainsKey(domain) || untrustedCaHosts.ContainsKey("www." + domain);
+                            return ClassifyServicePingStatus(code, sw.ElapsedMilliseconds, domain, customCa);
+                        }
+                    }
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (OperationCanceledException)
+                {
+                    return (false, -1, domain, "Таймаут");
+                }
+                catch (HttpRequestException)
+                {
+                    needGetFallback = true;
+                }
+                catch (Exception ex)
+                {
+                    return (false, -1, domain, Shortest(ex));
+                }
+
+                if (needGetFallback)
+                {
+                    try
+                    {
+                        using (HttpRequestMessage getReq = new HttpRequestMessage(HttpMethod.Get, url))
+                        using (HttpResponseMessage getResp = await ServicePingClient.SendAsync(getReq, HttpCompletionOption.ResponseHeadersRead, opCts.Token).ConfigureAwait(false))
+                        {
+                            sw.Stop();
+                            bool customCa = untrustedCaHosts.ContainsKey(domain) || untrustedCaHosts.ContainsKey("www." + domain);
+                            return ClassifyServicePingStatus((int)getResp.StatusCode, sw.ElapsedMilliseconds, domain, customCa);
+                        }
+                    }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        return (false, -1, domain, "Таймаут");
+                    }
+                    catch (HttpRequestException ex)
+                    {
+                        string msg = Shortest(ex);
+                        string low = (msg ?? "").ToLowerInvariant();
+                        if (low.Contains("ssl") || low.Contains("tls") || low.Contains("reset") || low.Contains("closed") || low.Contains("eof") || low.Contains("abort"))
+                            return (false, -1, domain, "Сброс TLS / DPI");
+                        if (low.Contains("no such host") || low.Contains("неизвест") || low.Contains("name or service"))
+                            return (false, -1, domain, "Ошибка DNS");
+                        return (false, -1, domain, msg);
+                    }
+                    catch (Exception ex)
+                    {
+                        return (false, -1, domain, Shortest(ex));
+                    }
+                }
+                return (false, -1, domain, "Нет ответа");
+            }
+        }
+
+        static (bool Ok, long LatencyMs, string TestedDomain, string Detail) ClassifyServicePingStatus(int code, long ms, string domain, bool customCa)
+        {
+            if (customCa && code < 500)
+                return (true, ms, domain, "Доступен (сертификат РФ / нестанд. CA)");
+            if (code >= 200 && code < 400)
+                return (true, ms, domain, "HTTP " + code);
+            if (code == 401 || code == 403 || code == 404 || code == 405 || code == 429)
+                return (true, ms, domain, "Доступен (HTTP " + code + ")");
+            if (code >= 500)
+                return (false, ms, domain, "Ошибка сервера HTTP " + code);
+            return (true, ms, domain, "HTTP " + code);
+        }
+
+        public static bool IsEphemeralDiscordMediaHttp404(string wsUrl, string detail)
+        {
+            if (string.IsNullOrEmpty(wsUrl) || string.IsNullOrEmpty(detail)) return false;
+            if (wsUrl.IndexOf(".discord.media", StringComparison.OrdinalIgnoreCase) < 0) return false;
+            return detail.IndexOf("'404'", StringComparison.OrdinalIgnoreCase) >= 0
+                || detail.IndexOf(" 404", StringComparison.OrdinalIgnoreCase) >= 0
+                || detail.IndexOf("'403'", StringComparison.OrdinalIgnoreCase) >= 0
+                || detail.IndexOf("'400'", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        public static async Task<(bool Ok, long LatencyMs, string Detail)> ProbeDiscordMediaWssIsolatedAsync(
             int portStart, int portEnd, string mediaWssUrl, int holdMs, CancellationToken token)
         {
             if (string.IsNullOrEmpty(mediaWssUrl))
-                return ProbeDiscordWebSocketIsolatedAsync(portStart, portEnd, holdMs, token);
-            return ProbeWebSocketIsolatedAsync(mediaWssUrl, portStart, portEnd, holdMs, token);
+                return await ProbeDiscordWebSocketIsolatedAsync(portStart, portEnd, holdMs, token).ConfigureAwait(false);
+
+            var res = await ProbeWebSocketIsolatedAsync(mediaWssUrl, portStart, portEnd, holdMs, token).ConfigureAwait(false);
+            if (!res.Ok && IsEphemeralDiscordMediaHttp404(mediaWssUrl, res.Detail))
+            {
+                var gw = await ProbeDiscordWebSocketIsolatedAsync(portStart, portEnd, holdMs, token).ConfigureAwait(false);
+                if (gw.Ok)
+                    return (true, gw.LatencyMs, "Голосовой TLS OK • Gateway WS OK");
+                return gw;
+            }
+            return res;
         }
 
         public static Task<(bool Ok, int Replies, int Sent, long AvgMs, bool UsedFallbackStun, string Detail)> ProbeDiscordVoiceUdpDirectAsync(
