@@ -66,6 +66,10 @@ namespace ZapretManager.Tests
             Run("SmoothScrollEngine.OffsetScrollImmediate shifts both CurrentY and TargetY cleanly", TestSmoothScrollOffsetImmediate);
             Run("ToggleSwitch.SwitchOnlyHitbox toggles default and restricts hitbox flag", TestToggleSwitchOnlyHitboxFlag);
             Run("ProceduralCatRenderer invokes fallback cleanly and 120 Hz SmoothScrollEngine glides smoothly", TestProceduralCatRendererAndParticleStarvationGuard);
+            Run("YouTubeVideoRedirect evaluator accepts small report_mapping HTTP 200 and rejects 0B/timeout", TestYouTubeVideoProbeEvaluator);
+            Run("DomainListStore.SyncFromRawText preserves single domains from disabled presets and disabled custom entries", TestDomainListStoreSyncPreservesEntries);
+            Run("SmartWatchdog converts ISO-8601 UTC timestamps to local time without dropping fresh failures", TestWatchdogParsesUtcTimestamps);
+            Run("SelfUpdater.BuildUpdateScript handles parenthesized paths, sanitizes tag, and allows Portable to Light backup", TestSelfUpdaterScriptV261Hardening);
 
             Console.WriteLine();
             Console.WriteLine(string.Format("TOTAL: {0} passed, {1} failed", passed, failed));
@@ -411,9 +415,9 @@ namespace ZapretManager.Tests
             AssertTrue(formatted.Contains("• Voice UDP test"), "Converts dash bullet to dot bullet");
             AssertTrue(formatted.Contains("• Item 2"), "Converts asterisk bullet to dot bullet");
 
-            AssertEqual("2.6.0", SelfUpdater.CurrentVersion, "CurrentVersion matches 2.6.0");
+            AssertEqual("2.6.1", SelfUpdater.CurrentVersion, "CurrentVersion matches 2.6.1");
             AssertTrue(WhatsNewDialog.BuiltInReleaseNotes.Contains("Что нового в " + SelfUpdater.CurrentVersion), "BuiltInReleaseNotes contains heading");
-            AssertTrue(WhatsNewDialog.BuiltInReleaseNotes.Contains("120 FPS") && WhatsNewDialog.BuiltInReleaseNotes.Contains("FAQ"), "BuiltInReleaseNotes mentions 120 FPS UI and FAQ");
+            AssertTrue(WhatsNewDialog.BuiltInReleaseNotes.Contains("YouTube") && WhatsNewDialog.BuiltInReleaseNotes.Contains("FAQ"), "BuiltInReleaseNotes mentions YouTube fix and FAQ");
             string formattedBuiltIn = UpdateDropdownPopup.FormatReleaseNotes(WhatsNewDialog.BuiltInReleaseNotes);
             AssertTrue(formattedBuiltIn.Contains("• "), "BuiltInReleaseNotes formats bullets");
             AssertTrue(!formattedBuiltIn.Contains("##"), "BuiltInReleaseNotes strips ##");
@@ -1757,6 +1761,122 @@ namespace ZapretManager.Tests
                 pf.Start();
                 AssertTrue(!pf.IsFrameDeferred, "Restart clears defer immediately");
             }
+        }
+
+        static void TestYouTubeVideoProbeEvaluator()
+        {
+            string dOk;
+            AssertEqual(true, NetworkProbe.EvaluateYouTubeVideoProbeResponse(54, false, out dOk), "Small report_mapping response is OK");
+            AssertTrue(dOk.Contains("54 Б"), "Shows exact byte size for small response: " + dOk);
+
+            string dKb;
+            AssertEqual(true, NetworkProbe.EvaluateYouTubeVideoProbeResponse(65536, false, out dKb), "64KB stream is OK");
+            AssertTrue(dKb.Contains("64 КБ"), "Shows KB for large stream: " + dKb);
+
+            string dZero;
+            AssertEqual(false, NetworkProbe.EvaluateYouTubeVideoProbeResponse(0, false, out dZero), "0 bytes fails");
+            AssertTrue(dZero.Contains("0 Б"), "Zero-byte message clear: " + dZero);
+
+            string dTimeout;
+            AssertEqual(false, NetworkProbe.EvaluateYouTubeVideoProbeResponse(120, true, out dTimeout), "Timeout fails");
+            AssertTrue(dTimeout.Contains("зависло"), "Timeout message clear: " + dTimeout);
+        }
+
+        static void TestDomainListStoreSyncPreservesEntries()
+        {
+            string tmpDir = Path.Combine(Path.GetTempPath(), "zm_domain_v261_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tmpDir);
+            try
+            {
+                List<DomainListEntry> saved = new List<DomainListEntry>
+                {
+                    new DomainListEntry
+                    {
+                        Id = "builtin:gen:github",
+                        Title = "GitHub",
+                        Domains = new List<string> { "github.com", "githubusercontent.com" },
+                        Enabled = false,
+                        IsBuiltIn = true,
+                        PresetKey = "GitHub"
+                    },
+                    new DomainListEntry
+                    {
+                        Id = "custom:keepme",
+                        Title = "KeepMe",
+                        Domains = new List<string> { "keepme.example" },
+                        Enabled = false,
+                        IsBuiltIn = false
+                    }
+                };
+                List<DomainListEntry> merged = DomainListStore.BuildMergedEntries(false, saved, "github.com\r\n");
+                bool foundGithubStandalone = false;
+                bool foundCustomDisabled = false;
+                foreach (DomainListEntry e in merged)
+                {
+                    if (!e.IsBuiltIn && e.Domains.Contains("github.com") && e.Enabled)
+                        foundGithubStandalone = true;
+                    if (e.Id == "custom:keepme")
+                        foundCustomDisabled = true;
+                }
+                AssertTrue(foundGithubStandalone, "Single domain from disabled multi-domain preset is preserved as active entry");
+                AssertTrue(foundCustomDisabled, "Disabled custom entry is not silently dropped");
+            }
+            finally
+            {
+                try { if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, true); } catch { }
+            }
+        }
+
+        static void TestWatchdogParsesUtcTimestamps()
+        {
+            DateTime nowUtc = new DateTime(2026, 12, 24, 15, 0, 0, DateTimeKind.Utc);
+            DateTime nowLocal = nowUtc.ToLocalTime();
+            DateTime baseUtc = nowUtc.AddMinutes(-3);
+            string log = baseUtc.ToString("yyyy-MM-ddTHH:mm:ss.123Z") + " [RTCConnection] ICE_CHECKING => RTC_DISCONNECTED\n"
+                + baseUtc.AddSeconds(10).ToString("yyyy-MM-ddTHH:mm:ss.123Z") + " [RTCConnection] ICE failed\n"
+                + baseUtc.AddSeconds(20).ToString("yyyy-MM-ddTHH:mm:ss.123Z") + " [RTCConnection] NO_ROUTE\n"
+                + baseUtc.AddSeconds(30).ToString("yyyy-MM-ddTHH:mm:ss.123Z") + " [RTCConnection] RTC_CONNECTING => RTC_DISCONNECTED\n"
+                + baseUtc.AddSeconds(40).ToString("yyyy-MM-ddTHH:mm:ss.123Z") + " [RTCConnection] voice_connection_error\n"
+                + baseUtc.AddSeconds(50).ToString("yyyy-MM-ddTHH:mm:ss.123Z") + " [RTCControlSocket] [CLOSE] code: 4006";
+            int count = SmartWatchdog.CountRecentVoiceFailuresInLogText(log, nowLocal, TimeSpan.FromMinutes(15));
+            AssertEqual(6, count, "UTC Z log timestamps within 15m window must be counted in local time");
+
+            string staleFailLog = nowUtc.AddMinutes(-30).ToString("yyyy-MM-ddTHH:mm:ss.000Z") + " [RTCConnection] ICE failed";
+            int staleCount = SmartWatchdog.CountRecentVoiceFailuresInLogText(staleFailLog, nowLocal, TimeSpan.FromMinutes(15));
+            AssertEqual(0, staleCount, "Stale UTC Z failure outside 15m window must be ignored");
+
+            string oldUtc = nowUtc.AddHours(-3).ToString("yyyy-MM-ddTHH:mm:ssZ");
+            string epLog = oldUtc + " media server: 162.159.130.10:50001\n"
+                + nowUtc.AddMinutes(-1).ToString("yyyy-MM-ddTHH:mm:ssZ") + " media server: 162.159.130.20:50002";
+            DiscordVoiceEndpointInfo ep = SmartWatchdog.ParseDiscordVoiceEndpointFromLog(epLog, nowLocal, TimeSpan.FromMinutes(15));
+            AssertEqual("162.159.130.20", ep.VoiceIp, "Fresh UTC voice endpoint picked");
+
+            string onlyOldLog = oldUtc + " media server: 162.159.130.99:50009";
+            DiscordVoiceEndpointInfo oldEp = SmartWatchdog.ParseDiscordVoiceEndpointFromLog(onlyOldLog, nowLocal, TimeSpan.FromMinutes(15));
+            AssertTrue(!oldEp.HasVoiceUdp, "Stale UDP voice endpoint older than 15m is ignored");
+        }
+
+        static void TestSelfUpdaterScriptV261Hardening()
+        {
+            string script = SelfUpdater.BuildUpdateScript(
+                777,
+                @"C:\Program Files (x86)\ZapretManager",
+                @"C:\Temp\ext",
+                @"C:\Temp\ext_root",
+                @"C:\Program Files (x86)\Data\bak",
+                @"C:\Program Files (x86)\Data\logs",
+                @"C:\Program Files (x86)\Data\logs\update.log",
+                @"C:\Program Files (x86)\Data\marker.txt",
+                "v2.6.1\"&calc",
+                isPortable: false,
+                currentIsPortable: true);
+
+            AssertTrue(script.Contains("set \"TARGET_TAG=v2.6.1calc\""), "Sanitizes shell chars in TARGET_TAG");
+            AssertTrue(!script.Contains("if not exist \"%BAK_DIR%\\ZapretManager.dll\" goto backup_failed"),
+                "Portable->Light does not fail backup requiring old ZapretManager.dll");
+            AssertTrue(script.Contains(":rollback_failed"), "Uses goto label instead of parenthesized block with %BAK_DIR%");
+            AssertTrue(!script.Contains("if errorlevel 1 (\r\n") && !script.Contains("if errorlevel 1 (\n"),
+                "Avoids parenthesized rollback error block that breaks on ')' in paths");
         }
     }
 }

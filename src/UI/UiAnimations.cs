@@ -199,8 +199,7 @@ namespace ZapretManager
             if (UiAnim.IsWindowDragging) return;
             if (!Visible)
             {
-                if (currentState != TrayIconState.Busy && currentState != TrayIconState.Running)
-                    animTimer.Stop();
+                animTimer.Stop();
                 return;
             }
             bool dirty = false;

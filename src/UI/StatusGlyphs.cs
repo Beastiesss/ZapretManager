@@ -276,10 +276,18 @@ namespace ZapretManager
             Clear();
             if (target == null || target.IsDisposed || target.Parent == null) return;
 
-            ScrollableControl scroller = FindScrollableAncestor(target);
-            if (scroller != null)
+            SmoothScrollContainer smoothScroller = FindSmoothScrollAncestor(target);
+            if (smoothScroller != null)
             {
-                try { scroller.ScrollControlIntoView(target); } catch { }
+                try { smoothScroller.ScrollControlIntoViewSmooth(target); } catch { }
+            }
+            else
+            {
+                ScrollableControl scroller = FindScrollableAncestor(target);
+                if (scroller != null)
+                {
+                    try { scroller.ScrollControlIntoView(target); } catch { }
+                }
             }
 
             Control parent = target.Parent;
@@ -368,6 +376,18 @@ namespace ZapretManager
             };
             activeTimer.Start();
             parent.Invalidate();
+        }
+
+        static SmoothScrollContainer FindSmoothScrollAncestor(Control target)
+        {
+            Control cur = target.Parent;
+            while (cur != null)
+            {
+                if (cur is SmoothScrollContainer ssc)
+                    return ssc;
+                cur = cur.Parent;
+            }
+            return null;
         }
 
         static ScrollableControl FindScrollableAncestor(Control target)

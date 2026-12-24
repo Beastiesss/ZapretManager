@@ -420,9 +420,14 @@ namespace ZapretManager
             @"([A-Za-z]:/Users/)[^\\/\r\n""'<>|:*?]+",
             RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
+        static readonly Regex WarnWordRegex = new Regex(
+            @"\b(rst|reset|drop|dropped|dropping|timeout|warn|warning|retrans\w*)\b",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
         readonly object gate = new object();
         readonly string filePath;
         readonly WinwsPacketContextTracker tracker = new WinwsPacketContextTracker();
+        Decoder utf8Decoder = Encoding.UTF8.GetDecoder();
         long lastOffset;
         string carry = "";
 
@@ -437,18 +442,25 @@ namespace ZapretManager
             {
                 lastOffset = 0;
                 carry = "";
+                utf8Decoder = Encoding.UTF8.GetDecoder();
                 tracker.Reset();
             }
         }
 
         public List<WinwsLogEntry> ReadNewEnrichedLines(int maxLines = 24)
         {
-            List<string> raw = ReadNewLines(maxLines);
-            List<WinwsLogEntry> result = new List<WinwsLogEntry>(raw.Count);
+            List<string> raw = ReadNewLines(maxLines: 0);
+            List<WinwsLogEntry> result = new List<WinwsLogEntry>();
             lock (gate)
             {
+                int cap = Math.Max(1, maxLines);
+                int emitFrom = Math.Max(0, raw.Count - cap);
                 for (int i = 0; i < raw.Count; i++)
-                    result.Add(tracker.EnrichLine(raw[i]));
+                {
+                    WinwsLogEntry entry = tracker.EnrichLine(raw[i]);
+                    if (i >= emitFrom)
+                        result.Add(entry);
+                }
             }
             return result;
         }
@@ -470,12 +482,14 @@ namespace ZapretManager
                         {
                             lastOffset = 0;
                             carry = "";
+                            utf8Decoder = Encoding.UTF8.GetDecoder();
                         }
 
                         if (len - lastOffset > MaxTrackedFileBytes)
                         {
                             lastOffset = Math.Max(0, len - 65536);
                             carry = "";
+                            utf8Decoder = Encoding.UTF8.GetDecoder();
                         }
 
                         if (len == lastOffset) return result;
@@ -487,10 +501,12 @@ namespace ZapretManager
                         if (read <= 0) return result;
                         lastOffset += read;
 
-                        string chunk = carry + Encoding.UTF8.GetString(buf, 0, read);
+                        char[] chars = new char[utf8Decoder.GetCharCount(buf, 0, read, flush: false)];
+                        int charCount = utf8Decoder.GetChars(buf, 0, read, chars, 0, flush: false);
+                        string chunk = carry + new string(chars, 0, charCount);
                         string[] parts = chunk.Replace("\r", "").Split('\n');
                         carry = parts[parts.Length - 1];
-                        int start = Math.Max(0, parts.Length - 1 - Math.Max(1, maxLines));
+                        int start = maxLines > 0 ? Math.Max(0, parts.Length - 1 - maxLines) : 0;
                         for (int i = start; i < parts.Length - 1; i++)
                         {
                             string line = parts[i].TrimEnd();
@@ -513,8 +529,7 @@ namespace ZapretManager
                 || low.Contains("exception") || low.Contains("[err]"))
                 return LogKind.Err;
 
-            if (low.Contains("rst") || low.Contains("reset") || low.Contains("drop")
-                || low.Contains("timeout") || low.Contains("warn") || low.Contains("retrans"))
+            if (WarnWordRegex.IsMatch(line))
                 return LogKind.Warn;
 
             if (low.Contains("connected") || low.Contains("windivert initialized")

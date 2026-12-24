@@ -98,7 +98,7 @@ namespace ZapretManager
                     catch { }
 
                     if (startInTray)
-                        form.HideToTray();
+                        form.PrepareStartInTray();
                     Application.Run(form);
                     Log.Write("Процесс завершён нормально.", LogKind.Info);
                 }

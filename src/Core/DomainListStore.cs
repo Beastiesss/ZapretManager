@@ -272,8 +272,11 @@ namespace ZapretManager
                     if (!copy.Enabled && copy.Domains.Count > 0 && AllPresent(copy.Domains, txtDomains))
                         copy.Enabled = true;
 
-                    foreach (string d in copy.Domains)
-                        coveredDomains.Add(d);
+                    if (copy.Enabled)
+                    {
+                        foreach (string d in copy.Domains)
+                            coveredDomains.Add(d);
+                    }
 
                     result.Add(copy);
                 }
@@ -419,7 +422,6 @@ namespace ZapretManager
                     se.Enabled = true;
             }
             List<DomainListEntry> merged = BuildMergedEntries(isExclude, resetSaved, rawText);
-            merged.RemoveAll(e => !e.IsBuiltIn && !e.Enabled);
             SaveAndSync(isExclude, merged);
             return merged;
         }

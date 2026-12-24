@@ -229,6 +229,39 @@ namespace ZapretManager
             }
         }
 
+        void SafeUi(Action action)
+        {
+            if (action == null || IsDisposed || !IsHandleCreated) return;
+            try
+            {
+                BeginInvoke((Action)delegate
+                {
+                    if (!IsDisposed) action();
+                });
+            }
+            catch { }
+        }
+
+        void DisposeWorkCts()
+        {
+            CancellationTokenSource cts = Interlocked.Exchange(ref workCts, null);
+            if (cts != null)
+            {
+                try { cts.Cancel(); } catch { }
+                try { cts.Dispose(); } catch { }
+            }
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (e.CloseReason == CloseReason.UserClosing && (step2Busy || testRunning || finishApplying))
+            {
+                e.Cancel = true;
+                return;
+            }
+            base.OnFormClosing(e);
+        }
+
         void OnOverlayMouseClick(object sender, MouseEventArgs e)
         {
             if (e.Button != MouseButtons.Left || closing || currentStep == 6) return;
@@ -424,8 +457,8 @@ namespace ZapretManager
                     {
                         lblCyrillicMsg.Text = "В пути найдена кириллица — драйвер WinDivert и служба Windows могут работать нестабильно. Рекомендуется выбрать путь без кириллицы (пример: C:\\Program Files\\ZapretManager или C:\\ProgramData\\ZapretManager).";
                         lblCyrillicMsg.ForeColor = p.Warning;
-                        lblCyrillicMsg.Height = S(38);
-                        pnlCyrillicBox.Height = S(94);
+                        lblCyrillicMsg.Height = S(52);
+                        pnlCyrillicBox.Height = S(106);
                         btnFixAscii.Visible = true;
                     }
                     else
@@ -736,6 +769,7 @@ namespace ZapretManager
                         VersionManager.SelectVersion(v);
                     });
                     DataDirChanged = true;
+                    if (IsDisposed) return;
                     pbStep2.Style = ProgressBarStyle.Continuous;
                     SetStep2Busy(false);
                     RefreshStep2StatusUi();
@@ -774,6 +808,7 @@ namespace ZapretManager
                         VersionManager.SelectVersion(v);
                     });
                     DataDirChanged = true;
+                    if (IsDisposed) return;
                     pbStep2.Style = ProgressBarStyle.Continuous;
                     SetStep2Busy(false);
                     RefreshStep2StatusUi();
@@ -966,7 +1001,7 @@ namespace ZapretManager
                     lstStep3Conflicts.Visible = true;
                     btnStep3Unload.Visible = true;
                     btnStep3Unload.Enabled = true;
-                    btnStep3Rescan.Location = new Point(S(194), btnStep3Unload.Top);
+                    btnStep3Rescan.Location = new Point(S(206), btnStep3Unload.Top);
                 }
                 btnStep3Rescan.Enabled = true;
             });
@@ -1243,9 +1278,8 @@ namespace ZapretManager
                         nextPrefetch = OnboardingEngine.StartPrefetch(strategies[idx + 1], minFree, currentPortStart, nextPreferred);
                     }
 
-                    BeginInvoke((Action)delegate
+                    SafeUi(delegate
                     {
-                        if (IsDisposed) return;
                         int eff = fullFound > 0 ? fullFound : partialFound;
                         liveHeader.SetScanProgress(idx + 1, strategies.Count, strat, "проверка серверов…", eff);
                     });
@@ -1272,9 +1306,8 @@ namespace ZapretManager
                     if (scan.IsFullEffective) fullFound++;
                     else if (scan.IsPartialEffective) partialFound++;
 
-                    BeginInvoke((Action)delegate
+                    SafeUi(delegate
                     {
-                        if (IsDisposed) return;
                         int eff = fullFound > 0 ? fullFound : partialFound;
                         string sub = scan.IsFullEffective ? "подходит (DC + YT)" : (scan.IsPartialEffective ? "частично" : "пропущена");
                         liveHeader.SetScanProgress(idx + 1, strategies.Count, strat, sub, eff, advanceBar: true);
@@ -1302,9 +1335,8 @@ namespace ZapretManager
                 if (effective.Count == 0)
                 {
                     BeginTerminalBlock("[done] Эффективных стратегий для текущей сети не найдено.", LogKind.Warn);
-                    BeginInvoke((Action)delegate
+                    SafeUi(delegate
                     {
-                        if (IsDisposed) return;
                         testRunning = false;
                         liveHeader.SetFinishedState("Эффективных стратегий не найдено", "Проверьте VPN/антивирус или пропустите этот шаг", false, true);
                         btnLiveStop.Visible = false;
@@ -1339,9 +1371,8 @@ namespace ZapretManager
                     StrategyScanOutcome scan = effective[eIdx];
                     int curIdx = eIdx;
 
-                    BeginInvoke((Action)delegate
+                    SafeUi(delegate
                     {
-                        if (IsDisposed) return;
                         liveHeader.SetTuningProgress(curIdx + 1, effective.Count, scan.Strategy, "подбор параметров…", effective.Count, builtPresets.Count);
                     });
 
@@ -1376,9 +1407,8 @@ namespace ZapretManager
                             preset.Name, preset.ShortBadges(), preset.ParamsSummary()), LogKind.Ok);
                     }
 
-                    BeginInvoke((Action)delegate
+                    SafeUi(delegate
                     {
-                        if (IsDisposed) return;
                         if (preset != null)
                         {
                             btnLiveToPresets.Text = "Перейти к пресетам (" + builtPresets.Count + ")";
@@ -1392,21 +1422,17 @@ namespace ZapretManager
 
                 BeginTerminalBlock(string.Format("[done] Готово пресетов: {0}. Переход к выбору…", builtPresets.Count), LogKind.Ok);
                 await Task.Delay(380, token).ConfigureAwait(false);
-                BeginInvoke((Action)delegate
+                SafeUi(delegate
                 {
-                    if (!IsDisposed)
-                    {
-                        testRunning = false;
-                        ShowStep4Presets();
-                    }
+                    testRunning = false;
+                    ShowStep4Presets();
                 });
             }
             catch (OperationCanceledException)
             {
                 AppendTerminalLine("[stop] Тестирование остановлено пользователем.", LogKind.Warn);
-                BeginInvoke((Action)delegate
+                SafeUi(delegate
                 {
-                    if (IsDisposed) return;
                     testRunning = false;
                     if (builtPresets.Count > 0)
                         ShowStep4Presets();
@@ -1423,9 +1449,8 @@ namespace ZapretManager
             catch (Exception ex)
             {
                 AppendTerminalLine("[error] " + ex.Message, LogKind.Err);
-                BeginInvoke((Action)delegate
+                SafeUi(delegate
                 {
-                    if (IsDisposed) return;
                     testRunning = false;
                     liveHeader.SetFinishedState("Ошибка тестирования", ex.Message, true, false);
                     btnLiveStop.Visible = false;
@@ -1438,7 +1463,7 @@ namespace ZapretManager
             {
                 if (nextPrefetch != null) { nextPrefetch.Dispose(); nextPrefetch = null; }
                 Zapret.KillAllIsolatedTestProcesses();
-                if (workCts != null) { workCts.Dispose(); workCts = null; }
+                DisposeWorkCts();
             }
         }
 
@@ -1518,7 +1543,7 @@ namespace ZapretManager
                         string rank = idx == 0 ? "★ Лучший  •  " : ("#" + (idx + 1) + "  •  ");
                         using (Font ft = new Font("Segoe UI Semibold", 9.6f))
                             TextRenderer.DrawText(g, rank + pr.Strategy, ft,
-                                new Rectangle(S(12), S(8), Math.Max(S(80), card.Width - S(210)), S(22)),
+                                new Rectangle(S(12), S(8), Math.Max(S(80), card.Width - S(276)), S(22)),
                                 sel ? p.Accent : p.TextPrimary,
                                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
 
@@ -1587,10 +1612,9 @@ namespace ZapretManager
                 ok = PresetManager.ApplyPreset(chosen, out msg);
             }).ConfigureAwait(false);
 
-            BeginInvoke((Action)delegate
+            SafeUi(delegate
             {
                 finishApplying = false;
-                if (IsDisposed) return;
                 if (ok)
                     AppliedPreset = chosen;
                 PresetsChanged = true;
@@ -1917,12 +1941,7 @@ namespace ZapretManager
         {
             if (disposing)
             {
-                if (workCts != null)
-                {
-                    try { workCts.Cancel(); } catch { }
-                    workCts.Dispose();
-                    workCts = null;
-                }
+                DisposeWorkCts();
                 Zapret.KillAllIsolatedTestProcesses();
                 if (overlayAnimTimer != null)
                 {

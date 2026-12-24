@@ -405,7 +405,6 @@ namespace ZapretManager
                 Text = "Нажмите «Настроить тему» (шестерёнка) для частиц, палитры и фона. Пипетки задают любой цвет — фон автоматически ограничен для читаемости.",
                 Location = new Point(14, 174),
                 Size = new Size(740, 20),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 Font = new Font("Segoe UI", 8.0f),
                 AutoEllipsis = true
             });
@@ -425,6 +424,7 @@ namespace ZapretManager
                 quickThemes.Width = rowW;
                 if (customThemePresetsFlow != null) customThemePresetsFlow.Width = rowW;
                 swatchRow.Width = Math.Max(S(240), cw - S(28));
+                lblThemeHint.Width = Math.Max(S(200), cw - S(28));
             };
             cardTheme.Resize += delegate { layoutThemeCard(); };
             layoutThemeCard();
@@ -458,6 +458,7 @@ namespace ZapretManager
                 return pb;
             };
 
+            List<Label> behaviorLabels = new List<Label>();
             Func<int, string, Label> addBehaviorLabel = delegate(int rowY, string text)
             {
                 Label lbl = RegisterPrimary(new Label
@@ -465,12 +466,12 @@ namespace ZapretManager
                     Text = text,
                     Location = new Point(88, rowY + 4),
                     Size = new Size(666, 20),
-                    Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                     Font = new Font("Segoe UI", 9.0f),
                     AutoEllipsis = true,
                     Cursor = Cursors.Default,
                     BackColor = Theme.Current.BgCard
                 });
+                behaviorLabels.Add(lbl);
                 cardBehavior.Controls.Add(lbl);
                 return lbl;
             };
@@ -566,6 +567,15 @@ namespace ZapretManager
             cardBehavior.Controls.Add(chkAutoUpdate);
             cardBehavior.Controls.Add(chkProbeAuto);
             cardBehavior.Controls.Add(chkWatchdog);
+            cardBehavior.Resize += delegate
+            {
+                int w = Math.Max(S(160), cardBehavior.ClientSize.Width - S(102));
+                for (int i = 0; i < behaviorLabels.Count; i++)
+                {
+                    Label bl = behaviorLabels[i];
+                    if (bl != null && !bl.IsDisposed) bl.Width = w;
+                }
+            };
 
             Panel spacer2 = new Panel { Dock = DockStyle.Top, Height = 10 };
             Panel cardActiveDir = RegisterCard(Theme.CreateCard(14));
@@ -704,11 +714,11 @@ namespace ZapretManager
             if (btnRunOnboardingWizard is ModernButton mbWizRun) mbWizRun.LeadingGlyph = GlyphKind.Sparkles;
             btnRunOnboardingWizard.Click += delegate { ShowOnboardingOverlay(autoRun: false); };
 
-            lblWizardLastRun = RegisterSecondary(new Label { Location = new Point(14, 44), Size = new Size(740, 20), Font = new Font("Segoe UI", 8.8f), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right, AutoEllipsis = true });
-            lblWizardVersion = RegisterSecondary(new Label { Location = new Point(14, 67), Size = new Size(740, 20), Font = new Font("Segoe UI", 8.8f), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right, AutoEllipsis = true });
-            lblWizardStrategy = RegisterSecondary(new Label { Location = new Point(14, 90), Size = new Size(740, 20), Font = new Font("Segoe UI", 8.8f), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right, AutoEllipsis = true });
-            lblWizardParams = RegisterSecondary(new Label { Location = new Point(14, 113), Size = new Size(740, 20), Font = new Font("Segoe UI", 8.8f), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right, AutoEllipsis = true });
-            lblWizardPath = RegisterSecondary(new Label { Location = new Point(14, 136), Size = new Size(740, 20), Font = new Font("Segoe UI", 8.8f), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right, AutoEllipsis = true });
+            lblWizardLastRun = RegisterSecondary(new Label { Location = new Point(14, 44), Size = new Size(740, 20), Font = new Font("Segoe UI", 8.8f), AutoEllipsis = true });
+            lblWizardVersion = RegisterSecondary(new Label { Location = new Point(14, 67), Size = new Size(740, 20), Font = new Font("Segoe UI", 8.8f), AutoEllipsis = true });
+            lblWizardStrategy = RegisterSecondary(new Label { Location = new Point(14, 90), Size = new Size(740, 20), Font = new Font("Segoe UI", 8.8f), AutoEllipsis = true });
+            lblWizardParams = RegisterSecondary(new Label { Location = new Point(14, 113), Size = new Size(740, 20), Font = new Font("Segoe UI", 8.8f), AutoEllipsis = true });
+            lblWizardPath = RegisterSecondary(new Label { Location = new Point(14, 136), Size = new Size(740, 20), Font = new Font("Segoe UI", 8.8f), AutoEllipsis = true });
 
             cardWizard.Controls.Add(btnRunOnboardingWizard);
             cardWizard.Controls.Add(lblWizardLastRun);
@@ -723,6 +733,12 @@ namespace ZapretManager
                     btnRunOnboardingWizard.Size = new Size(S(180), S(30));
                     btnRunOnboardingWizard.Location = new Point(Math.Max(S(200), cardWizard.ClientSize.Width - S(14) - btnRunOnboardingWizard.Width), S(10));
                 }
+                int lw = Math.Max(S(200), cardWizard.ClientSize.Width - S(28));
+                lblWizardLastRun.Width = lw;
+                lblWizardVersion.Width = lw;
+                lblWizardStrategy.Width = lw;
+                lblWizardParams.Width = lw;
+                lblWizardPath.Width = lw;
             };
 
             RefreshSettingsActiveDirAndWizard();
@@ -943,9 +959,11 @@ namespace ZapretManager
                     return;
                 }
 
+                winwsLogTailer = new WinwsLogTailer(Zapret.WinwsLiveLogPath);
                 LoadAllUiState();
                 RefreshStatus();
                 RefreshSettingsActiveDirAndWizard();
+                RefreshCustomThemePresetsUi();
                 Notify("Активная папка обновлена: " + Zapret.ManagerDataDir.TrimEnd('\\'), ToastKind.Success);
             }
         }
@@ -1442,7 +1460,7 @@ namespace ZapretManager
             logCanvas.SelectionChanged += UpdateLogSelectBanner;
 
             winwsLogTailer = new WinwsLogTailer(Zapret.WinwsLiveLogPath);
-            winwsLogTailTimer = new System.Windows.Forms.Timer { Interval = 80 };
+            winwsLogTailTimer = new System.Windows.Forms.Timer { Interval = 250 };
             winwsLogTailTimer.Tick += delegate { PollWinwsLiveLog(); };
             winwsLogTailTimer.Start();
 
@@ -1482,18 +1500,50 @@ namespace ZapretManager
         void UpdateWinwsDebugBanner()
         {
             if (pnlLogRestartDebugBanner == null || pnlLogRestartDebugBanner.IsDisposed) return;
-            bool needBanner = Zapret.TerminalAdvancedMode && Zapret.IsWinwsRunning() && !Zapret.LastLaunchHadDebugLog;
+            bool needBanner = Zapret.TerminalAdvancedMode && cachedWinwsRunningForBanner && !Zapret.LastLaunchHadDebugLog;
             pnlLogRestartDebugBanner.Visible = needBanner;
         }
 
         void PollWinwsLiveLog()
         {
-            if (IsDisposed || !Zapret.TerminalAdvancedMode || winwsLogTailer == null) return;
-            UpdateWinwsDebugBanner();
-            List<WinwsLogEntry> entries = winwsLogTailer.ReadNewEnrichedLines(24);
-            if (entries.Count == 0) return;
-            for (int i = 0; i < entries.Count; i++)
-                AppendLog(entries[i].Text, entries[i].Kind, isAdvanced: true);
+            if (IsDisposed || !Visible || WindowState == FormWindowState.Minimized) return;
+            if (!Zapret.TerminalAdvancedMode || winwsLogTailer == null) return;
+            if (pageLog == null || !pageLog.Visible) return;
+            if (System.Threading.Interlocked.CompareExchange(ref winwsPollInFlight, 1, 0) != 0) return;
+
+            WinwsLogTailer tailer = winwsLogTailer;
+            long nowTick = Environment.TickCount64;
+            bool checkRunning = (nowTick - lastWinwsRunningCheckTick) >= 1500L;
+            if (checkRunning) lastWinwsRunningCheckTick = nowTick;
+
+            Task.Run(delegate
+            {
+                bool running = cachedWinwsRunningForBanner;
+                List<WinwsLogEntry> entries = null;
+                try
+                {
+                    if (checkRunning) running = Zapret.IsWinwsRunning();
+                    entries = tailer.ReadNewEnrichedLines(24);
+                }
+                catch { }
+                finally
+                {
+                    System.Threading.Interlocked.Exchange(ref winwsPollInFlight, 0);
+                }
+
+                if (IsDisposed) return;
+                BeginUi(delegate
+                {
+                    if (checkRunning)
+                    {
+                        cachedWinwsRunningForBanner = running;
+                        UpdateWinwsDebugBanner();
+                    }
+                    if (entries == null || entries.Count == 0) return;
+                    for (int i = 0; i < entries.Count; i++)
+                        AppendLog(entries[i].Text, entries[i].Kind, isAdvanced: true);
+                });
+            });
         }
 
         void SetLogPauseMode(bool paused)

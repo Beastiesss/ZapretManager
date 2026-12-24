@@ -119,13 +119,12 @@ namespace ZapretManager
         };
 
         public const string BuiltInReleaseNotes =
-            "## Что нового в 2.6.0\n" +
+            "## Что нового в 2.6.1\n" +
             "---\n" +
-            "- **Обновлённый интерфейс и плавная прокрутка 120 FPS.** Переработана главная панель управления, добавлена плавная прокрутка с аккуратными тонкими ползунками во всех разделах, выдвижное боковое меню с затемнением, векторные иконки на всех кнопках и выбор автозапуска в мастере настройки.\n" +
-            "- **Новые «Списки доменов» с иконками и пингом.** Популярные сервисы оформлены карточками с переключателями, быстрым поиском, подгрузкой фирменных иконок, проверкой доступности каждого сайта и плавным перетаскиванием мышкой.\n" +
-            "- **Раздел «Помощь и FAQ» с поиском и подсветкой.** Справочник частых проблем простым языком: введите свой вопрос, и программа подскажет решение с кнопками быстрого перехода и подсветкой нужной настройки.\n" +
-            "- **Умный «Терминал» и экспорт проблем.** Живой поток событий с расшифровкой сетевых сбоев, нумерацией строк, цветовым выделением ошибок, простым и расширенным режимами, а также выгрузкой выбранного фрагмента лога с пояснением в ZIP, TXT или JSON.\n" +
-            "- **Свои пресеты тем, цвет фона и плавные переходы.** Настройка цвета фона и акцента пипеткой с защитой читаемости, сохранение собственных пресетов, плавное переключение тем и цветов без мерцания, а также экспорт сборок Zapret в ZIP-архив.";
+            "- **Исправлена проверка видео YouTube и разбор логов Discord.** Автоподбор стратегий больше не бракует рабочие конфиги YouTube, а детектор сбоев правильно читает время из логов Discord и не учитывает старые записи.\n" +
+            "- **Сохранность списков доменов.** Выключенные домены и одиночные сайты из выключенных наборов больше не пропадают после сохранения.\n" +
+            "- **Стабильность, плавность и меньше нагрузки.** Исправлены зависания при загрузке иконок сайтов, закрытие мастера настройки во время работы, прокрутка колесом под курсором, переходы из FAQ к нужным настройкам, выбор пресетов в выпадающем списке и заметно снижена нагрузка на процессор в простое.\n" +
+            "- **Обновление, автозапуск и вёрстка.** Починены автозапуск в фоне при входе в Windows, обновление в папках со скобками в названии и переход между Portable/Light, возвращены статусы прогресса в шапку, исправлены смещения кнопок и масштабирование.";
 
         public static string ResolveCurrentReleaseNotes(string explicitNotes = null)
         {
@@ -1798,8 +1797,9 @@ namespace ZapretManager
                 Rectangle prev = new Rectangle(rect.X + sc(8), rect.Y + sc(8), rect.Width - sc(16), rect.Height - sc(52));
                 using (GraphicsPath pp = RoundedRect(prev, 6f * dpiScale))
                 {
-                    Region oldClip = g.Clip;
-                    g.SetClip(pp, CombineMode.Intersect);
+                    using (Region oldClip = g.Clip)
+                    {
+                        g.SetClip(pp, CombineMode.Intersect);
 
                     using (SolidBrush mbg = new SolidBrush(tp.BgMain))
                         g.FillRectangle(mbg, prev);
@@ -1927,7 +1927,8 @@ namespace ZapretManager
                         }
                     }
 
-                    g.Clip = oldClip;
+                        g.Clip = oldClip;
+                    }
                     using (Pen pBorder = new Pen(tp.Border, 1f))
                         g.DrawPath(pBorder, pp);
                 }
@@ -2274,10 +2275,12 @@ namespace ZapretManager
 
             using (GraphicsPath svPath = RoundedRect(svRect, r))
             {
-                Region prevClip = g.Clip;
-                g.SetClip(svPath, CombineMode.Intersect);
-                if (svBitmap != null) g.DrawImage(svBitmap, svRect);
-                g.Clip = prevClip;
+                using (Region prevClip = g.Clip)
+                {
+                    g.SetClip(svPath, CombineMode.Intersect);
+                    if (svBitmap != null) g.DrawImage(svBitmap, svRect);
+                    g.Clip = prevClip;
+                }
                 using (Pen bp = new Pen(p.Border, 1f))
                     g.DrawPath(bp, svPath);
             }
@@ -2295,10 +2298,12 @@ namespace ZapretManager
 
             using (GraphicsPath hPath = RoundedRect(hueRect, r))
             {
-                Region prevClip = g.Clip;
-                g.SetClip(hPath, CombineMode.Intersect);
-                if (hueBitmap != null) g.DrawImage(hueBitmap, hueRect);
-                g.Clip = prevClip;
+                using (Region prevClip = g.Clip)
+                {
+                    g.SetClip(hPath, CombineMode.Intersect);
+                    if (hueBitmap != null) g.DrawImage(hueBitmap, hueRect);
+                    g.Clip = prevClip;
+                }
                 using (Pen bp = new Pen(p.Border, 1f))
                     g.DrawPath(bp, hPath);
             }
@@ -2550,6 +2555,22 @@ namespace ZapretManager
                 listCanvas.Invalidate();
             };
             listCanvas.MouseDown += OnListMouseDown;
+            listCanvas.MouseUp += delegate
+            {
+                if (listScroll.Dragging)
+                {
+                    listScroll.EndDrag();
+                    listCanvas.Invalidate();
+                }
+            };
+            listCanvas.MouseCaptureChanged += delegate
+            {
+                if (listScroll.Dragging)
+                {
+                    listScroll.EndDrag();
+                    listCanvas.Invalidate();
+                }
+            };
             contentRoot.Controls.Add(listCanvas);
 
             footerPanel = new Panel
@@ -2632,7 +2653,8 @@ namespace ZapretManager
 
         Rectangle GetRowRect(int idx, int yStart)
         {
-            return new Rectangle(S(8), yStart + idx * rowHeight - scrollOffset, listCanvas.Width - S(16), rowHeight - S(4));
+            int rightPad = listScroll.HasScrollbar ? S(24) : S(16);
+            return new Rectangle(S(8), yStart + idx * rowHeight - scrollOffset, Math.Max(80, listCanvas.Width - rightPad), rowHeight - S(4));
         }
 
         Rectangle GetDeleteRect(Rectangle rowRect)
@@ -2643,18 +2665,29 @@ namespace ZapretManager
 
         void OnListMouseMove(object sender, MouseEventArgs e)
         {
+            float dpi = Theme.GetDpiFactor(this);
+            if (listScroll.Dragging)
+            {
+                listScroll.DragMove(e.Y, listCanvas.Height, dpi);
+                scrollOffset = (int)Math.Round(listScroll.CurrentY);
+                listCanvas.Invalidate();
+                return;
+            }
             if (items.Count == 0) return;
             int yStart = S(4);
             int found = -1;
             bool del = false;
-            for (int i = 0; i < items.Count; i++)
+            if (!listScroll.HasScrollbar || e.X < listCanvas.Width - S(14))
             {
-                Rectangle rr = GetRowRect(i, yStart);
-                if (rr.Contains(e.Location))
+                for (int i = 0; i < items.Count; i++)
                 {
-                    found = i;
-                    del = GetDeleteRect(rr).Contains(e.Location);
-                    break;
+                    Rectangle rr = GetRowRect(i, yStart);
+                    if (rr.Contains(e.Location))
+                    {
+                        found = i;
+                        del = GetDeleteRect(rr).Contains(e.Location);
+                        break;
+                    }
                 }
             }
             if (found != hoverIdx || del != hoverDelete)
@@ -2677,6 +2710,27 @@ namespace ZapretManager
         void OnListMouseDown(object sender, MouseEventArgs e)
         {
             if (e.Button != MouseButtons.Left || items.Count == 0) return;
+            if (listScroll.HasScrollbar)
+            {
+                float dpi = Theme.GetDpiFactor(this);
+                if (listScroll.HitTestScrollbarArea(e.Location, listCanvas.Width, listCanvas.Height, dpi))
+                {
+                    Rectangle thumb = listScroll.GetThumbRect(listCanvas.Width, listCanvas.Height, dpi);
+                    if (thumb.Contains(e.Location))
+                    {
+                        listScroll.BeginDrag(e.Y);
+                        listCanvas.Capture = true;
+                    }
+                    else
+                    {
+                        listScroll.JumpToTrackPoint(e.Y, listCanvas.Height, dpi);
+                        scrollOffset = (int)Math.Round(listScroll.CurrentY);
+                    }
+                    HideRowTooltip();
+                    listCanvas.Invalidate();
+                    return;
+                }
+            }
             int yStart = S(4);
             for (int i = 0; i < items.Count; i++)
             {
@@ -2768,7 +2822,6 @@ namespace ZapretManager
             for (int i = 0; i < items.Count; i++)
             {
                 Rectangle rr = GetRowRect(i, yStart);
-                if (listScroll.HasScrollbar) rr.Width = Math.Max(80, rr.Width - S(8));
                 if (rr.Bottom < 0 || rr.Top > listCanvas.Height) continue;
 
                 BypassPreset pr = items[i];

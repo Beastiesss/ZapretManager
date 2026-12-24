@@ -30,8 +30,13 @@ namespace ZapretManager
             {
                 Location = new Point(14, 118),
                 Size = new Size(760, 38),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 WrapContents = false
+            };
+            cardSvc.Resize += delegate
+            {
+                int w = Math.Max(S(200), cardSvc.ClientSize.Width - S(28));
+                lblServiceDetails.Width = w;
+                svcBtns.Width = w;
             };
 
             btnSvcInstall = RegisterButton(Theme.CreateButton("Установить службу", primary: true));
@@ -102,24 +107,23 @@ namespace ZapretManager
                 Size = new Size(740, 62),
                 BackColor = Color.Transparent,
                 WrapContents = true,
-                AutoScroll = false,
+                AutoScroll = true,
                 Visible = false
             };
             cardConf.Controls.Add(lblConflictsStatus);
             cardConf.Controls.Add(conflictsChipsPanel);
+            FlowLayoutPanel confBtns = new FlowLayoutPanel
+            {
+                Location = new Point(14, 112),
+                Size = new Size(760, 36),
+                WrapContents = false
+            };
             cardConf.Resize += delegate
             {
                 int w = Math.Max(S(200), cardConf.ClientSize.Width - S(28));
                 lblConflictsStatus.Width = w;
                 conflictsChipsPanel.Width = w;
-            };
-
-            FlowLayoutPanel confBtns = new FlowLayoutPanel
-            {
-                Location = new Point(14, 112),
-                Size = new Size(760, 36),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
-                WrapContents = false
+                confBtns.Width = w;
             };
 
             btnConflictsScan = RegisterButton(Theme.CreateButton("Проверить конфликты"));
@@ -167,7 +171,16 @@ namespace ZapretManager
             cardToolsLocal.Height = 102;
             cardToolsLocal.Controls.Add(RegisterPrimary(new Label { Text = "Инструменты", Font = new Font("Segoe UI Semibold", 10.2f), Location = new Point(14, 12), AutoSize = true }));
 
-            FlowLayoutPanel toolsFlow = new FlowLayoutPanel { Location = new Point(14, 44), Size = new Size(760, 44), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right, WrapContents = true };
+            FlowLayoutPanel toolsFlow = new FlowLayoutPanel { Location = new Point(14, 44), Size = new Size(760, 44), WrapContents = true };
+            Action layoutToolsCard = delegate
+            {
+                int w = Math.Max(S(200), cardToolsLocal.ClientSize.Width - S(28));
+                toolsFlow.Width = w;
+                int prefH = Math.Max(S(38), toolsFlow.GetPreferredSize(new Size(w, 0)).Height);
+                toolsFlow.Height = prefH;
+                cardToolsLocal.Height = toolsFlow.Top + prefH + S(12);
+            };
+            cardToolsLocal.Resize += delegate { layoutToolsCard(); };
             btnSvcDiag = RegisterButton(Theme.CreateButton("Диагностика"));
             btnSvcDiag.Width = 136;
             btnSvcDiag.Margin = new Padding(0, 0, 8, 6);
@@ -324,15 +337,18 @@ namespace ZapretManager
                 conflictsChipsPanel.SuspendLayout();
                 try
                 {
-                    foreach (Control old in conflictsChipsPanel.Controls)
+                    Control[] oldChips = new Control[conflictsChipsPanel.Controls.Count];
+                    conflictsChipsPanel.Controls.CopyTo(oldChips, 0);
+                    conflictsChipsPanel.Controls.Clear();
+                    for (int oi = 0; oi < oldChips.Length; oi++)
                     {
+                        Control old = oldChips[oi];
                         foreach (Control ch in old.Controls)
                         {
                             if (ch is PictureBox pb && pb.Image != null) { pb.Image.Dispose(); pb.Image = null; }
                         }
                         old.Dispose();
                     }
-                    conflictsChipsPanel.Controls.Clear();
 
                     if (count > 0)
                     {

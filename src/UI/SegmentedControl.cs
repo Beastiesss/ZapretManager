@@ -125,6 +125,14 @@ namespace ZapretManager
             };
         }
 
+        protected override bool IsInputKey(Keys keyData)
+        {
+            Keys key = keyData & Keys.KeyCode;
+            if (key == Keys.Left || key == Keys.Right)
+                return true;
+            return base.IsInputKey(keyData);
+        }
+
         public void BeginAnimationFrom(int fromIndex, int toIndex)
         {
             int maxIdx = Math.Max(0, items.Length - 1);

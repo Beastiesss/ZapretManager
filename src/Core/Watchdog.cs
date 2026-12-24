@@ -66,7 +66,7 @@ namespace ZapretManager
         };
 
         static readonly Regex RxLogTimestamp = new Regex(
-            @"^\[?(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:\.\d+)?\]?",
+            @"^\[?(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:\.\d+)?(Z|[+-]\d{2}:?\d{2})?\]?",
             RegexOptions.Compiled);
 
         static bool TryParseLogLineTime(string line, out DateTime ts)
@@ -75,6 +75,16 @@ namespace ZapretManager
             if (string.IsNullOrEmpty(line)) return false;
             Match m = RxLogTimestamp.Match(line);
             if (!m.Success) return false;
+            if (m.Groups[3].Success)
+            {
+                string tz = m.Groups[3].Value;
+                string iso = m.Groups[1].Value + "T" + m.Groups[2].Value + tz;
+                if (DateTimeOffset.TryParse(iso, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out DateTimeOffset dto))
+                {
+                    ts = dto.LocalDateTime;
+                    return true;
+                }
+            }
             return DateTime.TryParseExact(
                 m.Groups[1].Value + " " + m.Groups[2].Value,
                 "yyyy-MM-dd HH:mm:ss",
@@ -300,32 +310,59 @@ namespace ZapretManager
                 }
             }
 
-            MatchCollection udpMatches = RxDiscordVoiceUdp.Matches(logText);
             string fallbackIp = null;
             int fallbackPort = 0;
-
-            for (int i = udpMatches.Count - 1; i >= 0; i--)
+            bool filterUdpByAge = referenceNow.HasValue && maxMediaWssAge.HasValue;
+            List<string> candidateUdpLines = new List<string>();
+            if (filterUdpByAge)
             {
-                Match m = udpMatches[i];
-                IPAddress ip;
-                int port;
-                if (!IPAddress.TryParse(m.Groups[1].Value, out ip) || ip.AddressFamily != AddressFamily.InterNetwork)
-                    continue;
-                if (!int.TryParse(m.Groups[2].Value, out port) || port < 1024 || port > 65535)
-                    continue;
-
-                bool inDiscordRange = (port >= 19294 && port <= 19344) || (port >= 50000 && port <= 50100);
-                if (inDiscordRange)
+                DateTime cutoff = referenceNow.Value - maxMediaWssAge.Value;
+                DateTime maxFuture = referenceNow.Value.AddMinutes(5);
+                DateTime currentTime = DateTime.MinValue;
+                bool hasTime = false;
+                foreach (string rawLine in logText.Split('\n'))
                 {
-                    info.VoiceIp = ip.ToString();
-                    info.VoicePort = port;
-                    return info;
+                    string trimmed = rawLine.TrimStart();
+                    if (TryParseLogLineTime(trimmed, out DateTime parsedTs))
+                    {
+                        currentTime = parsedTs;
+                        hasTime = true;
+                    }
+                    if (!hasTime || (currentTime >= cutoff && currentTime <= maxFuture))
+                        candidateUdpLines.Add(trimmed);
                 }
+            }
+            else
+            {
+                candidateUdpLines.Add(logText);
+            }
 
-                if (fallbackIp == null)
+            for (int li = candidateUdpLines.Count - 1; li >= 0; li--)
+            {
+                MatchCollection udpMatches = RxDiscordVoiceUdp.Matches(candidateUdpLines[li]);
+                for (int i = udpMatches.Count - 1; i >= 0; i--)
                 {
-                    fallbackIp = ip.ToString();
-                    fallbackPort = port;
+                    Match m = udpMatches[i];
+                    IPAddress ip;
+                    int port;
+                    if (!IPAddress.TryParse(m.Groups[1].Value, out ip) || ip.AddressFamily != AddressFamily.InterNetwork)
+                        continue;
+                    if (!int.TryParse(m.Groups[2].Value, out port) || port < 1024 || port > 65535)
+                        continue;
+
+                    bool inDiscordRange = (port >= 19294 && port <= 19344) || (port >= 50000 && port <= 50100);
+                    if (inDiscordRange)
+                    {
+                        info.VoiceIp = ip.ToString();
+                        info.VoicePort = port;
+                        return info;
+                    }
+
+                    if (fallbackIp == null)
+                    {
+                        fallbackIp = ip.ToString();
+                        fallbackPort = port;
+                    }
                 }
             }
 
@@ -520,12 +557,15 @@ namespace ZapretManager
 
         static string ReadTail(string path, int maxBytes)
         {
-            using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
             {
-                long start = Math.Max(0, fs.Length - maxBytes);
+                long len = fs.Length;
+                long start = Math.Max(0, len - maxBytes);
+                int toRead = (int)Math.Max(0, len - start);
+                if (toRead <= 0) return "";
                 fs.Seek(start, SeekOrigin.Begin);
-                byte[] buf = new byte[fs.Length - start];
-                int read = fs.Read(buf, 0, buf.Length);
+                byte[] buf = new byte[toRead];
+                int read = fs.Read(buf, 0, toRead);
                 return Encoding.UTF8.GetString(buf, 0, read);
             }
         }

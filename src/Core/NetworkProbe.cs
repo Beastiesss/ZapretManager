@@ -247,18 +247,8 @@ namespace ZapretManager
 
                         sw.Stop();
                         item.HttpMs = sw.ElapsedMilliseconds;
-                        if (totalRead >= 32768)
-                        {
-                            item.HttpOk = true;
-                            item.Detail = string.Format("Видео OK ({0} КБ)", totalRead / 1024);
-                        }
-                        else
-                        {
-                            item.HttpOk = false;
-                            item.Detail = timedOutDuringRead
-                                ? string.Format("Видео зависло ({0} КБ)", totalRead / 1024)
-                                : string.Format("Видео оборвалось ({0} КБ)", totalRead / 1024);
-                        }
+                        item.HttpOk = EvaluateYouTubeVideoProbeResponse(totalRead, timedOutDuringRead, out string ytDetail);
+                        item.Detail = ytDetail;
                         return item;
                     }
 
@@ -1102,6 +1092,26 @@ namespace ZapretManager
             Exception e = ex;
             while (e.InnerException != null) e = e.InnerException;
             return e.Message;
+        }
+
+        public static bool EvaluateYouTubeVideoProbeResponse(int totalRead, bool timedOutDuringRead, out string detail)
+        {
+            if (!timedOutDuringRead && totalRead > 0)
+            {
+                detail = totalRead >= 1024
+                    ? string.Format("Видео OK ({0} КБ)", totalRead / 1024)
+                    : string.Format("Видео CDN OK ({0} Б)", totalRead);
+                return true;
+            }
+            if (timedOutDuringRead)
+            {
+                detail = totalRead >= 1024
+                    ? string.Format("Видео зависло ({0} КБ)", totalRead / 1024)
+                    : string.Format("Видео зависло ({0} Б)", totalRead);
+                return false;
+            }
+            detail = "Видео оборвалось (0 Б)";
+            return false;
         }
 
         public static async Task<List<ProbeResult>> RunAsync(

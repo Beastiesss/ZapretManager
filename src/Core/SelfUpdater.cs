@@ -8,6 +8,7 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -87,6 +88,11 @@ namespace ZapretManager
             catch (HttpRequestException ex)
             {
                 Log.Write("Прямой запрос к GitHub не удался (" + ex.Message + ") — повтор через системный прокси…", LogKind.Warn);
+                return await SendRequestAsync(useProxy: true).ConfigureAwait(false);
+            }
+            catch (TaskCanceledException) when (!token.IsCancellationRequested)
+            {
+                Log.Write("Прямой запрос к GitHub завершился по таймауту — повтор через системный прокси…", LogKind.Warn);
                 return await SendRequestAsync(useProxy: true).ConfigureAwait(false);
             }
         }
@@ -395,6 +401,11 @@ namespace ZapretManager
                 Log.Write("Прямое скачивание обновления не удалось (" + ex.Message + ") — повтор через системный прокси…", LogKind.Warn);
                 await DownloadZipAsync(useProxy: true).ConfigureAwait(false);
             }
+            catch (TaskCanceledException)
+            {
+                Log.Write("Прямое скачивание обновления завершилось по таймауту — повтор через системный прокси…", LogKind.Warn);
+                await DownloadZipAsync(useProxy: true).ConfigureAwait(false);
+            }
 
             bool expectPortableZip = IsPortableAssetName(rel.ZipFileName);
             try
@@ -420,6 +431,7 @@ namespace ZapretManager
             bool extractedHasDll = exeDir != null && File.Exists(Path.Combine(exeDir, "ZapretManager.dll"));
             if (exeDir == null || (!expectPortableZip && !extractedHasDll))
             {
+                try { if (Directory.Exists(extractDir)) Directory.Delete(extractDir, true); } catch { }
                 throw new InvalidOperationException(expectPortableZip
                     ? "В скачанном архиве не найден ZapretManager.exe."
                     : "В скачанном архиве не найдены ZapretManager.exe и ZapretManager.dll.");
@@ -427,6 +439,7 @@ namespace ZapretManager
             bool scriptPortableMode = expectPortableZip || !extractedHasDll;
 
             string appDir = Zapret.AppBaseDir.TrimEnd('\\');
+            bool currentIsPortable = IsPortableInstallationDir(appDir);
             string backupDir = Path.Combine(UpdateBackupRoot, id);
             string logsDir = Zapret.LogsDir.TrimEnd('\\');
             string updateLogPath = Path.Combine(logsDir, "update.log");
@@ -444,7 +457,8 @@ namespace ZapretManager
                 updateLogPath,
                 markerPath,
                 rel.TagName ?? "",
-                isPortable: scriptPortableMode);
+                isPortable: scriptPortableMode,
+                currentIsPortable: currentIsPortable);
             File.WriteAllText(scriptPath, scriptText, new UTF8Encoding(false));
             Log.Write("Обновление Zapret Manager " + rel.TagName + " подготовлено (лог: update.log), перезапуск…", LogKind.Ok);
 
@@ -478,7 +492,8 @@ namespace ZapretManager
             string updateLogPath,
             string markerPath,
             string targetTag,
-            bool isPortable = false)
+            bool isPortable = false,
+            bool? currentIsPortable = null)
         {
             string app = (appDir ?? "").TrimEnd('\\');
             string src = (exeDir ?? "").TrimEnd('\\');
@@ -487,10 +502,16 @@ namespace ZapretManager
             string logs = (logsDir ?? "").TrimEnd('\\');
             string logFile = updateLogPath ?? "";
             string marker = markerPath ?? "";
-            string tag = string.IsNullOrWhiteSpace(targetTag) ? "unknown" : targetTag.Trim();
+            string rawTag = string.IsNullOrWhiteSpace(targetTag) ? "unknown" : targetTag.Trim();
+            string tag = Regex.Replace(rawTag, @"[^A-Za-z0-9.\-_+]", "");
+            if (string.IsNullOrEmpty(tag)) tag = "unknown";
+            bool backupRequiresDll = !(currentIsPortable ?? isPortable);
             string coreFiles = isPortable
                 ? "ZapretManager.exe"
                 : "ZapretManager.exe ZapretManager.dll ZapretManager.deps.json ZapretManager.runtimeconfig.json";
+            string backupFiles = backupRequiresDll
+                ? "ZapretManager.exe ZapretManager.dll ZapretManager.deps.json ZapretManager.runtimeconfig.json"
+                : "ZapretManager.exe";
 
             StringBuilder sb = new StringBuilder();
             sb.AppendLine("@echo off");
@@ -517,9 +538,9 @@ namespace ZapretManager
             sb.AppendLine("goto waitloop");
             sb.AppendLine(":waitdone");
             sb.AppendLine("timeout /t 1 /nobreak >nul");
-            sb.AppendLine(">>\"%LOG_FILE%\" echo [%DATE% %TIME%] [BACKUP] Copying files to %BAK_DIR%");
+            sb.AppendLine(">>\"%LOG_FILE%\" echo [%DATE% %TIME%] [BACKUP] Copying files to \"%BAK_DIR%\"");
             sb.AppendLine("mkdir \"%BAK_DIR%\" >nul 2>nul");
-            sb.AppendLine("for %%F in (" + coreFiles + ") do (");
+            sb.AppendLine("for %%F in (" + backupFiles + ") do (");
             sb.AppendLine("  if exist \"%APP_DIR%\\%%F\" (");
             sb.AppendLine("    copy /Y \"%APP_DIR%\\%%F\" \"%BAK_DIR%\\%%F\" >nul");
             sb.AppendLine("    if errorlevel 1 goto backup_failed");
@@ -527,10 +548,10 @@ namespace ZapretManager
             sb.AppendLine("  )");
             sb.AppendLine(")");
             sb.AppendLine("if not exist \"%BAK_DIR%\\ZapretManager.exe\" goto backup_failed");
-            if (!isPortable)
+            if (backupRequiresDll)
                 sb.AppendLine("if not exist \"%BAK_DIR%\\ZapretManager.dll\" goto backup_failed");
             sb.AppendLine(">>\"%LOG_FILE%\" echo [%DATE% %TIME%] [BACKUP_OK] All core files backed up");
-            sb.AppendLine(">>\"%LOG_FILE%\" echo [%DATE% %TIME%] [COPY] Deploying new files from %SRC_DIR%");
+            sb.AppendLine(">>\"%LOG_FILE%\" echo [%DATE% %TIME%] [COPY] Deploying new files from \"%SRC_DIR%\"");
             sb.AppendLine("xcopy /E /Y /Q \"%SRC_DIR%\\*\" \"%APP_DIR%\\\" >nul");
             sb.AppendLine("if errorlevel 1 goto rollback");
             sb.AppendLine(">>\"%LOG_FILE%\" echo [%DATE% %TIME%] [VERIFY] Checking all required runtime files");
@@ -555,15 +576,15 @@ namespace ZapretManager
             sb.AppendLine(":launch_failed");
             sb.AppendLine(">>\"%LOG_FILE%\" echo [%DATE% %TIME%] [LAUNCH_FAIL] New process exited early, rolling back");
             sb.AppendLine(":rollback");
-            sb.AppendLine(">>\"%LOG_FILE%\" echo [%DATE% %TIME%] [ROLLBACK] Restoring backup from %BAK_DIR%");
+            sb.AppendLine(">>\"%LOG_FILE%\" echo [%DATE% %TIME%] [ROLLBACK] Restoring backup from \"%BAK_DIR%\"");
             sb.AppendLine("xcopy /E /Y /Q \"%BAK_DIR%\\*\" \"%APP_DIR%\\\" >nul");
-            sb.AppendLine("if errorlevel 1 (");
-            sb.AppendLine("  >>\"%LOG_FILE%\" echo [%DATE% %TIME%] [ROLLBACK_ERR] Backup restore failed, keeping %BAK_DIR%");
-            sb.AppendLine("  goto finish_restore");
-            sb.AppendLine(")");
+            sb.AppendLine("if errorlevel 1 goto rollback_failed");
             sb.AppendLine(">>\"%LOG_FILE%\" echo [%DATE% %TIME%] [ROLLBACK_DONE] Previous version restored");
             sb.AppendLine("rmdir /S /Q \"%BAK_DIR%\" >nul 2>nul");
             sb.AppendLine("if exist \"%MARKER_FILE%\" del \"%MARKER_FILE%\" >nul 2>nul");
+            sb.AppendLine("goto finish_restore");
+            sb.AppendLine(":rollback_failed");
+            sb.AppendLine(">>\"%LOG_FILE%\" echo [%DATE% %TIME%] [ROLLBACK_ERR] Backup restore failed, keeping \"%BAK_DIR%\"");
             sb.AppendLine("goto finish_restore");
             sb.AppendLine(":backup_failed");
             sb.AppendLine(">>\"%LOG_FILE%\" echo [%DATE% %TIME%] [BACKUP_FAIL] Backup incomplete, aborting update");

@@ -1836,6 +1836,7 @@ namespace ZapretManager
         void StartParameterTuning()
         {
             if (busy || compareCts != null) return;
+            CancelWatchdogRecovery();
             if (!Zapret.HasActiveVersion)
             {
                 Warn("Сначала добавьте или скачайте версию Zapret на вкладке «Версии Zapret».");

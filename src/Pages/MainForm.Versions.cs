@@ -625,7 +625,6 @@ namespace ZapretManager
             {
                 Location = new Point(14, 66),
                 Size = new Size(760, 40),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 WrapContents = false
             };
 
@@ -667,11 +666,19 @@ namespace ZapretManager
                 Text = "Кнопка «Обновить с GitHub» скачивает официальный релиз сборки Flowseal напрямую с GitHub.",
                 Location = new Point(14, 112),
                 Size = new Size(740, 22),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                AutoEllipsis = true,
                 Font = new Font("Segoe UI", 8.5f)
             });
             topCard.Controls.Add(pbUpdate);
             topCard.Controls.Add(lblUpdateStatus);
+            topCard.Resize += delegate
+            {
+                int w = Math.Max(S(200), topCard.ClientSize.Width - S(28));
+                btnRow.Width = w;
+                int leftX = pbUpdate.Visible ? S(264) : S(14);
+                lblUpdateStatus.Location = new Point(leftX, S(112));
+                lblUpdateStatus.Width = Math.Max(S(120), topCard.ClientSize.Width - leftX - S(14));
+            };
 
             Panel spacerVer = new Panel { Dock = DockStyle.Top, Height = 12, BackColor = Color.Transparent };
             Panel bottomCard = RegisterCard(Theme.CreateCard(14));
@@ -747,6 +754,11 @@ namespace ZapretManager
         void ActivateVersion(ZapretVersionInfo v)
         {
             if (v == null) { Warn("Выберите версию в списке."); return; }
+            if (busy || compareCts != null || updateCts != null)
+            {
+                Warn("Дождитесь завершения текущей операции или тестирования перед сменой версии.");
+                return;
+            }
             try
             {
                 VersionManager.SelectVersion(v);
@@ -761,9 +773,19 @@ namespace ZapretManager
         void DeleteVersion(ZapretVersionInfo v)
         {
             if (v == null) { Warn("Выберите версию для удаления."); return; }
+            if (busy || compareCts != null || updateCts != null)
+            {
+                Warn("Дождитесь завершения текущей операции перед удалением версии.");
+                return;
+            }
             if (v.IsLocalAdjacent)
             {
                 Warn("Локальную папку рядом с ZapretManager.exe нельзя удалить из программы.");
+                return;
+            }
+            if (v.IsActive && Zapret.IsWinwsRunning())
+            {
+                Warn("Нельзя удалить активную версию, пока запущен обход. Сначала остановите обход.");
                 return;
             }
             if (!Confirm("Удалить версию «" + v.DisplayName + "»?\n" + v.Path)) return;
@@ -771,11 +793,21 @@ namespace ZapretManager
             {
                 LoadAllUiState();
                 RefreshStatus();
+                Notify("Версия удалена: " + v.DisplayName, ToastKind.Info);
+            }
+            else
+            {
+                Warn("Не удалось удалить папку версии — возможно, файлы заняты другим процессом.");
             }
         }
 
         void AddVersionFromArchive()
         {
+            if (busy || compareCts != null || updateCts != null)
+            {
+                Warn("Дождитесь завершения текущей операции перед импортом версии.");
+                return;
+            }
             using (OpenFileDialog d = new OpenFileDialog
             {
                 Title = "Выберите скачанный архив zapret-discord-youtube",
@@ -784,15 +816,17 @@ namespace ZapretManager
             {
                 if (d.ShowDialog(this) != DialogResult.OK) return;
                 string file = d.FileName;
+                btnVerAddArchive.Enabled = false;
+                btnVerAddFolder.Enabled = false;
                 lblUpdateStatus.Text = "Импорт архива…";
                 Task.Run(delegate
                 {
                     try
                     {
                         ZapretVersionInfo v = VersionManager.ImportFromArchive(file, s => BeginUi(() => lblUpdateStatus.Text = s));
-                        VersionManager.SelectVersion(v);
                         BeginUi(delegate
                         {
+                            VersionManager.SelectVersion(v);
                             lblUpdateStatus.Text = "Добавлена и активирована версия: " + v.DisplayName;
                             LoadAllUiState();
                             RefreshStrategies();
@@ -807,27 +841,42 @@ namespace ZapretManager
                             Warn("Не удалось добавить версию:\n\n" + ex.Message);
                         });
                     }
+                    finally
+                    {
+                        BeginUi(delegate
+                        {
+                            if (btnVerAddArchive != null && !btnVerAddArchive.IsDisposed) btnVerAddArchive.Enabled = true;
+                            if (btnVerAddFolder != null && !btnVerAddFolder.IsDisposed) btnVerAddFolder.Enabled = true;
+                        });
+                    }
                 });
             }
         }
 
         void AddVersionFromFolder()
         {
+            if (busy || compareCts != null || updateCts != null)
+            {
+                Warn("Дождитесь завершения текущей операции перед добавлением папки.");
+                return;
+            }
             using (FolderBrowserDialog d = new FolderBrowserDialog
             {
                 Description = "Выберите распакованную папку zapret-discord-youtube"
             })
             {
-                if (d.ShowDialog(this) != DialogResult.OK) return;
+                if (d.ShowDialog(this) != DialogResult.OK || string.IsNullOrWhiteSpace(d.SelectedPath)) return;
                 string dir = d.SelectedPath;
+                btnVerAddArchive.Enabled = false;
+                btnVerAddFolder.Enabled = false;
                 Task.Run(delegate
                 {
                     try
                     {
                         ZapretVersionInfo v = VersionManager.ImportFromFolder(dir, copyToManaged: true);
-                        VersionManager.SelectVersion(v);
                         BeginUi(delegate
                         {
+                            VersionManager.SelectVersion(v);
                             lblUpdateStatus.Text = "Добавлена и активирована версия: " + v.DisplayName;
                             LoadAllUiState();
                             RefreshStrategies();
@@ -837,6 +886,14 @@ namespace ZapretManager
                     catch (Exception ex)
                     {
                         BeginUi(delegate { Warn("Не удалось добавить папку:\n\n" + ex.Message); });
+                    }
+                    finally
+                    {
+                        BeginUi(delegate
+                        {
+                            if (btnVerAddArchive != null && !btnVerAddArchive.IsDisposed) btnVerAddArchive.Enabled = true;
+                            if (btnVerAddFolder != null && !btnVerAddFolder.IsDisposed) btnVerAddFolder.Enabled = true;
+                        });
                     }
                 });
             }
@@ -851,7 +908,9 @@ namespace ZapretManager
             btnVerAutoUpdate.Enabled = false;
             pbUpdate.Value = 0;
             pbUpdate.Visible = true;
-            lblUpdateStatus.Location = new Point(264, 112);
+            lblUpdateStatus.Location = new Point(S(264), S(112));
+            if (lblUpdateStatus.Parent != null)
+                lblUpdateStatus.Width = Math.Max(S(120), lblUpdateStatus.Parent.ClientSize.Width - S(278));
             lblUpdateStatus.Text = "Проверка последнего релиза Flowseal на GitHub…";
 
             Progress<int> prog = new Progress<int>(pct =>
@@ -868,10 +927,16 @@ namespace ZapretManager
                     if (!newer && Zapret.HasActiveVersion)
                     {
                         bool reinstall = false;
-                        Invoke((Action)delegate
+                        if (IsDisposed || !IsHandleCreated) return;
+                        try
                         {
-                            reinstall = Confirm("У вас уже установлена актуальная версия (" + Zapret.LocalVersion + ").\nВсё равно скачать и переустановить " + rel.TagName + "?");
-                        });
+                            Invoke((Action)delegate
+                            {
+                                if (IsDisposed) return;
+                                reinstall = Confirm("У вас уже установлена актуальная версия (" + Zapret.LocalVersion + ").\nВсё равно скачать и переустановить " + rel.TagName + "?");
+                            });
+                        }
+                        catch { return; }
                         if (!reinstall)
                         {
                             BeginUi(() => lblUpdateStatus.Text = "Установлена актуальная версия: " + Zapret.LocalVersion);
@@ -898,7 +963,7 @@ namespace ZapretManager
                     BeginUi(delegate
                     {
                         lblUpdateStatus.Text = "Ошибка автообновления: " + ex.Message;
-                        Warn("Не удалось выполнить автообновление:\n\n" + ex.Message + "\n\nВы можете скачать .zip вручную по ссылке Flowseal выше и нажать «Добавить версию».");
+                        Warn("Не удалось выполнить автообновление:\n\n" + ex.Message + "\n\nВы можете скачать .zip вручную по ссылке Flowseal выше и нажать «Импортировать версию».");
                     });
                 }
                 finally
@@ -908,7 +973,9 @@ namespace ZapretManager
                         if (updateCts != null) { updateCts.Dispose(); updateCts = null; }
                         btnVerAutoUpdate.Enabled = true;
                         pbUpdate.Visible = false;
-                        lblUpdateStatus.Location = new Point(14, 112);
+                        lblUpdateStatus.Location = new Point(S(14), S(112));
+                        if (lblUpdateStatus.Parent != null)
+                            lblUpdateStatus.Width = Math.Max(S(120), lblUpdateStatus.Parent.ClientSize.Width - S(28));
                     });
                 }
             });
@@ -941,9 +1008,9 @@ namespace ZapretManager
 
                 Task.Run(delegate
                 {
+                    string tmp = destFile + ".tmp";
                     try
                     {
-                        string tmp = destFile + ".tmp";
                         if (File.Exists(tmp)) File.Delete(tmp);
                         ZipFile.CreateFromDirectory(v.Path, tmp, CompressionLevel.Optimal, includeBaseDirectory: false);
                         if (File.Exists(destFile)) File.Delete(destFile);
@@ -958,6 +1025,7 @@ namespace ZapretManager
                     }
                     catch (Exception ex)
                     {
+                        try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
                         BeginUi(delegate
                         {
                             if (lblUpdateStatus != null && !lblUpdateStatus.IsDisposed)

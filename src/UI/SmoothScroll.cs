@@ -119,14 +119,25 @@ namespace ZapretManager
 
         static void PumpLoop()
         {
-            const double FramePeriodMs = 1000.0 / 120.0;
             double nextWakeMs = clock.Elapsed.TotalMilliseconds;
 
             while (true)
             {
                 Subscriber[] snapshot;
+                double minPeriodMs = 1000.0 / 60.0;
                 lock (gate)
                 {
+                    for (int i = subscribers.Count - 1; i >= 0; i--)
+                    {
+                        Subscriber s = subscribers[i];
+                        if (s.Removed || s.Target == null || s.Target.IsDisposed)
+                        {
+                            s.Removed = true;
+                            subscribers.RemoveAt(i);
+                            ScrollTimerPrecision.Release();
+                        }
+                    }
+
                     if (subscribers.Count == 0)
                     {
                         wakeEvent.Reset();
@@ -135,6 +146,13 @@ namespace ZapretManager
                     else
                     {
                         snapshot = subscribers.ToArray();
+                        double fastest = 100.0;
+                        for (int i = 0; i < snapshot.Length; i++)
+                        {
+                            if (snapshot[i].IntervalMs < fastest)
+                                fastest = snapshot[i].IntervalMs;
+                        }
+                        minPeriodMs = Math.Max(1000.0 / 120.0, fastest);
                     }
                 }
 
@@ -183,20 +201,17 @@ namespace ZapretManager
                     }
                 }
 
-                nextWakeMs += FramePeriodMs;
+                nextWakeMs += minPeriodMs;
                 double afterMs = clock.Elapsed.TotalMilliseconds;
-                if (nextWakeMs < afterMs - FramePeriodMs)
-                    nextWakeMs = afterMs + FramePeriodMs;
+                if (nextWakeMs < afterMs - minPeriodMs)
+                    nextWakeMs = afterMs + minPeriodMs;
 
                 double remainMs = nextWakeMs - afterMs;
-                if (remainMs > 2.0)
-                {
-                    Thread.Sleep((int)Math.Floor(remainMs - 1.5));
-                }
-                while (clock.Elapsed.TotalMilliseconds < nextWakeMs)
-                {
-                    Thread.SpinWait(24);
-                }
+                int sleepMs = (int)Math.Floor(remainMs);
+                if (sleepMs >= 1)
+                    Thread.Sleep(sleepMs);
+                else
+                    Thread.Yield();
             }
         }
     }
@@ -607,7 +622,7 @@ namespace ZapretManager
 
             viewport.Resize += delegate { RefreshScrollBounds(); };
             HandleCreated += delegate { AttachFilter(); RefreshScrollBounds(); };
-            HandleDestroyed += delegate { DetachFilter(); };
+            HandleDestroyed += delegate { DetachFilter(); StopPump(); };
             VisibleChanged += delegate { if (Visible) RefreshScrollBounds(); };
         }
 
@@ -745,6 +760,33 @@ namespace ZapretManager
                 StopPump();
         }
 
+        [DllImport("user32.dll")]
+        static extern IntPtr WindowFromPoint(Point pt);
+
+        public void ScrollControlIntoViewSmooth(Control target)
+        {
+            if (IsDisposed || !IsHandleCreated || target == null || target.IsDisposed) return;
+            RefreshScrollBounds();
+            if (!engine.HasScrollbar) return;
+
+            Point topLeft = content.PointToClient(target.PointToScreen(Point.Empty));
+            int pad = Theme.Scale(this, 24);
+            int targetTop = topLeft.Y;
+            int targetBottom = targetTop + target.Height;
+            int viewH = viewport.ClientSize.Height;
+            float cur = engine.CurrentY;
+
+            if (targetTop - pad >= cur && targetBottom + pad <= cur + viewH)
+                return;
+
+            float desired = targetTop - pad;
+            if (target.Height + pad * 2 <= viewH && targetBottom + pad > cur + viewH && targetTop >= cur)
+                desired = targetBottom + pad - viewH;
+
+            engine.ScrollTo(desired, immediate: false);
+            EnsureAnim();
+        }
+
         public bool PreFilterMessage(ref Message m)
         {
             if (m.Msg != WM_MOUSEWHEEL || IsDisposed || !Visible || !IsHandleCreated || !engine.HasScrollbar)
@@ -760,13 +802,12 @@ namespace ZapretManager
             Form top = FindForm();
             if (top != null && Form.ActiveForm != top) return false;
 
-            Control target = Control.FromHandle(m.HWnd);
-            if (target == null) return false;
-
-            if (target != this && !ContainsDescendant(this, target))
+            IntPtr hwndUnder = WindowFromPoint(screenPt);
+            Control hovered = hwndUnder != IntPtr.Zero ? Control.FromHandle(hwndUnder) : null;
+            if (hovered == null || (hovered != this && !ContainsDescendant(this, hovered)))
                 return false;
 
-            Control cur = target;
+            Control cur = hovered;
             while (cur != null && cur != this)
             {
                 if (cur is ComboBox cb && cb.DroppedDown) return false;
@@ -902,7 +943,7 @@ namespace ZapretManager
             Controls.Add(scrollStrip);
 
             HandleCreated += delegate { AttachFilter(); UpdateInnerLayout(); SyncFromNative(); };
-            HandleDestroyed += delegate { DetachFilter(); };
+            HandleDestroyed += delegate { DetachFilter(); StopPump(); };
         }
 
         void AttachFilter()
@@ -935,6 +976,7 @@ namespace ZapretManager
             int padR = Theme.Scale(this, 2);
             Padding = drawBorder ? new Padding(pad, pad, padR, pad) : new Padding(Theme.Scale(this, 8), Theme.Scale(this, 6), 0, Theme.Scale(this, 6));
 
+            scrollStrip.Width = Theme.Scale(this, 12);
             int sbW = SystemInformation.VerticalScrollBarWidth;
             int w = Math.Max(40, clipPanel.ClientSize.Width + sbW + 2);
             int h = Math.Max(20, clipPanel.ClientSize.Height);
@@ -962,8 +1004,9 @@ namespace ZapretManager
                 POINT pt = new POINT();
                 SendMessage(textBox.Handle, EM_GETSCROLLPOS, IntPtr.Zero, ref pt);
                 int maxPx = Math.Max(0, range - page);
-                engine.SetBounds(range, page, clampImmediate: true);
-                if (pumpToken == null && !engine.Dragging)
+                bool canClampImmediate = pumpToken == null && !engine.Dragging;
+                engine.SetBounds(range, page, clampImmediate: canClampImmediate);
+                if (canClampImmediate)
                     engine.ScrollTo(Math.Max(0, Math.Min(maxPx, pt.Y)), immediate: true);
             }
             else
@@ -971,8 +1014,9 @@ namespace ZapretManager
                 int contentPx = range * lastLineHeightPx;
                 int viewPx = page * lastLineHeightPx;
                 int firstLine = (int)SendMessage(textBox.Handle, EM_GETFIRSTVISIBLELINE, IntPtr.Zero, IntPtr.Zero);
-                engine.SetBounds(contentPx, viewPx, clampImmediate: true);
-                if (pumpToken == null && !engine.Dragging)
+                bool canClampImmediate = pumpToken == null && !engine.Dragging;
+                engine.SetBounds(contentPx, viewPx, clampImmediate: canClampImmediate);
+                if (canClampImmediate)
                     engine.ScrollTo(Math.Max(0, firstLine * lastLineHeightPx), immediate: true);
             }
             scrollStrip.Invalidate();
@@ -1039,11 +1083,27 @@ namespace ZapretManager
                 StopPump();
         }
 
+        [DllImport("user32.dll")]
+        static extern IntPtr WindowFromPoint(Point pt);
+
         public bool PreFilterMessage(ref Message m)
         {
             if (m.Msg != WM_MOUSEWHEEL || IsDisposed || !Visible || !IsHandleCreated)
                 return false;
-            if (m.HWnd != textBox.Handle && m.HWnd != clipPanel.Handle && m.HWnd != Handle)
+
+            Point screenPt = new Point(
+                (int)(short)(m.LParam.ToInt64() & 0xFFFF),
+                (int)(short)((m.LParam.ToInt64() >> 16) & 0xFFFF));
+            if (!RectangleToScreen(ClientRectangle).Contains(screenPt))
+                return false;
+
+            Form top = FindForm();
+            if (top != null && Form.ActiveForm != top)
+                return false;
+
+            IntPtr hwndUnder = WindowFromPoint(screenPt);
+            Control hovered = hwndUnder != IntPtr.Zero ? Control.FromHandle(hwndUnder) : null;
+            if (hovered == null || (hovered != this && hovered != textBox && hovered != clipPanel && hovered != scrollStrip))
                 return false;
 
             SyncFromNative();
@@ -1396,6 +1456,14 @@ namespace ZapretManager
                 EnsureAnim();
             }
             base.OnMouseWheel(e);
+        }
+
+        protected override bool IsInputKey(Keys keyData)
+        {
+            Keys key = keyData & Keys.KeyCode;
+            if (key == Keys.Up || key == Keys.Down || key == Keys.PageUp || key == Keys.PageDown || key == Keys.Home || key == Keys.End)
+                return true;
+            return base.IsInputKey(keyData);
         }
 
         protected override void OnKeyDown(KeyEventArgs e)

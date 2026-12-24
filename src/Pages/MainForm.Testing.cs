@@ -1175,7 +1175,7 @@ namespace ZapretManager
             hasPingSnapshot = true;
             lastDiscordOk = dcOk || okDiscord > 0;
             lastDiscordMs = dcMs;
-            lastYouTubeOk = ytOk || okGoogle > 0;
+            lastYouTubeOk = ytOk || okYouTube > 0;
             lastYouTubeMs = ytMs;
             double nowEnd = NowAnimMs;
             discordHeaderPingChannel.SetProbeResult(lastDiscordOk && lastDiscordMs >= 0, lastDiscordMs, nowEnd);
@@ -1327,7 +1327,12 @@ namespace ZapretManager
 
         void RunWatchdogRecoveryAsync(WatchdogReport rep, bool confirmedByDiscordLogs, string active)
         {
+            if (busy || compareCts != null || watchdogRunning) return;
             watchdogRunning = true;
+            CancelWatchdogRecovery();
+            CancellationTokenSource localCts = new CancellationTokenSource();
+            watchdogCts = localCts;
+            CancellationToken token = localCts.Token;
             lastWatchdogNotify = DateTime.Now;
             OutageSnapshot snap = OutageMonitor.Current;
             bool spikeContext = false;
@@ -1363,10 +1368,11 @@ namespace ZapretManager
                         if (string.Equals(name, active, StringComparison.OrdinalIgnoreCase)) continue;
                         if (tried++ >= 8) break;
 
+                        if (token.IsCancellationRequested) break;
                         try
                         {
-                            var probe = await RunIsolatedStrategyProbeAsync(name, keyTargets, portSlot, 650, CancellationToken.None).ConfigureAwait(false);
-                            if (probe.Results == null) continue;
+                            var probe = await RunIsolatedStrategyProbeAsync(name, keyTargets, portSlot, 650, token).ConfigureAwait(false);
+                            if (token.IsCancellationRequested || probe.Results == null) continue;
                             List<ProbeResult> res = probe.Results;
                             ProbeSummary sum = SummarizeKeyResults(res);
                             bool ytOk = sum.YouTubeVideoPresent ? sum.YouTubeVideoOk : (sum.YouTubeOkCount > 0);
@@ -1390,8 +1396,12 @@ namespace ZapretManager
                 finally
                 {
                     watchdogRunning = false;
+                    if (ReferenceEquals(watchdogCts, localCts))
+                        watchdogCts = null;
+                    try { localCts.Dispose(); } catch { }
                 }
 
+                if (token.IsCancellationRequested) return;
                 if (!string.IsNullOrEmpty(bestFound))
                 {
                     string suggested = bestFound;
@@ -1826,6 +1836,7 @@ namespace ZapretManager
         void StartSelectedStabilityTest()
         {
             if (busy || compareCts != null) return;
+            CancelWatchdogRecovery();
             if (!Zapret.HasActiveVersion)
             {
                 Warn("Сначала добавьте или скачайте версию Zapret на вкладке «Версии Zapret».");
@@ -2016,6 +2027,7 @@ namespace ZapretManager
         void StartSmartAutoSelect(bool fromWizard)
         {
             if (busy || compareCts != null) return;
+            CancelWatchdogRecovery();
             if (!Zapret.HasActiveVersion)
             {
                 Warn("Сначала добавьте или скачайте версию Zapret на вкладке «Версии Zapret».");

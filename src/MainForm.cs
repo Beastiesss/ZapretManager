@@ -275,8 +275,16 @@ namespace ZapretManager
         int watchdogFailStreak;
         bool watchdogRunning;
         bool watchdogEvaluating;
+        CancellationTokenSource watchdogCts;
         DateTime lastWatchdogNotify = DateTime.MinValue;
         string pendingSuggestedStrategy;
+        bool startHiddenInTray;
+        long lastTrayIconKey = -1;
+        Label lblTransientStatus;
+        System.Windows.Forms.Timer transientStatusTimer;
+        int winwsPollInFlight;
+        long lastWinwsRunningCheckTick;
+        bool cachedWinwsRunningForBanner;
 
         Panel pnlOutageBanner;
         BaseNetHeaderPanel pnlOutageBannerInner;
@@ -2348,7 +2356,7 @@ namespace ZapretManager
             if (sidebarNavPanel != null && currentPageIndex >= 0 && currentPageIndex < navEntries.Count)
             {
                 Control activeBtn = navEntries[currentPageIndex].Button;
-                float exactY = activeBtn.Top + (activeBtn.Height - 24f) / 2f;
+                float exactY = activeBtn.Top + (activeBtn.Height - 24f * Theme.GetDpiFactor(this)) / 2f;
                 navIndicatorY = exactY;
                 navIndicatorTargetY = exactY;
                 navAnimTimer.Stop();
@@ -2740,8 +2748,29 @@ namespace ZapretManager
             btnHeaderUpdate.Click += delegate { ToggleUpdateDropdown(); };
             sidebarTip.SetToolTip(btnHeaderUpdate, "Версия программы, список изменений и проверка обновлений");
 
+            lblTransientStatus = RegisterSecondary(new Label
+            {
+                Text = "",
+                Visible = false,
+                AutoEllipsis = true,
+                TextAlign = ContentAlignment.MiddleRight,
+                Font = new Font("Segoe UI", 8.2f),
+                BackColor = Color.Transparent
+            });
+            transientStatusTimer = new System.Windows.Forms.Timer { Interval = 5500 };
+            transientStatusTimer.Tick += delegate
+            {
+                transientStatusTimer.Stop();
+                if (lblTransientStatus != null && !lblTransientStatus.IsDisposed)
+                {
+                    lblTransientStatus.Text = "";
+                    lblTransientStatus.Visible = false;
+                }
+            };
+
             headerPanel.Controls.Add(lblPageTitle);
             headerPanel.Controls.Add(lblPageSubtitle);
+            headerPanel.Controls.Add(lblTransientStatus);
             headerPanel.Controls.Add(btnHeaderUpdate);
             headerPanel.Controls.Add(lblPillDiscord);
             headerPanel.Controls.Add(lblPillYouTube);
@@ -2930,6 +2959,20 @@ namespace ZapretManager
             lblPillYouTube.Location = new Point(xYt, y);
             lblPillDiscord.Location = new Point(xDc, y);
             btnHeaderUpdate.Location = new Point(xUpd, y);
+            if (lblTransientStatus != null && !lblTransientStatus.IsDisposed)
+            {
+                int leftBound = Math.Max(lblPageTitle.Right, lblPageSubtitle.Visible ? lblPageSubtitle.Right : lblPageTitle.Right) + S(16);
+                int avail = Math.Max(0, xUpd - S(12) - leftBound);
+                if (avail >= S(120))
+                {
+                    int w = Math.Min(S(320), avail);
+                    lblTransientStatus.Bounds = new Rectangle(xUpd - S(12) - w, y, w, pillH);
+                }
+                else
+                {
+                    lblTransientStatus.Bounds = new Rectangle(leftBound, y, 0, pillH);
+                }
+            }
         }
 
         int MeasureHeaderPillWidth(HeaderPillLabel pill, int minPx, int maxPx)
@@ -3115,7 +3158,7 @@ namespace ZapretManager
                 bool hasSub = !string.IsNullOrWhiteSpace(activeEntry.Subtitle);
                 lblPageSubtitle.Text = activeEntry.Subtitle;
                 lblPageSubtitle.Visible = hasSub;
-                lblPageTitle.Location = hasSub ? new Point(22, 10) : new Point(22, 18);
+                lblPageTitle.Location = hasSub ? new Point(S(22), S(10)) : new Point(S(22), S(18));
 
                 if (activeEntry.AppliedThemeGen != appliedThemeGeneration)
                 {
@@ -3147,6 +3190,7 @@ namespace ZapretManager
                 UpdateStrategyInfo();
             }
             if (index == 4) { RefreshServiceDetails(); ScanConflictsAsync(showToast: false); }
+            if (index == 6) { lastWinwsRunningCheckTick = 0; PollWinwsLiveLog(); }
         }
 
         void UpdateLivePingSchedule()
@@ -3181,7 +3225,7 @@ namespace ZapretManager
             if (sidebarNavPanel != null && currentPageIndex >= 0 && currentPageIndex < navEntries.Count)
             {
                 Control activeBtn = navEntries[currentPageIndex].Button;
-                float newTarget = activeBtn.Top + (activeBtn.Height - 24f) / 2f;
+                float newTarget = activeBtn.Top + (activeBtn.Height - 24f * Theme.GetDpiFactor(this)) / 2f;
                 if (!IsHandleCreated || !Visible || (navIndicatorY <= 0.01f && navIndicatorTargetY <= 0.01f))
                     navIndicatorY = newTarget;
                 navIndicatorTargetY = newTarget;
@@ -3200,7 +3244,7 @@ namespace ZapretManager
                     navAnimTimer.Stop();
                     navAnimClock.Stop();
                 }
-                sidebarNavPanel.Invalidate(new Rectangle(0, 0, 10, sidebarNavPanel.Height));
+                sidebarNavPanel.Invalidate(new Rectangle(0, 0, S(12), sidebarNavPanel.Height));
             }
         }
 
@@ -3440,7 +3484,13 @@ namespace ZapretManager
             }
             if (tray != null)
             {
-                try { tray.Icon = AppIcons.GetTrayIcon(currentTrayIconState); } catch { }
+                try
+                {
+                    lastTrayIconKey = -1;
+                    tray.Icon = AppIcons.GetTrayIcon(currentTrayIconState);
+                    lastTrayIconKey = ComputeTrayIconKey(currentTrayIconState, p);
+                }
+                catch { }
             }
 
             sidebarPanel.BackColor = p.BgSidebar;
@@ -3807,7 +3857,12 @@ namespace ZapretManager
             if (tray != null)
             {
                 currentTrayIconState = iconState;
-                tray.Icon = AppIcons.GetTrayIcon(iconState);
+                long trayKey = ComputeTrayIconKey(iconState, Theme.Current);
+                if (trayKey != lastTrayIconKey)
+                {
+                    lastTrayIconKey = trayKey;
+                    tray.Icon = AppIcons.GetTrayIcon(iconState);
+                }
                 trayToggle.Text = running ? "Остановить обход" : "Запустить обход";
                 trayService.Text = st.ServiceInstalled
                     ? "Удалить службу zapret (" + st.ServiceState + ")"
@@ -4074,19 +4129,53 @@ namespace ZapretManager
             ToggleBypassQuick();
         }
 
+        static long ComputeTrayIconKey(TrayIconState state, ThemePalette p)
+        {
+            long hat = (p != null && p.IsNewYear) ? 1L : 0L;
+            long argb = p != null ? (uint)p.Accent.ToArgb() : 0L;
+            return (hat << 40) | (((long)(int)state) << 32) | argb;
+        }
+
+        void CancelWatchdogRecovery()
+        {
+            CancellationTokenSource cts = Interlocked.Exchange(ref watchdogCts, null);
+            if (cts != null)
+            {
+                try { cts.Cancel(); } catch { }
+                try { cts.Dispose(); } catch { }
+            }
+        }
+
         void TrayService()
         {
+            if (busy || !Zapret.HasActiveVersion) return;
+            busy = true;
             Task.Run(delegate
             {
-                StatusInfo st = Zapret.GetStatus();
-                if (st.ServiceInstalled) Zapret.RemoveServices();
-                else
+                try
                 {
-                    string s = Zapret.CurrentStrategy(st);
-                    if (s.Length == 0) { List<string> all = Zapret.Strategies(); if (all.Count > 0) s = all[0]; }
-                    if (s.Length > 0) Zapret.InstallService(s);
+                    StatusInfo st = Zapret.GetStatus();
+                    if (st.ServiceInstalled) Zapret.RemoveServices();
+                    else
+                    {
+                        string s = Zapret.CurrentStrategy(st);
+                        if (s.Length == 0) { List<string> all = Zapret.Strategies(); if (all.Count > 0) s = all[0]; }
+                        if (s.Length > 0) Zapret.InstallService(s);
+                    }
                 }
-                BeginUi(RefreshStatus);
+                catch (Exception ex)
+                {
+                    BeginUi(() => Warn("Ошибка операции со службой: " + ex.Message));
+                }
+                finally
+                {
+                    BeginUi(delegate
+                    {
+                        busy = false;
+                        RefreshServiceDetails();
+                        RefreshStatus();
+                    });
+                }
             });
         }
 
@@ -4116,10 +4205,33 @@ namespace ZapretManager
             catch { return false; }
         }
 
+        public void PrepareStartInTray()
+        {
+            startHiddenInTray = true;
+            ShowInTaskbar = false;
+            if (tray != null && !trayHintShown)
+            {
+                trayHintShown = true;
+                tray.ShowBalloonTip(3000, "Zapret Manager", "Приложение запущено в фоне и продолжает работать.", ToolTipIcon.Info);
+            }
+        }
+
+        protected override void SetVisibleCore(bool value)
+        {
+            if (startHiddenInTray && value)
+            {
+                if (!IsHandleCreated) CreateHandle();
+                base.SetVisibleCore(false);
+                return;
+            }
+            base.SetVisibleCore(value);
+        }
+
         public void HideToTray()
         {
             particles.Pause();
             if (particleOverlay != null) particleOverlay.Hide();
+            if (updateBadgeTimer != null) updateBadgeTimer.Stop();
             Hide();
             if (titleBar != null && !titleBar.IsDisposed) titleBar.SyncFestiveState(resetPopped: false);
             ShowInTaskbar = false;
@@ -4132,6 +4244,7 @@ namespace ZapretManager
 
         internal void ShowFromTray()
         {
+            startHiddenInTray = false;
             Show();
             ShowInTaskbar = true;
             WindowState = FormWindowState.Normal;
@@ -4144,7 +4257,7 @@ namespace ZapretManager
                 if (particleOverlay != null) particleOverlay.SyncVisibility();
             }
             if (WhatsNewDialog.HasUnseen() || pendingSelfUpdate != null)
-                StartUpdateBadgeAnimation();
+                EnsureUpdateBadgeTimer();
         }
 
         void OnFormClosing(object sender, FormClosingEventArgs e)
@@ -4160,8 +4273,11 @@ namespace ZapretManager
             if (probeCts != null) probeCts.Cancel();
             if (compareCts != null) compareCts.Cancel();
             if (updateCts != null) updateCts.Cancel();
+            CancelWatchdogRecovery();
             if (domainPingCts != null) { try { domainPingCts.Cancel(); domainPingCts.Dispose(); } catch { } domainPingCts = null; }
             if (bypassStrategyPopupTimer != null) { try { bypassStrategyPopupTimer.Stop(); bypassStrategyPopupTimer.Dispose(); } catch { } bypassStrategyPopupTimer = null; }
+            if (transientStatusTimer != null) { try { transientStatusTimer.Stop(); transientStatusTimer.Dispose(); } catch { } transientStatusTimer = null; }
+            DisposeHelpIcons();
             Zapret.KillAllIsolatedTestProcesses();
             if (particleOverlay != null) particleOverlay.Dispose();
             if (catOverlay != null) catOverlay.Dispose();
@@ -4184,12 +4300,17 @@ namespace ZapretManager
             if (toasts != null) toasts.Dispose();
             particles.Dispose();
             statusTimer.Stop();
+            statusTimer.Dispose();
             logTimer.Stop();
+            logTimer.Dispose();
             probeAutoTimer.Stop();
+            probeAutoTimer.Dispose();
             livePingTimer.Stop();
+            livePingTimer.Dispose();
             if (outageTimer != null) { outageTimer.Stop(); outageTimer.Dispose(); }
             if (pingAnimTimer != null) { pingAnimTimer.Stop(); pingAnimTimer.Dispose(); }
             tray.Visible = false;
+            if (tray.ContextMenuStrip != null) { tray.ContextMenuStrip.Dispose(); tray.ContextMenuStrip = null; }
             tray.Dispose();
         }
 
@@ -4201,6 +4322,25 @@ namespace ZapretManager
 
         void SetStatusText(string text)
         {
+            if (IsDisposed) return;
+            if (InvokeRequired)
+            {
+                BeginUi(() => SetStatusText(text));
+                return;
+            }
+            string clean = (text ?? "").Trim();
+            sideDetailText = clean;
+            UpdateSidebarPowerTooltip();
+            if (lblTransientStatus != null && !lblTransientStatus.IsDisposed)
+            {
+                lblTransientStatus.Text = clean;
+                lblTransientStatus.Visible = clean.Length > 0 && lblTransientStatus.Width >= S(120);
+                if (transientStatusTimer != null)
+                {
+                    transientStatusTimer.Stop();
+                    if (clean.Length > 0) transientStatusTimer.Start();
+                }
+            }
         }
 
         bool AskOnUi(string text)
@@ -4469,13 +4609,14 @@ namespace ZapretManager
 
         void EnsureUpdateBadgeTimer()
         {
+            if (!Visible || WindowState == FormWindowState.Minimized) return;
             if (updateBadgeTimer == null)
             {
                 updateBadgeTimer = new System.Windows.Forms.Timer { Interval = 16 };
                 updateBadgeTimer.Tick += delegate
                 {
                     if (IsWindowDragActive) return;
-                    if (IsDisposed)
+                    if (IsDisposed || !Visible || WindowState == FormWindowState.Minimized)
                     {
                         updateBadgeTimer.Stop();
                         return;
@@ -4794,11 +4935,17 @@ namespace ZapretManager
                     if (!skipConfirm)
                     {
                         bool proceed = false;
-                        Invoke((Action)delegate
+                        if (IsDisposed || !IsHandleCreated) return;
+                        try
                         {
-                            proceed = Confirm("Доступна новая версия Zapret Manager: " + rel.TagName +
-                                " (текущая v" + SelfUpdater.CurrentVersion + ").\n\nСкачать и установить обновление автоматически?\nПриложение перезапустится.");
-                        });
+                            Invoke((Action)delegate
+                            {
+                                if (IsDisposed) return;
+                                proceed = Confirm("Доступна новая версия Zapret Manager: " + rel.TagName +
+                                    " (текущая v" + SelfUpdater.CurrentVersion + ").\n\nСкачать и установить обновление автоматически?\nПриложение перезапустится.");
+                            });
+                        }
+                        catch { return; }
                         if (!proceed)
                         {
                             BeginUi(delegate

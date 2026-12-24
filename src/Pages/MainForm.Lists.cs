@@ -1110,20 +1110,25 @@ namespace ZapretManager
             domainListCanvas.ToggleChanged += delegate
             {
                 List<DomainListEntry> source = listsExcludeActive ? excludeDomainEntries : generalDomainEntries;
-                DomainListStore.SaveAndSync(listsExcludeActive, source);
+                bool ok = DomainListStore.SaveAndSync(listsExcludeActive, source);
                 UpdateListsFileTimestamps();
                 UpdateListsTabTitles();
+                if (!ok && !Zapret.HasActiveVersion)
+                    Warn("Активная сборка Zapret не выбрана — изменение сохранено в профиле и применится после установки сборки.");
             };
             domainListCanvas.EditRequested += delegate(DomainListEntry ed) { OpenAddDomainInline(ed); };
             domainListCanvas.DeleteRequested += delegate(DomainListEntry del)
             {
                 List<DomainListEntry> source = listsExcludeActive ? excludeDomainEntries : generalDomainEntries;
                 source.RemoveAll(x => string.Equals(x.Id, del.Id, StringComparison.Ordinal));
-                DomainListStore.SaveAndSync(listsExcludeActive, source);
+                bool ok = DomainListStore.SaveAndSync(listsExcludeActive, source);
                 UpdateListsFileTimestamps();
                 UpdateListsTabTitles();
                 RenderDomainRows();
-                Notify("Удалено: " + del.Title, ToastKind.Info);
+                if (!ok && !Zapret.HasActiveVersion)
+                    Warn("Удалено из профиля (активная сборка Zapret не выбрана).");
+                else
+                    Notify("Удалено: " + del.Title, ToastKind.Info);
             };
             domainListCanvas.PingRequested += delegate(DomainListEntry entry) { PingSingleDomainEntry(entry); };
             domainListCanvas.Reordered += delegate(DomainListEntry moved, DomainListEntry target, bool above)
@@ -1186,9 +1191,14 @@ namespace ZapretManager
                 List<DomainListEntry> targetList = listsExcludeActive ? excludeDomainEntries : generalDomainEntries;
                 targetList.Clear();
                 targetList.AddRange(synced);
+                SyncRawEditorText();
+                RenderDomainRows();
                 UpdateListsFileTimestamps();
                 UpdateListsTabTitles();
-                Notify("Список сохранён и синхронизирован — перезапустите обход.", ToastKind.Success);
+                if (!Zapret.HasActiveVersion)
+                    Warn("Активная сборка Zapret не выбрана — домены сохранены в профиле и применятся после установки сборки.");
+                else
+                    Notify("Список сохранён и синхронизирован — перезапустите обход.", ToastKind.Success);
             };
             rawFoot.Controls.Add(btnSaveRawList);
 
@@ -1337,13 +1347,17 @@ namespace ZapretManager
                 list.Insert(0, created);
             }
 
-            DomainListStore.SaveAndSync(listsExcludeActive, list);
+            bool wasEdit = !string.IsNullOrEmpty(editingDomainEntryId);
+            bool ok = DomainListStore.SaveAndSync(listsExcludeActive, list);
             UpdateListsFileTimestamps();
             editingDomainEntryId = null;
             pnlAddDomainInline.Visible = false;
             UpdateListsTabTitles();
             RenderDomainRows();
-            Notify("Домен «" + title + "» добавлен — перезапустите обход для применения.", ToastKind.Success);
+            if (!ok && !Zapret.HasActiveVersion)
+                Warn("Сохранено в профиле (активная сборка Zapret не выбрана).");
+            else
+                Notify((wasEdit ? "Домен «" + title + "» обновлён" : "Домен «" + title + "» добавлен") + " — перезапустите обход для применения.", ToastKind.Success);
         }
 
         void ToggleListsRawMode()

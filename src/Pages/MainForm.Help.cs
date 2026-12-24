@@ -39,9 +39,9 @@ namespace ZapretManager
                 | ControlStyles.ResizeRedraw, true);
 
             int textW = TextRenderer.MeasureText(label, BtnFont, Size.Empty, TextFormatFlags.SingleLine).Width;
-            int padW = (int)Math.Ceiling(textW * 1.12) + 64;
-            Size = new Size(Math.Max(120, padW), 32);
-            Margin = new Padding(0, 3, 8, 5);
+            int padW = textW + Theme.Scale(this, 68);
+            Size = new Size(Math.Max(Theme.Scale(this, 120), padW), Theme.Scale(this, 32));
+            Margin = new Padding(0, Theme.Scale(this, 3), Theme.Scale(this, 8), Theme.Scale(this, 5));
 
             MouseEnter += delegate { hovered = true; Invalidate(); };
             MouseLeave += delegate { hovered = false; pressed = false; Invalidate(); };

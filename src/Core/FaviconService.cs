@@ -72,28 +72,15 @@ namespace ZapretManager
                 return cached;
 
             Bitmap raw;
-            if (!rawCache.TryGetValue(domain, out raw))
-            {
-                string path = CacheFileFor(domain);
-                if (File.Exists(path))
-                {
-                    try
-                    {
-                        byte[] bytes = File.ReadAllBytes(path);
-                        raw = DecodeBitmapBytes(bytes, isIcoHint: false);
-                        if (raw != null)
-                            rawCache[domain] = raw;
-                    }
-                    catch { }
-                }
-            }
-
-            if (raw != null)
+            if (rawCache.TryGetValue(domain, out raw) && raw != null)
             {
                 Bitmap tinted = TintToAccentContour(raw, accent, size);
-                if (tintedCache.Count > 240)
-                    ClearTintedCache();
-                tintedCache[tintKey] = tinted;
+                if (tinted != null)
+                {
+                    if (tintedCache.Count > 240)
+                        ClearTintedCache();
+                    tintedCache[tintKey] = tinted;
+                }
                 return tinted;
             }
 
@@ -108,32 +95,52 @@ namespace ZapretManager
                     bool loaded = false;
                     try
                     {
-                        await downloadGate.WaitAsync().ConfigureAwait(false);
-                        try
+                        string diskPath = CacheFileFor(domain);
+                        if (File.Exists(diskPath))
                         {
-                            byte[] data = await DownloadFaviconBytesAsync(domain).ConfigureAwait(false);
-                            if (data != null && data.Length > 16)
+                            try
                             {
-                                Bitmap decoded = DecodeBitmapBytes(data, isIcoHint: true);
-                                if (decoded != null)
+                                byte[] diskBytes = File.ReadAllBytes(diskPath);
+                                Bitmap diskBmp = DecodeBitmapBytes(diskBytes, isIcoHint: false);
+                                if (diskBmp != null)
                                 {
-                                    rawCache[domain] = decoded;
-                                    try
-                                    {
-                                        Directory.CreateDirectory(CacheDir);
-                                        string outPath = CacheFileFor(domain);
-                                        string tmp = outPath + ".tmp";
-                                        decoded.Save(tmp, ImageFormat.Png);
-                                        File.Move(tmp, outPath, true);
-                                    }
-                                    catch { }
+                                    if (!rawCache.TryAdd(domain, diskBmp))
+                                        diskBmp.Dispose();
                                     loaded = true;
                                 }
                             }
+                            catch { }
                         }
-                        finally
+
+                        if (!loaded)
                         {
-                            downloadGate.Release();
+                            await downloadGate.WaitAsync().ConfigureAwait(false);
+                            try
+                            {
+                                byte[] data = await DownloadFaviconBytesAsync(domain).ConfigureAwait(false);
+                                if (data != null && data.Length > 16)
+                                {
+                                    Bitmap decoded = DecodeBitmapBytes(data, isIcoHint: true);
+                                    if (decoded != null)
+                                    {
+                                        try
+                                        {
+                                            Directory.CreateDirectory(CacheDir);
+                                            string tmp = diskPath + ".tmp";
+                                            decoded.Save(tmp, ImageFormat.Png);
+                                            File.Move(tmp, diskPath, true);
+                                        }
+                                        catch { }
+                                        if (!rawCache.TryAdd(domain, decoded))
+                                            decoded.Dispose();
+                                        loaded = true;
+                                    }
+                                }
+                            }
+                            finally
+                            {
+                                downloadGate.Release();
+                            }
                         }
                     }
                     catch { }
@@ -300,17 +307,20 @@ namespace ZapretManager
             if (source == null || outputSize < 4) return null;
 
             Bitmap work = new Bitmap(Work, Work, PixelFormat.Format32bppArgb);
-            using (Graphics g = Graphics.FromImage(work))
-            {
-                g.Clear(Color.Transparent);
-                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                g.DrawImage(source, 0, 0, Work, Work);
-            }
-
             try
             {
+                lock (source)
+                {
+                    using (Graphics g = Graphics.FromImage(work))
+                    {
+                        g.Clear(Color.Transparent);
+                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                        g.SmoothingMode = SmoothingMode.AntiAlias;
+                        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                        g.DrawImage(source, 0, 0, Work, Work);
+                    }
+                }
+
                 BitmapData bd = work.LockBits(new Rectangle(0, 0, Work, Work), ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
                 byte[] buf = new byte[bd.Stride * Work];
                 Marshal.Copy(bd.Scan0, buf, 0, buf.Length);

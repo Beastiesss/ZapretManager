@@ -937,6 +937,7 @@ namespace ZapretManager
                 txtNote = new TextBox
                 {
                     Multiline = true,
+                    AcceptsReturn = true,
                     ScrollBars = ScrollBars.Vertical,
                     Location = new Point(18, 66),
                     Size = new Size(432, 92),
