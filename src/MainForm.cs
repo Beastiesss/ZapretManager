@@ -341,6 +341,11 @@ namespace ZapretManager
             const int WS_EX_TRANSPARENT = 0x20;
             const int WS_EX_NOACTIVATE = 0x08000000;
             const int WS_EX_TOOLWINDOW = 0x80;
+            const uint SWP_NOACTIVATE = 0x0010;
+            const uint SWP_NOOWNERZORDER = 0x0200;
+
+            [DllImport("user32.dll", SetLastError = true)]
+            static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
             Bitmap snapshot;
             readonly LayeredDibSurface dib = new LayeredDibSurface();
@@ -379,7 +384,7 @@ namespace ZapretManager
                 Bounds = new Rectangle(owner.PointToScreen(Point.Empty), owner.ClientSize);
             }
 
-            public bool ShowOpaque()
+            public bool ShowOpaque(IntPtr insertAfterHwnd = default)
             {
                 if (IsDisposed || snapshot == null || Owner == null || Owner.IsDisposed)
                     return false;
@@ -402,7 +407,10 @@ namespace ZapretManager
 
                 Bounds = new Rectangle(pt, sz);
                 Show();
-                BringToFront();
+                if (insertAfterHwnd != IntPtr.Zero)
+                    SetWindowPos(Handle, insertAfterHwnd, pt.X, pt.Y, sz.Width, sz.Height, SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+                else
+                    BringToFront();
                 dib.PushToLayeredWindow(Handle, pt.X, pt.Y, 255);
                 currentAlpha = 1f;
                 surfaceReady = true;
@@ -3217,7 +3225,9 @@ namespace ZapretManager
 
         void SwitchTheme(AppThemeMode mode)
         {
-            ApplyThemeSmooth(() => Theme.SetMode(mode), durationMs: 550);
+            ThemePalette target = Theme.GetBasePalette(mode);
+            bool keepParticles = Theme.Current.HasParticles && target.HasParticles && Theme.Current.IsNewYear == target.IsNewYear;
+            ApplyThemeSmooth(() => Theme.SetMode(mode), durationMs: 550, keepParticlesVisible: keepParticles);
             Log.Write("Тема интерфейса изменена: " + mode, LogKind.Info);
         }
 
@@ -3229,7 +3239,7 @@ namespace ZapretManager
             if (sameCustom && Theme.Current.Accent.ToArgb() == targetResolved.ToArgb())
                 return;
 
-            ApplyThemeSmooth(() => Theme.SetTheme(Theme.Current.Mode, targetCustomAccent, Theme.CustomBackground), durationMs: 333);
+            ApplyThemeSmooth(() => Theme.SetTheme(Theme.Current.Mode, targetCustomAccent, Theme.CustomBackground), durationMs: 333, keepParticlesVisible: true);
         }
 
         static Bitmap BlendBitmaps(Bitmap underBmp, Bitmap overBmp, float overAlpha)
@@ -3287,7 +3297,7 @@ namespace ZapretManager
             }
         }
 
-        void ApplyThemeSmooth(Action mutateTheme, int durationMs = 550)
+        void ApplyThemeSmooth(Action mutateTheme, int durationMs = 550, bool keepParticlesVisible = false)
         {
             if (IsDisposed || !IsHandleCreated || !Visible || WindowState == FormWindowState.Minimized || IsWindowDragActive)
             {
@@ -3296,7 +3306,14 @@ namespace ZapretManager
                 return;
             }
 
-            if (particleOverlay != null && !particleOverlay.IsDisposed && particleOverlay.Visible)
+            bool keepParticlesOnTop = keepParticlesVisible
+                && Theme.Current.HasParticles
+                && particleOverlay != null
+                && !particleOverlay.IsDisposed
+                && particleOverlay.Visible
+                && particleOverlay.IsHandleCreated;
+
+            if (!keepParticlesOnTop && particleOverlay != null && !particleOverlay.IsDisposed && particleOverlay.Visible)
                 particleOverlay.Hide();
 
             ThemeCrossfadeForm prevFade = null;
@@ -3347,7 +3364,13 @@ namespace ZapretManager
                     particleOverlay.SyncVisibility();
             };
 
-            bool shown = fade.ShowOpaque();
+            IntPtr insertAfter = keepParticlesOnTop
+                ? particleOverlay.Handle
+                : ((catOverlay != null && !catOverlay.IsDisposed && catOverlay.Visible && catOverlay.IsHandleCreated)
+                    ? catOverlay.Handle
+                    : IntPtr.Zero);
+
+            bool shown = fade.ShowOpaque(insertAfter);
             if (!shown)
             {
                 try { fade.Dispose(); } catch { }
@@ -3374,7 +3397,7 @@ namespace ZapretManager
             SuspendLayout();
             try
             {
-                ApplyTheme(skipParticleShow: true);
+                ApplyTheme(skipParticleShow: !keepParticlesOnTop);
             }
             finally
             {

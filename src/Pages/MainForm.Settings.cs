@@ -185,7 +185,13 @@ namespace ZapretManager
             {
                 using (ThemePickerOverlay picker = new ThemePickerOverlay(
                     this,
-                    (mode, acc, bg) => ApplyThemeSmooth(() => Theme.SetTheme(mode, acc, bg), durationMs: 650)))
+                    (mode, acc, bg) =>
+                    {
+                        ThemePalette target = Theme.GetBasePalette(mode);
+                        bool keepParticles = Theme.Current.HasParticles && target.HasParticles && Theme.Current.IsNewYear == target.IsNewYear;
+                        int dur = mode == Theme.Current.Mode ? 333 : 550;
+                        ApplyThemeSmooth(() => Theme.SetTheme(mode, acc, bg), durationMs: dur, keepParticlesVisible: keepParticles);
+                    }))
                     picker.ShowDialog(this);
                 RefreshCustomThemePresetsUi();
                 RefreshQuickThemeButtons();
@@ -375,7 +381,7 @@ namespace ZapretManager
                     if (dlg.ShowDialog(this) == DialogResult.OK)
                     {
                         Color safe = Theme.SanitizeCustomBackground(dlg.Color, Theme.Current.IsDark);
-                        ApplyThemeSmooth(() => Theme.SetTheme(Theme.Current.Mode, Theme.CustomAccent, safe), durationMs: 2000);
+                        ApplyThemeSmooth(() => Theme.SetTheme(Theme.Current.Mode, Theme.CustomAccent, safe), durationMs: 333, keepParticlesVisible: true);
                     }
                 }
             };
@@ -388,7 +394,7 @@ namespace ZapretManager
             settingsTip.SetToolTip(btnBgReset, "Сбросить цвет фона");
             btnBgReset.Click += delegate
             {
-                ApplyThemeSmooth(() => Theme.SetTheme(Theme.Current.Mode, Theme.CustomAccent, null), durationMs: 2000);
+                ApplyThemeSmooth(() => Theme.SetTheme(Theme.Current.Mode, Theme.CustomAccent, null), durationMs: 333, keepParticlesVisible: true);
             };
             swatchRow.Controls.Add(btnBgReset);
 
@@ -786,13 +792,16 @@ namespace ZapretManager
                         AppThemeMode mode = CustomThemePresetStore.ParseMode(captured.Mode);
                         Color? acc = CustomThemePresetStore.TryParseHex(captured.AccentHex);
                         Color? bg = CustomThemePresetStore.TryParseHex(captured.BgHex);
+                        ThemePalette target = Theme.GetBasePalette(mode);
+                        bool keepParticles = Theme.Current.HasParticles && target.HasParticles && Theme.Current.IsNewYear == target.IsNewYear;
+                        int dur = mode == Theme.Current.Mode ? 333 : 550;
                         ApplyThemeSmooth(delegate
                         {
                             Settings.Set("NeuralCount", captured.NeuralCount.ToString());
                             Settings.Set("NeuralOpacity", captured.NeuralOpacity.ToString());
                             Settings.Set("NeuralRadius", captured.NeuralRadius.ToString());
                             Theme.SetTheme(mode, acc, bg);
-                        }, durationMs: 650);
+                        }, durationMs: dur, keepParticlesVisible: keepParticles);
                         Notify("Применён пресет темы: " + captured.Name, ToastKind.Success);
                     };
                     chip.DeleteClicked += delegate
@@ -898,7 +907,7 @@ namespace ZapretManager
                     Color chosen = Theme.SanitizeCustomBackground(list[slot], cur.IsDark);
                     AppThemeMode curMode = cur.Mode;
                     Color? curAcc = Theme.CustomAccent;
-                    ApplyThemeSmooth(() => Theme.SetTheme(curMode, curAcc, slot == 0 ? (Color?)null : chosen), durationMs: 2000);
+                    ApplyThemeSmooth(() => Theme.SetTheme(curMode, curAcc, slot == 0 ? (Color?)null : chosen), durationMs: 333, keepParticlesVisible: true);
                 };
                 quickBgSwatches.Add(sw);
                 target.Controls.Add(sw);
