@@ -74,10 +74,6 @@ namespace ZapretManager
         bool sidebarExpanded;
         int helpArticlesThemeGen = -1;
         ThemeCrossfadeForm activeThemeFade;
-        object accentPumpToken;
-        readonly Stopwatch accentAnimClock = new Stopwatch();
-        Color accentFrom;
-        Color accentTo;
         float navIndicatorY = 14f;
         float navIndicatorTargetY = 14f;
         ParticleHostPanel sidebarFooter;
@@ -3225,149 +3221,15 @@ namespace ZapretManager
             Log.Write("Тема интерфейса изменена: " + mode, LogKind.Info);
         }
 
-        void StopAccentTransition(bool applyFinal)
-        {
-            if (accentPumpToken != null)
-            {
-                HighFreqFramePump.Unsubscribe(accentPumpToken);
-                accentPumpToken = null;
-            }
-            accentAnimClock.Stop();
-            if (applyFinal && accentTo != Color.Empty)
-            {
-                Theme.SetTransientAccent(accentTo);
-                ApplyAccentFrame();
-                ApplyAccentHeavyFinal();
-            }
-        }
-
         void StartAccentTransition(Color? targetCustomAccent)
         {
-            Color from = Theme.Current.Accent;
-            Theme.SetTheme(Theme.Current.Mode, targetCustomAccent, Theme.CustomBackground);
-            Color to = Theme.Current.Accent;
-
-            if (from.ToArgb() == to.ToArgb()
-                || IsDisposed || !IsHandleCreated || !Visible
-                || WindowState == FormWindowState.Minimized || IsWindowDragActive)
-            {
-                StopAccentTransition(applyFinal: false);
-                ApplyTheme();
+            Color targetResolved = targetCustomAccent ?? Theme.GetBasePalette(Theme.Current.Mode).Accent;
+            bool sameCustom = Theme.CustomAccent.HasValue == targetCustomAccent.HasValue
+                && (!targetCustomAccent.HasValue || Theme.CustomAccent.Value.ToArgb() == targetCustomAccent.Value.ToArgb());
+            if (sameCustom && Theme.Current.Accent.ToArgb() == targetResolved.ToArgb())
                 return;
-            }
 
-            accentFrom = from;
-            accentTo = to;
-            Theme.SetTransientAccent(from);
-
-            accentAnimClock.Restart();
-            if (accentPumpToken == null)
-                accentPumpToken = HighFreqFramePump.Subscribe(this, StepAccentTransition, 120.0);
-            ApplyAccentFrame();
-        }
-
-        void StepAccentTransition()
-        {
-            if (IsDisposed)
-            {
-                StopAccentTransition(applyFinal: false);
-                return;
-            }
-            double u = Math.Min(1.0, accentAnimClock.Elapsed.TotalMilliseconds / 2000.0);
-            float ease = (float)(u * u * u * (u * (u * 6.0 - 15.0) + 10.0));
-            Theme.SetTransientAccent(Theme.LerpColorHsl(accentFrom, accentTo, ease));
-            ApplyAccentFrame();
-            if (u >= 1.0)
-                StopAccentTransition(applyFinal: true);
-        }
-
-        void ApplyAccentFrame()
-        {
-            ThemePalette p = Theme.Current;
-            foreach (Button b in allButtons)
-            {
-                if (b != null && !b.IsDisposed && b.Visible) Theme.StyleButton(b, p);
-            }
-            foreach (ToggleSwitch tg in allToggles)
-            {
-                if (tg != null && !tg.IsDisposed && tg.Visible) tg.Invalidate();
-            }
-            if (pageSettings != null && pageSettings.Visible)
-            {
-                RefreshBehaviorIcons();
-                foreach (Control sw in quickAccentSwatches)
-                {
-                    if (sw != null && !sw.IsDisposed) sw.Invalidate();
-                }
-                foreach (Control bsw in quickBgSwatches)
-                {
-                    if (bsw != null && !bsw.IsDisposed) bsw.Invalidate();
-                }
-                RefreshDualThemeChipsRecursive(pageSettings, p);
-                RefreshCustomThemePresetColorsOnly(p);
-            }
-            if (pageAbout != null && pageAbout.Visible)
-                RefreshAboutFeedbackIcons();
-            if (pageLog != null && pageLog.Visible)
-                RefreshLogFilterButtons();
-
-            if (currentPageIndex >= 0 && currentPageIndex < navEntries.Count)
-            {
-                NavEntry activeNav = navEntries[currentPageIndex];
-                if (activeNav.Button != null && !activeNav.Button.IsDisposed)
-                {
-                    Image old = activeNav.Button.NavIcon;
-                    activeNav.Button.NavIcon = AppIcons.RenderGlyph(activeNav.Icon, Math.Max(16, S(18)), p.Accent);
-                    if (old != null) old.Dispose();
-                    activeNav.Button.Invalidate();
-                }
-            }
-            if (sidebarNavPanel != null && !sidebarNavPanel.IsDisposed)
-                sidebarNavPanel.Invalidate(new Rectangle(0, 0, S(12), sidebarNavPanel.Height));
-
-            if (btnSidebarToggle != null && !btnSidebarToggle.IsDisposed) btnSidebarToggle.Invalidate();
-            if (pageBypass != null && pageBypass.Visible && btnHeroPower != null && !btnHeroPower.IsDisposed) btnHeroPower.Invalidate();
-            if (btnSidePower != null && !btnSidePower.IsDisposed) btnSidePower.Invalidate();
-            if (pageBypass != null && pageBypass.Visible && segGameMode != null && !segGameMode.IsDisposed) segGameMode.Invalidate();
-            if (pageLists != null && pageLists.Visible && segListsTab != null && !segListsTab.IsDisposed) segListsTab.Invalidate();
-            UpdatePingPills();
-            if (btnHeaderUpdate != null && !btnHeaderUpdate.IsDisposed) btnHeaderUpdate.Invalidate();
-        }
-
-        void ApplyAccentHeavyFinal()
-        {
-            ThemePalette p = Theme.Current;
-            foreach (Button b in allButtons)
-            {
-                if (b != null && !b.IsDisposed) Theme.StyleButton(b, p);
-            }
-            foreach (ToggleSwitch tg in allToggles)
-            {
-                if (tg != null && !tg.IsDisposed) tg.Invalidate();
-            }
-            UpdateNavStyles();
-            RefreshBehaviorIcons();
-            RefreshAboutFeedbackIcons();
-            RefreshLogFilterButtons();
-            try { Icon = AppIcons.GetAppIcon(); } catch { }
-            if (tray != null)
-            {
-                try { tray.Icon = AppIcons.GetTrayIcon(currentTrayIconState); } catch { }
-            }
-            if (titleBar != null && !titleBar.IsDisposed) titleBar.Invalidate();
-            if (picAboutLogo != null && !picAboutLogo.IsDisposed)
-            {
-                Image oldLogo = picAboutLogo.Image;
-                picAboutLogo.Image = AppIcons.GetBrandBitmap(Math.Max(52, picAboutLogo.Width));
-                if (oldLogo != null) oldLogo.Dispose();
-            }
-            RefreshDomainListTheme();
-            RefreshHelpTheme();
-            if (catOverlay != null && !catOverlay.IsDisposed) catOverlay.SyncTheme();
-            if (toasts != null) toasts.RefreshTheme();
-            if (sparkline != null && !sparkline.IsDisposed) sparkline.Invalidate();
-            if (versionListCanvas != null && !versionListCanvas.IsDisposed) versionListCanvas.RefreshTheme();
-            if (logCanvas != null && !logCanvas.IsDisposed) logCanvas.RefreshTheme();
+            ApplyThemeSmooth(() => Theme.SetTheme(Theme.Current.Mode, targetCustomAccent, Theme.CustomBackground), durationMs: 333);
         }
 
         static Bitmap BlendBitmaps(Bitmap underBmp, Bitmap overBmp, float overAlpha)
@@ -3427,7 +3289,6 @@ namespace ZapretManager
 
         void ApplyThemeSmooth(Action mutateTheme, int durationMs = 550)
         {
-            StopAccentTransition(applyFinal: false);
             if (IsDisposed || !IsHandleCreated || !Visible || WindowState == FormWindowState.Minimized || IsWindowDragActive)
             {
                 if (mutateTheme != null) mutateTheme();
@@ -4293,7 +4154,6 @@ namespace ZapretManager
             if (navAnimTimer != null) navAnimTimer.Dispose();
             if (sidebarDimOverlay != null) { sidebarDimOverlay.Dispose(); sidebarDimOverlay = null; }
             if (activeThemeFade != null && !activeThemeFade.IsDisposed) { activeThemeFade.Close(); activeThemeFade.Dispose(); activeThemeFade = null; }
-            StopAccentTransition(applyFinal: false);
             if (sidebarWidthAnimTimer != null) { sidebarWidthAnimTimer.Stop(); sidebarWidthAnimTimer.Dispose(); }
             if (sidebarLeaveCheckTimer != null) { sidebarLeaveCheckTimer.Stop(); sidebarLeaveCheckTimer.Dispose(); }
             if (winwsLogTailTimer != null) { winwsLogTailTimer.Stop(); winwsLogTailTimer.Dispose(); }
