@@ -193,6 +193,8 @@ namespace ZapretManager
             {
                 Version v = Assembly.GetExecutingAssembly().GetName().Version;
                 if (v == null) return "1.0.0";
+                if (v.Revision > 0)
+                    return string.Format("{0}.{1}.{2}.{3}", v.Major, v.Minor, Math.Max(0, v.Build), v.Revision);
                 return string.Format("{0}.{1}.{2}", v.Major, v.Minor, Math.Max(0, v.Build));
             }
         }

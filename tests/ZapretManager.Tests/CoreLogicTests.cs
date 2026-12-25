@@ -70,6 +70,9 @@ namespace ZapretManager.Tests
             Run("DomainListStore.SyncFromRawText preserves single domains from disabled presets and disabled custom entries", TestDomainListStoreSyncPreservesEntries);
             Run("SmartWatchdog converts ISO-8601 UTC timestamps to local time without dropping fresh failures", TestWatchdogParsesUtcTimestamps);
             Run("SelfUpdater.BuildUpdateScript handles parenthesized paths, sanitizes tag, and allows Portable to Light backup", TestSelfUpdaterScriptV261Hardening);
+            Run("StrategyDropdownPopup.FilterAndSortStrategies sorts best first and filters query/workingOnly", TestStrategyDropdownFilterAndSort);
+            Run("PageScrollTransitionMath and LayeredDibSurface BlitFrom/ClearRectTransparent work accurately", TestPageScrollTransitionMath);
+            Run("ConfigDrumMath computes smooth edge fade and accurate scroll bounds", TestConfigDrumMath);
 
             Console.WriteLine();
             Console.WriteLine(string.Format("TOTAL: {0} passed, {1} failed", passed, failed));
@@ -108,6 +111,9 @@ namespace ZapretManager.Tests
             AssertEqual(1, Math.Sign(VersionManager.CompareVersions("v2.0.0", "1.10.4")), "v2.0.0 > 1.10.4");
             AssertEqual(-1, Math.Sign(VersionManager.CompareVersions("1.9.0", "1.10.0")), "1.9.0 < 1.10.0");
             AssertEqual(0, Math.Sign(VersionManager.CompareVersions("2.2.1", "v2.2.1")), "2.2.1 == v2.2.1");
+            AssertEqual(1, Math.Sign(VersionManager.CompareVersions("2.6.1.1", "2.6.1")), "2.6.1.1 > 2.6.1");
+            AssertEqual(0, Math.Sign(VersionManager.CompareVersions("2.6.1.0", "2.6.1")), "2.6.1.0 == 2.6.1");
+            AssertEqual(0, Math.Sign(VersionManager.CompareVersions("2.6.1.1", "v2.6.1.1")), "2.6.1.1 == v2.6.1.1");
         }
 
         static void TestIsNewerVersion()
@@ -118,6 +124,8 @@ namespace ZapretManager.Tests
             AssertEqual(true, VersionManager.IsNewerVersion("2.0.0", "не выбрана"), "not selected");
             AssertEqual(true, VersionManager.IsNewerVersion("2.0.0", "?"), "unknown");
             AssertEqual(false, VersionManager.IsNewerVersion("", "2.2.0"), "empty remote");
+            AssertEqual(true, VersionManager.IsNewerVersion("2.6.1.1", "2.6.1"), "4-part newer than 3-part");
+            AssertEqual(false, VersionManager.IsNewerVersion("2.6.1.1", "2.6.1.1"), "4-part same");
         }
 
         static void TestStrategyStatsPreservesStability()
@@ -415,9 +423,9 @@ namespace ZapretManager.Tests
             AssertTrue(formatted.Contains("• Voice UDP test"), "Converts dash bullet to dot bullet");
             AssertTrue(formatted.Contains("• Item 2"), "Converts asterisk bullet to dot bullet");
 
-            AssertEqual("2.6.1", SelfUpdater.CurrentVersion, "CurrentVersion matches 2.6.1");
+            AssertEqual("2.6.1.1", SelfUpdater.CurrentVersion, "CurrentVersion matches 2.6.1.1");
             AssertTrue(WhatsNewDialog.BuiltInReleaseNotes.Contains("Что нового в " + SelfUpdater.CurrentVersion), "BuiltInReleaseNotes contains heading");
-            AssertTrue(WhatsNewDialog.BuiltInReleaseNotes.Contains("YouTube") && WhatsNewDialog.BuiltInReleaseNotes.Contains("FAQ"), "BuiltInReleaseNotes mentions YouTube fix and FAQ");
+            AssertTrue(WhatsNewDialog.BuiltInReleaseNotes.Contains("Конфигурации") && WhatsNewDialog.BuiltInReleaseNotes.Contains("120 FPS"), "BuiltInReleaseNotes mentions ConfigDrum and 120 FPS");
             string formattedBuiltIn = UpdateDropdownPopup.FormatReleaseNotes(WhatsNewDialog.BuiltInReleaseNotes);
             AssertTrue(formattedBuiltIn.Contains("• "), "BuiltInReleaseNotes formats bullets");
             AssertTrue(!formattedBuiltIn.Contains("##"), "BuiltInReleaseNotes strips ##");
@@ -1877,6 +1885,73 @@ namespace ZapretManager.Tests
             AssertTrue(script.Contains(":rollback_failed"), "Uses goto label instead of parenthesized block with %BAK_DIR%");
             AssertTrue(!script.Contains("if errorlevel 1 (\r\n") && !script.Contains("if errorlevel 1 (\n"),
                 "Avoids parenthesized rollback error block that breaks on ')' in paths");
+        }
+
+        static void TestStrategyDropdownFilterAndSort()
+        {
+            List<string> input = new List<string> { "general (ALT2)", "general (ALT5)", "general (SIMPLE)" };
+            List<string> all = StrategyDropdownPopup.FilterAndSortStrategies(input, "", false);
+            AssertEqual(3, all.Count, "Returns all strategies when filter is empty");
+
+            List<string> search = StrategyDropdownPopup.FilterAndSortStrategies(input, "alt5", false);
+            AssertEqual(1, search.Count, "Case-insensitive substring search matches ALT5");
+            AssertEqual("general (ALT5)", search[0], "Matched strategy name");
+
+            List<string> workingNone = StrategyDropdownPopup.FilterAndSortStrategies(new List<string> { "__zm_untested_strat_xyz__" }, "", true);
+            AssertEqual(0, workingNone.Count, "Untested strategy excluded when workingOnly=true");
+        }
+
+        static void TestPageScrollTransitionMath()
+        {
+            double d1 = PageScrollTransitionMath.ComputeDurationMs(1);
+            double d8 = PageScrollTransitionMath.ComputeDurationMs(8);
+            AssertTrue(d1 >= 380.0 && d1 <= 460.0, "Duration for 1 tab step within bounds");
+            AssertEqual(460.0, d8, "Duration capped at 460ms for large jump");
+
+            AssertEqual(0.0, PageScrollTransitionMath.EaseOutQuart(0.0), "EaseOutQuart(0)=0");
+            AssertEqual(1.0, PageScrollTransitionMath.EaseOutQuart(1.0), "EaseOutQuart(1)=1");
+            double e25 = PageScrollTransitionMath.EaseOutQuart(0.25);
+            double e50 = PageScrollTransitionMath.EaseOutQuart(0.5);
+            double e80 = PageScrollTransitionMath.EaseOutQuart(0.8);
+            AssertTrue(e25 > 0.20 && e25 < 0.55, "Smooth ramp-in at 25%");
+            AssertTrue(e50 > 0.65 && e50 < 0.90, "Balanced cruise at 50%");
+            AssertTrue(e80 > 0.92 && e80 < 1.0, "Silky deceleration tail at 80%");
+
+            int o0, n0, o1, n1, oMid, nMid;
+            PageScrollTransitionMath.ComputeOffsets(0.0, 600, 14, 1, out o0, out n0);
+            AssertEqual(0, o0, "Start oldY=0 for downward nav");
+            AssertEqual(614, n0, "Start newY=H+gap for downward nav");
+            PageScrollTransitionMath.ComputeOffsets(1.0, 600, 14, 1, out o1, out n1);
+            AssertEqual(-614, o1, "End oldY=-(H+gap) for downward nav");
+            AssertEqual(0, n1, "End newY=0 for downward nav");
+
+            PageScrollTransitionMath.ComputeOffsets(0.0, 600, 14, -1, out oMid, out nMid);
+            AssertEqual(0, oMid, "Start oldY=0 for upward nav");
+            AssertEqual(-614, nMid, "Start newY=-(H+gap) for upward nav");
+
+            using (LayeredDibSurface src = new LayeredDibSurface())
+            using (LayeredDibSurface dst = new LayeredDibSurface())
+            {
+                AssertTrue(src.EnsureSize(16, 16), "src DIB created");
+                AssertTrue(dst.EnsureSize(16, 16), "dst DIB created");
+                src.FillRectOpaque(new System.Drawing.Rectangle(0, 0, 16, 16), System.Drawing.Color.FromArgb(255, 30, 40, 50));
+                dst.BlitFrom(src, 0, 0, 0, 0, 16, 16);
+                dst.ClearRectTransparent(new System.Drawing.Rectangle(10, 0, 6, 4));
+                AssertEqual(255, dst.Canvas.GetPixel(2, 2).A, "Blitted pixel stays opaque");
+                AssertEqual(0, dst.Canvas.GetPixel(12, 1).A, "Cutout pixel becomes transparent");
+            }
+        }
+
+        static void TestConfigDrumMath()
+        {
+            AssertEqual(1f, ConfigDrumMath.ComputeDrumItemOpacity(70f, 140f, 28f), "Center item fully opaque");
+            AssertEqual(0f, ConfigDrumMath.ComputeDrumItemOpacity(0f, 140f, 28f), "Top edge fades to 0");
+            AssertEqual(0f, ConfigDrumMath.ComputeDrumItemOpacity(140f, 140f, 28f), "Bottom edge fades to 0");
+            float midFade = ConfigDrumMath.ComputeDrumItemOpacity(14f, 140f, 28f);
+            AssertTrue(midFade > 0.2f && midFade < 0.8f, "Smooth mid-fade inside top band");
+
+            AssertEqual(0f, ConfigDrumMath.ComputeMaxScroll(3, 36, 140, 16), "3 items fit in 140px with peek");
+            AssertTrue(ConfigDrumMath.ComputeMaxScroll(15, 36, 140, 16) > 400f, "15 items produce scrollable drum range");
         }
     }
 }

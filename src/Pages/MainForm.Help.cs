@@ -200,7 +200,7 @@ namespace ZapretManager
                                "3. Проверить именно видеопоток можно кнопкой «Проверить сейчас» во вкладке «Тестирование».",
                     Actions = new List<FaqActionLink>
                     {
-                        new FaqActionLink { Label = "Автоподбор лучшей стратегии", PageIcon = GlyphKind.Shield, Navigate = () => NavigateAndHighlight(0, () => btnSmartSelect) },
+                        new FaqActionLink { Label = "Автоподбор лучшей стратегии", PageIcon = GlyphKind.Shield, Navigate = () => NavigateAndHighlight(0, () => happWizardSplitBtn) },
                         new FaqActionLink { Label = "Параметр YouTube WS", PageIcon = GlyphKind.Shield, Navigate = () => NavigateAndHighlight(0, () => pnlSubYtWs) },
                         new FaqActionLink { Label = "Проверить в «Тестировании»", PageIcon = GlyphKind.Pulse, Navigate = () => NavigateAndHighlight(1, () => btnProbeRun) }
                     }
@@ -217,7 +217,7 @@ namespace ZapretManager
                                "3. Если Discord всё равно «залип», полностью перезапустите его или очистите кэш во вкладке «Служба и система».",
                     Actions = new List<FaqActionLink>
                     {
-                        new FaqActionLink { Label = "Подбор параметров", PageIcon = GlyphKind.Shield, Navigate = () => NavigateAndHighlight(0, () => btnTuneParamsStub) },
+                        new FaqActionLink { Label = "Подбор параметров", PageIcon = GlyphKind.Shield, Navigate = () => NavigateAndHighlight(0, () => happWizardSplitBtn) },
                         new FaqActionLink { Label = "Fake-пакеты (Discord UDP)", PageIcon = GlyphKind.Shield, Navigate = () => NavigateAndHighlight(0, () => pnlSubFake) },
                         new FaqActionLink { Label = "Инструменты Discord", PageIcon = GlyphKind.Service, Navigate = () => NavigateAndHighlight(4, () => cardTools) }
                     }
@@ -239,7 +239,7 @@ namespace ZapretManager
                     Actions = new List<FaqActionLink>
                     {
                         new FaqActionLink { Label = "Открыть «Списки доменов» (+ Добавить)", PageIcon = GlyphKind.Globe, Navigate = () => NavigateAndHighlight(2, () => btnListsAdd, () => { if (segListsTab != null) segListsTab.SelectedIndex = 0; }) },
-                        new FaqActionLink { Label = "Перезапустить обход", PageIcon = GlyphKind.Shield, Navigate = () => NavigateAndHighlight(0, () => btnRestart) }
+                        new FaqActionLink { Label = "Перезапустить обход", PageIcon = GlyphKind.Shield, Navigate = () => NavigateAndHighlight(0, () => btnHappRestart) }
                     }
                 },
                 new FaqArticle
@@ -255,7 +255,7 @@ namespace ZapretManager
                     Actions = new List<FaqActionLink>
                     {
                         new FaqActionLink { Label = "Открыть «Исключения»", PageIcon = GlyphKind.Globe, Navigate = () => NavigateAndHighlight(2, () => btnListsAdd, () => { if (segListsTab != null) segListsTab.SelectedIndex = 1; }) },
-                        new FaqActionLink { Label = "Перезапустить обход", PageIcon = GlyphKind.Shield, Navigate = () => NavigateAndHighlight(0, () => btnRestart) }
+                        new FaqActionLink { Label = "Перезапустить обход", PageIcon = GlyphKind.Shield, Navigate = () => NavigateAndHighlight(0, () => btnHappRestart) }
                     }
                 },
                 new FaqArticle
@@ -299,7 +299,7 @@ namespace ZapretManager
                                "• Чтобы сама оболочка Zapret Manager тоже запускалась с Windows в трее, включите соответствующий тумблер в «Настройках».",
                     Actions = new List<FaqActionLink>
                     {
-                        new FaqActionLink { Label = "Кнопка «Установить службу»", PageIcon = GlyphKind.Shield, Navigate = () => NavigateAndHighlight(0, () => btnInstall) },
+                        new FaqActionLink { Label = "Режим службы (автозапуск)", PageIcon = GlyphKind.Shield, Navigate = () => NavigateAndHighlight(0, () => pnlHappModePill) },
                         new FaqActionLink { Label = "Автозапуск в «Настройках»", PageIcon = GlyphKind.Settings, Navigate = () => NavigateAndHighlight(5, () => chkAutostart) }
                     }
                 },
@@ -313,8 +313,8 @@ namespace ZapretManager
                     Solution = "Если вы только открыли программу — нажмите «Мастер настройки». Он за один проход найдёт рабочую стратегию, подберёт параметры (IPSet, YouTube WS, Fake-пакеты) и сохранит результат в «Пресеты». В будущем между сохранёнными связками можно переключаться в один клик.",
                     Actions = new List<FaqActionLink>
                     {
-                        new FaqActionLink { Label = "Кнопка «Мастер настройки»", PageIcon = GlyphKind.Shield, Navigate = () => NavigateAndHighlight(0, () => btnHeroWizard) },
-                        new FaqActionLink { Label = "Строка «Пресеты»", PageIcon = GlyphKind.Shield, Navigate = () => NavigateAndHighlight(0, () => presetsStrip) }
+                        new FaqActionLink { Label = "Кнопка «Мастер настройки»", PageIcon = GlyphKind.Shield, Navigate = () => NavigateAndHighlight(0, () => happWizardSplitBtn) },
+                        new FaqActionLink { Label = "Строка «Конфигурации»", PageIcon = GlyphKind.Shield, Navigate = () => NavigateAndHighlight(0, () => configDrum) }
                     }
                 },
                 new FaqArticle
@@ -329,7 +329,7 @@ namespace ZapretManager
                     Actions = new List<FaqActionLink>
                     {
                         new FaqActionLink { Label = "Проверить доступность", PageIcon = GlyphKind.Pulse, Navigate = () => NavigateAndHighlight(1, () => btnProbeRun) },
-                        new FaqActionLink { Label = "Автоподбор стратегии", PageIcon = GlyphKind.Shield, Navigate = () => NavigateAndHighlight(0, () => btnSmartSelect) },
+                        new FaqActionLink { Label = "Автоподбор стратегии", PageIcon = GlyphKind.Shield, Navigate = () => NavigateAndHighlight(0, () => happWizardSplitBtn) },
                         new FaqActionLink { Label = "Детектор падений", PageIcon = GlyphKind.Settings, Navigate = () => NavigateAndHighlight(5, () => chkWatchdog) }
                     }
                 },

@@ -12,6 +12,56 @@ using System.Windows.Forms;
 
 namespace ZapretManager
 {
+    public static class PageScrollTransitionMath
+    {
+        public static double ComputeDurationMs(int indexDelta)
+        {
+            return Math.Min(460.0, 380.0 + Math.Abs(indexDelta) * 14.0);
+        }
+
+        public static double EaseOutQuart(double u)
+        {
+            if (u <= 0.0) return 0.0;
+            if (u >= 1.0) return 1.0;
+
+            const double p1x = 0.32;
+            const double p1y = 0.0;
+            const double p2x = 0.16;
+            const double p2y = 1.0;
+
+            double t = u;
+            for (int i = 0; i < 6; i++)
+            {
+                double inv = 1.0 - t;
+                double x = 3.0 * inv * inv * t * p1x + 3.0 * inv * t * t * p2x + t * t * t;
+                double dx = 3.0 * inv * inv * p1x + 6.0 * inv * t * (p2x - p1x) + 3.0 * t * t * (1.0 - p2x);
+                if (Math.Abs(dx) < 1e-6) break;
+                t -= (x - u) / dx;
+                if (t < 0.0) t = 0.0;
+                else if (t > 1.0) t = 1.0;
+            }
+
+            double invT = 1.0 - t;
+            return 3.0 * invT * invT * t * p1y + 3.0 * invT * t * t * p2y + t * t * t;
+        }
+
+        public static void ComputeOffsets(double u, int viewportH, int gap, int direction, out int oldY, out int newY)
+        {
+            int total = Math.Max(0, viewportH + Math.Max(0, gap));
+            int shift = (int)Math.Round(EaseOutQuart(u) * total);
+            if (direction >= 0)
+            {
+                oldY = -shift;
+                newY = total - shift;
+            }
+            else
+            {
+                oldY = shift;
+                newY = -total + shift;
+            }
+        }
+    }
+
     public sealed partial class MainForm : Form
     {
         readonly bool startedInTray;
@@ -74,6 +124,9 @@ namespace ZapretManager
         bool sidebarExpanded;
         int helpArticlesThemeGen = -1;
         ThemeCrossfadeForm activeThemeFade;
+        PageScrollCanvas pageScrollCanvas;
+        Action pendingPostScrollAction;
+        object navAnimPumpToken;
         float navIndicatorY = 14f;
         float navIndicatorTargetY = 14f;
         ParticleHostPanel sidebarFooter;
@@ -477,6 +530,218 @@ namespace ZapretManager
                     StopPump();
                     dib.Dispose();
                     if (snapshot != null) { snapshot.Dispose(); snapshot = null; }
+                }
+                base.Dispose(disposing);
+            }
+        }
+
+        sealed class PageScrollCanvas : Control
+        {
+            readonly LayeredDibSurface oldDib = new LayeredDibSurface();
+            readonly LayeredDibSurface newDib = new LayeredDibSurface();
+            readonly LayeredDibSurface frameDib = new LayeredDibSurface();
+            readonly LayeredDibSurface pillsDib = new LayeredDibSurface();
+            readonly Stopwatch sw = new Stopwatch();
+            Color gapBg;
+            Rectangle pillsRect;
+            bool hasPills;
+            int direction = 1;
+            int gapPx = 14;
+            double durationMs = 394.0;
+            double currentU;
+            bool scrolling;
+            object pumpToken;
+
+            public LayeredDibSurface OldSurface { get { return oldDib; } }
+            public LayeredDibSurface NewSurface { get { return newDib; } }
+            public LayeredDibSurface PillsSurface { get { return pillsDib; } }
+            public bool IsScrolling { get { return scrolling; } }
+
+            public event Action ScrollCompleted;
+
+            public PageScrollCanvas()
+            {
+                TabStop = false;
+                Visible = false;
+                SetStyle(ControlStyles.AllPaintingInWmPaint
+                    | ControlStyles.UserPaint
+                    | ControlStyles.Opaque, true);
+            }
+
+            void SetPillsCutout(Rectangle pillsCutout)
+            {
+                pillsRect = pillsCutout;
+                hasPills = pillsCutout.Width > 0 && pillsCutout.Height > 0
+                    && pillsDib.Width >= pillsCutout.Width && pillsDib.Height >= pillsCutout.Height;
+            }
+
+            void ComposeFrame(double u)
+            {
+                int w = frameDib.Width;
+                int h = frameDib.Height;
+                if (w <= 0 || h <= 0) return;
+
+                int oldY;
+                int newY;
+                PageScrollTransitionMath.ComputeOffsets(u, h, gapPx, direction, out oldY, out newY);
+
+                int oldBot = oldY + h;
+                int newBot = newY + h;
+                int gapTop = Math.Min(oldBot, newBot);
+                int gapBot = Math.Max(oldY, newY);
+                if (gapBot > gapTop)
+                {
+                    int gy1 = Math.Max(0, gapTop);
+                    int gy2 = Math.Min(h, gapBot);
+                    if (gy2 > gy1)
+                        frameDib.FillRectOpaque(new Rectangle(0, gy1, w, gy2 - gy1), gapBg);
+                }
+
+                if (oldY > -h && oldY < h)
+                {
+                    int dstY = Math.Max(0, oldY);
+                    int srcY = Math.Max(0, -oldY);
+                    int sliceH = Math.Min(h - dstY, h - srcY);
+                    if (sliceH > 0) frameDib.BlitFrom(oldDib, 0, dstY, 0, srcY, w, sliceH);
+                }
+
+                if (newY > -h && newY < h)
+                {
+                    int dstY = Math.Max(0, newY);
+                    int srcY = Math.Max(0, -newY);
+                    int sliceH = Math.Min(h - dstY, h - srcY);
+                    if (sliceH > 0) frameDib.BlitFrom(newDib, 0, dstY, 0, srcY, w, sliceH);
+                }
+
+                if (hasPills)
+                    frameDib.BlitFrom(pillsDib, pillsRect.X, pillsRect.Y, 0, 0, pillsRect.Width, pillsRect.Height);
+            }
+
+            void PresentFrameNow()
+            {
+                if (IsDisposed || !IsHandleCreated || !Visible) return;
+                int w = Math.Min(ClientSize.Width, frameDib.Width);
+                int h = Math.Min(ClientSize.Height, frameDib.Height);
+                if (w <= 0 || h <= 0) return;
+                IntPtr hdc = GetDC(Handle);
+                if (hdc == IntPtr.Zero) return;
+                try { frameDib.BlitToHdc(hdc, 0, 0, 0, 0, w, h); }
+                finally { ReleaseDC(Handle, hdc); }
+            }
+
+            public void PrepareAndShowOld(int w, int h, Color bg, Rectangle pillsCutout)
+            {
+                if (IsDisposed || w < 20 || h < 20) return;
+                if (!frameDib.EnsureSize(w, h)) return;
+                gapBg = bg;
+                currentU = 0.0;
+                scrolling = false;
+                SetPillsCutout(pillsCutout);
+                frameDib.BlitFrom(oldDib, 0, 0, 0, 0, w, h);
+                if (hasPills)
+                    frameDib.BlitFrom(pillsDib, pillsRect.X, pillsRect.Y, 0, 0, pillsRect.Width, pillsRect.Height);
+                Bounds = new Rectangle(0, 0, w, h);
+                Visible = true;
+                BringToFront();
+                PresentFrameNow();
+            }
+
+            public bool CaptureMidFlightIntoOld(int w, int h, Color bg, Rectangle pillsCutout)
+            {
+                if (IsDisposed || !scrolling || frameDib.Width != w || frameDib.Height != h) return false;
+                StopPump();
+                scrolling = false;
+                if (!oldDib.EnsureSize(w, h)) return false;
+                oldDib.BlitFrom(frameDib, 0, 0, 0, 0, w, h);
+                if (pillsCutout.Width > 0 && pillsCutout.Height > 0)
+                    oldDib.FillRectOpaque(pillsCutout, bg);
+                gapBg = bg;
+                currentU = 0.0;
+                SetPillsCutout(pillsCutout);
+                Bounds = new Rectangle(0, 0, w, h);
+                Visible = true;
+                BringToFront();
+                return true;
+            }
+
+            public void StartScroll(int dir, int gap, double durMs)
+            {
+                if (IsDisposed || oldDib.Width <= 0 || newDib.Width <= 0 || frameDib.Width <= 0)
+                {
+                    CancelImmediate();
+                    return;
+                }
+                direction = dir;
+                gapPx = Math.Max(0, gap);
+                durationMs = Math.Max(120.0, durMs);
+                currentU = 0.0;
+                scrolling = true;
+                sw.Restart();
+                StopPump();
+                pumpToken = HighFreqFramePump.Subscribe(this, StepScroll, 120.0);
+                ComposeFrame(0.0);
+                PresentFrameNow();
+            }
+
+            void StopPump()
+            {
+                if (pumpToken != null)
+                {
+                    HighFreqFramePump.Unsubscribe(pumpToken);
+                    pumpToken = null;
+                }
+            }
+
+            void StepScroll()
+            {
+                if (IsDisposed || !scrolling)
+                {
+                    StopPump();
+                    return;
+                }
+                currentU = Math.Min(1.0, sw.Elapsed.TotalMilliseconds / durationMs);
+                ComposeFrame(currentU);
+                PresentFrameNow();
+                if (currentU >= 1.0)
+                {
+                    StopPump();
+                    scrolling = false;
+                    Visible = false;
+                    Action cb = ScrollCompleted;
+                    if (cb != null) cb();
+                }
+            }
+
+            public void CancelImmediate()
+            {
+                StopPump();
+                scrolling = false;
+                if (!IsDisposed) Visible = false;
+            }
+
+            protected override void OnPaintBackground(PaintEventArgs pevent)
+            {
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                int w = Math.Min(ClientSize.Width, frameDib.Width);
+                int h = Math.Min(ClientSize.Height, frameDib.Height);
+                if (w <= 0 || h <= 0) return;
+                IntPtr dstHdc = e.Graphics.GetHdc();
+                try { frameDib.BlitToHdc(dstHdc, 0, 0, 0, 0, w, h); }
+                finally { e.Graphics.ReleaseHdc(dstHdc); }
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing)
+                {
+                    StopPump();
+                    oldDib.Dispose();
+                    newDib.Dispose();
+                    frameDib.Dispose();
+                    pillsDib.Dispose();
                 }
                 base.Dispose(disposing);
             }
@@ -940,6 +1205,17 @@ namespace ZapretManager
         static extern bool PrintWindow(IntPtr hwnd, IntPtr hdcBlt, uint nFlags);
 
         const uint PW_RENDERFULLCONTENT = 0x00000002;
+        const int WM_PRINT = 0x0317;
+        const int PRF_ALL = 0x0000001F;
+
+        [DllImport("user32.dll")]
+        static extern IntPtr GetDC(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+
+        [DllImport("gdi32.dll")]
+        static extern bool SetViewportOrgEx(IntPtr hdc, int X, int Y, IntPtr lpPoint);
 
         [DllImport("user32.dll")]
         static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
@@ -1982,6 +2258,7 @@ namespace ZapretManager
             UiAnim.IsWindowDragging = nowActive;
             if (nowActive)
             {
+                CancelActivePageScroll();
                 if (updateDropdown != null) CloseUpdateDropdown(immediate: true);
                 if (presetDropdown != null) ClosePresetDropdown(immediate: true);
                 if (presetTooltipPopup != null) ClosePresetTooltip();
@@ -2207,6 +2484,7 @@ namespace ZapretManager
             };
             Resize += delegate
             {
+                CancelActivePageScroll();
                 CloseUpdateDropdown(immediate: true);
                 ClosePresetDropdown(immediate: true);
                 ClosePresetTooltip();
@@ -2659,27 +2937,7 @@ namespace ZapretManager
                 }
             };
             navAnimTimer = new System.Windows.Forms.Timer { Interval = 16 };
-            navAnimTimer.Tick += delegate
-            {
-                long now = navAnimClock.ElapsedTicks;
-                double dt = (double)(now - navAnimLastTicks) / Stopwatch.Frequency;
-                navAnimLastTicks = now;
-                if (dt <= 0.0 || dt > 0.08) dt = 1.0 / 120.0;
-
-                float diff = navIndicatorTargetY - navIndicatorY;
-                if (Math.Abs(diff) < 0.35f)
-                {
-                    navIndicatorY = navIndicatorTargetY;
-                    navAnimTimer.Stop();
-                    navAnimClock.Stop();
-                }
-                else
-                {
-                    float k = (float)(1.0 - Math.Exp(-24.0 * dt));
-                    navIndicatorY += diff * k;
-                }
-                sidebarNavPanel.Invalidate(new Rectangle(0, 0, S(12), sidebarNavPanel.Height));
-            };
+            navAnimTimer.Tick += delegate { StepNavIndicator(); };
 
             sidebarPanel.Controls.Add(sidebarNavPanel);
             sidebarPanel.Controls.Add(sidebarFooter);
@@ -2806,6 +3064,18 @@ namespace ZapretManager
             rightWrap.Controls.Add(contentHost);
             rightWrap.Controls.Add(pnlOutageBanner);
             rightWrap.Controls.Add(headerPanel);
+            pageScrollCanvas = new PageScrollCanvas();
+            pageScrollCanvas.ScrollCompleted += delegate
+            {
+                Action post = pendingPostScrollAction;
+                pendingPostScrollAction = null;
+                if (IsDisposed) return;
+                particles.DeferNextFrame(0);
+                if (Theme.Current.HasParticles && particleOverlay != null && !particleOverlay.IsDisposed)
+                    particleOverlay.ForceRedraw();
+                if (post != null) post();
+            };
+            rightWrap.Controls.Add(pageScrollCanvas);
 
             sidebarDimOverlay = new SidebarDimScrim();
             sidebarDimOverlay.ScrimClicked += delegate
@@ -3100,6 +3370,133 @@ namespace ZapretManager
             });
         }
 
+        void StopNavIndicatorPump()
+        {
+            if (navAnimPumpToken != null)
+            {
+                HighFreqFramePump.Unsubscribe(navAnimPumpToken);
+                navAnimPumpToken = null;
+            }
+            if (navAnimTimer != null) navAnimTimer.Stop();
+            navAnimClock.Stop();
+        }
+
+        void StepNavIndicator()
+        {
+            if (IsDisposed || sidebarNavPanel == null || sidebarNavPanel.IsDisposed)
+            {
+                StopNavIndicatorPump();
+                return;
+            }
+            long now = navAnimClock.ElapsedTicks;
+            double dt = (double)(now - navAnimLastTicks) / Stopwatch.Frequency;
+            navAnimLastTicks = now;
+            if (dt <= 0.0 || dt > 0.08) dt = 1.0 / 120.0;
+
+            float diff = navIndicatorTargetY - navIndicatorY;
+            if (Math.Abs(diff) < 0.35f)
+            {
+                navIndicatorY = navIndicatorTargetY;
+                StopNavIndicatorPump();
+            }
+            else
+            {
+                float k = (float)(1.0 - Math.Exp(-13.5 * dt));
+                navIndicatorY += diff * k;
+            }
+            sidebarNavPanel.Invalidate(new Rectangle(0, 0, S(12), sidebarNavPanel.Height));
+        }
+
+        void CancelActivePageScroll()
+        {
+            pendingPostScrollAction = null;
+            if (pageScrollCanvas != null && !pageScrollCanvas.IsDisposed)
+                pageScrollCanvas.CancelImmediate();
+        }
+
+        void RenderRightWrapIntoDib(LayeredDibSurface dst, Color bg, Rectangle erasePills)
+        {
+            if (rightWrapPanel == null || rightWrapPanel.IsDisposed) return;
+            int w = rightWrapPanel.ClientSize.Width;
+            int h = rightWrapPanel.ClientSize.Height;
+            if (w < 20 || h < 20 || !dst.EnsureSize(w, h)) return;
+            dst.FillRectOpaque(new Rectangle(0, 0, w, h), bg);
+
+            Control[] layers = new Control[] { contentHost, pnlOutageBanner, headerPanel };
+            for (int i = 0; i < layers.Length; i++)
+            {
+                Control c = layers[i];
+                if (c == null || c.IsDisposed || !c.Visible || !c.IsHandleCreated) continue;
+                SetViewportOrgEx(dst.MemoryDc, c.Left, c.Top, IntPtr.Zero);
+                SendMessage(c.Handle, WM_PRINT, dst.MemoryDc, (IntPtr)PRF_ALL);
+            }
+            SetViewportOrgEx(dst.MemoryDc, 0, 0, IntPtr.Zero);
+
+            if (erasePills.Width > 0 && erasePills.Height > 0)
+                dst.FillRectOpaque(erasePills, bg);
+        }
+
+        Rectangle ComputeHeaderPillsCutout()
+        {
+            if (rightWrapPanel == null || headerPanel == null || rightWrapPanel.IsDisposed || headerPanel.IsDisposed)
+                return Rectangle.Empty;
+            int minLeft = rightWrapPanel.ClientSize.Width;
+            Control[] pinned = new Control[] { btnHeaderUpdate, lblPillDiscord, lblPillYouTube, lblTransientStatus };
+            bool any = false;
+            for (int i = 0; i < pinned.Length; i++)
+            {
+                Control c = pinned[i];
+                if (c != null && !c.IsDisposed && c.Visible && c.Width > 0)
+                {
+                    if (c.Left < minLeft) minLeft = c.Left;
+                    any = true;
+                }
+            }
+            if (!any) return Rectangle.Empty;
+            int x = Math.Max(0, minLeft - S(8));
+            int w = Math.Max(0, rightWrapPanel.ClientSize.Width - x);
+            int h = Math.Max(0, Math.Min(headerPanel.Height, rightWrapPanel.ClientSize.Height));
+            return new Rectangle(x, 0, w, h);
+        }
+
+        Bitmap CaptureControlRegionFast(Control target)
+        {
+            if (target == null || target.IsDisposed || !target.IsHandleCreated) return null;
+            Size tsz = target.ClientSize;
+            Rectangle winBounds = Bounds;
+            if (tsz.Width < 20 || tsz.Height < 20 || winBounds.Width < 20 || winBounds.Height < 20)
+                return null;
+
+            Point orig = target.PointToScreen(Point.Empty);
+            int ox = orig.X - winBounds.Left;
+            int oy = orig.Y - winBounds.Top;
+            if (ox < 0 || oy < 0 || ox + tsz.Width > winBounds.Width || oy + tsz.Height > winBounds.Height)
+                return null;
+
+            using (Bitmap full = new Bitmap(winBounds.Width, winBounds.Height, System.Drawing.Imaging.PixelFormat.Format24bppRgb))
+            {
+                bool ok = false;
+                try
+                {
+                    using (Graphics gf = Graphics.FromImage(full))
+                    {
+                        IntPtr hdc = gf.GetHdc();
+                        try { ok = PrintWindow(Handle, hdc, PW_RENDERFULLCONTENT); }
+                        finally { gf.ReleaseHdc(hdc); }
+                    }
+                }
+                catch { ok = false; }
+
+                if (!ok)
+                    DrawToBitmap(full, new Rectangle(0, 0, winBounds.Width, winBounds.Height));
+
+                Bitmap crop = new Bitmap(tsz.Width, tsz.Height, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+                using (Graphics g = Graphics.FromImage(crop))
+                    g.DrawImage(full, new Rectangle(0, 0, tsz.Width, tsz.Height), new Rectangle(ox, oy, tsz.Width, tsz.Height), GraphicsUnit.Pixel);
+                return crop;
+            }
+        }
+
         void NavigateAndHighlight(int pageIndex, Func<Control> resolveTarget, Action beforeHighlight = null)
         {
             UiHighlightBeacon.Clear();
@@ -3108,18 +3505,38 @@ namespace ZapretManager
             {
                 try { beforeHighlight(); } catch { }
             }
-            BeginUi(delegate
+            Action trigger = delegate
             {
-                Control target = resolveTarget != null ? resolveTarget() : null;
-                if (target != null && !target.IsDisposed)
-                    UiHighlightBeacon.Highlight(target, 3800);
-            });
+                BeginUi(delegate
+                {
+                    Control target = resolveTarget != null ? resolveTarget() : null;
+                    if (target != null && !target.IsDisposed)
+                        UiHighlightBeacon.Highlight(target, 3800);
+                });
+            };
+            if (pageScrollCanvas != null && pageScrollCanvas.IsScrolling)
+                pendingPostScrollAction = trigger;
+            else
+                trigger();
         }
 
         void SwitchPage(int index)
         {
             if (index < 0 || index >= navEntries.Count) return;
-            if (sidebarExpanded) SetSidebarExpanded(false);
+            if (sidebarExpanded)
+            {
+                SetSidebarExpanded(false);
+                if (sidebarWidthAnimTimer != null) sidebarWidthAnimTimer.Stop();
+                sidebarWidthClock.Stop();
+                sidebarCurrentW = S(SidebarWidth);
+                sidebarTargetW = sidebarCurrentW;
+                ApplySidebarCurrentWidth();
+                if (sidebarDimOverlay != null && !sidebarDimOverlay.IsDisposed)
+                {
+                    sidebarDimOverlay.Visible = false;
+                    sidebarDimOverlay.ClearBackdrop();
+                }
+            }
             UiHighlightBeacon.Clear();
             CloseProbeDetailPopup();
             CloseCompareDetailPopup();
@@ -3127,15 +3544,67 @@ namespace ZapretManager
             ClosePresetTooltip();
             CloseHeaderPillTooltip();
             ClosePresetDropdown(immediate: true);
+            CloseHappPopups();
             CloseUpdateDropdown(immediate: true);
 
             if (index == currentPageIndex && navEntries[index].Page.Visible)
                 return;
 
-            currentPageIndex = index;
-            particles.DeferNextFrame(55);
+            int oldIndex = currentPageIndex;
+            bool canAnimate = oldIndex >= 0
+                && oldIndex != index
+                && IsHandleCreated
+                && Visible
+                && WindowState != FormWindowState.Minimized
+                && !IsWindowDragActive
+                && activeThemeFade == null
+                && pageScrollCanvas != null
+                && !pageScrollCanvas.IsDisposed
+                && rightWrapPanel != null
+                && !rightWrapPanel.IsDisposed
+                && rightWrapPanel.Visible
+                && rightWrapPanel.ClientSize.Width >= 40
+                && rightWrapPanel.ClientSize.Height >= 40;
 
-            bool freeze = contentHost != null && !contentHost.IsDisposed && contentHost.IsHandleCreated && contentHost.Visible;
+            bool startedScroll = false;
+            Rectangle cutout = Rectangle.Empty;
+            Color bgCol = Theme.Current.BgMain;
+            if (canAnimate)
+            {
+                int w = rightWrapPanel.ClientSize.Width;
+                int h = rightWrapPanel.ClientSize.Height;
+                cutout = ComputeHeaderPillsCutout();
+                if (pageScrollCanvas.IsScrolling)
+                {
+                    startedScroll = pageScrollCanvas.CaptureMidFlightIntoOld(w, h, bgCol, cutout);
+                }
+                else
+                {
+                    IntPtr hdc = GetDC(rightWrapPanel.Handle);
+                    if (hdc != IntPtr.Zero)
+                    {
+                        try
+                        {
+                            startedScroll = pageScrollCanvas.OldSurface.CaptureFromHdc(hdc, 0, 0, w, h);
+                            if (startedScroll && cutout.Width > 0 && cutout.Height > 0)
+                                pageScrollCanvas.PillsSurface.CaptureFromHdc(hdc, cutout.X, cutout.Y, cutout.Width, cutout.Height);
+                        }
+                        finally { ReleaseDC(rightWrapPanel.Handle, hdc); }
+                    }
+                    if (startedScroll)
+                    {
+                        if (cutout.Width > 0 && cutout.Height > 0)
+                            pageScrollCanvas.OldSurface.FillRectOpaque(cutout, bgCol);
+                        pageScrollCanvas.PrepareAndShowOld(w, h, bgCol, cutout);
+                    }
+                }
+            }
+
+            currentPageIndex = index;
+            if (!startedScroll)
+                particles.DeferNextFrame(55);
+
+            bool freeze = !startedScroll && contentHost != null && !contentHost.IsDisposed && contentHost.IsHandleCreated && contentHost.Visible;
             if (freeze)
                 SendMessage(contentHost.Handle, WM_SETREDRAW, IntPtr.Zero, IntPtr.Zero);
             if (contentHost != null && !contentHost.IsDisposed)
@@ -3168,6 +3637,7 @@ namespace ZapretManager
 
                 activeEntry.Page.Visible = true;
                 activeEntry.Page.BringToFront();
+                activeEntry.Page.CreateControl();
             }
             finally
             {
@@ -3183,14 +3653,40 @@ namespace ZapretManager
 
             UpdateNavStyles();
             UpdateLivePingSchedule();
-            if (index == 0)
+
+            Action deferredTabAction = delegate
             {
-                if (listStrategies != null) listStrategies.Invalidate();
-                if (pnlStratCols != null) pnlStratCols.Invalidate();
-                UpdateStrategyInfo();
+                if (IsDisposed) return;
+                if (index == 0)
+                {
+                    if (listStrategies != null) listStrategies.Invalidate();
+                    if (pnlStratCols != null) pnlStratCols.Invalidate();
+                    UpdateStrategyInfo();
+                }
+                if (index == 4) { RefreshServiceDetails(); ScanConflictsAsync(showToast: false); }
+                if (index == 6) { lastWinwsRunningCheckTick = 0; PollWinwsLiveLog(); }
+            };
+
+            if (startedScroll)
+            {
+                rightWrapPanel.PerformLayout();
+                RenderRightWrapIntoDib(pageScrollCanvas.NewSurface, bgCol, cutout);
+                int dir = index > oldIndex ? 1 : -1;
+                double durMs = PageScrollTransitionMath.ComputeDurationMs(index - oldIndex);
+                particles.DeferNextFrame((int)durMs + 30);
+                Action prevPost = pendingPostScrollAction;
+                pendingPostScrollAction = delegate
+                {
+                    deferredTabAction();
+                    if (prevPost != null) prevPost();
+                };
+                pageScrollCanvas.BringToFront();
+                pageScrollCanvas.StartScroll(dir, S(14), durMs);
             }
-            if (index == 4) { RefreshServiceDetails(); ScanConflictsAsync(showToast: false); }
-            if (index == 6) { lastWinwsRunningCheckTick = 0; PollWinwsLiveLog(); }
+            else
+            {
+                deferredTabAction();
+            }
         }
 
         void UpdateLivePingSchedule()
@@ -3236,13 +3732,15 @@ namespace ZapretManager
                         navAnimClock.Restart();
                         navAnimLastTicks = 0;
                     }
-                    if (!navAnimTimer.Enabled) navAnimTimer.Start();
+                    if (navAnimPumpToken == null && IsHandleCreated && Visible)
+                        navAnimPumpToken = HighFreqFramePump.Subscribe(this, StepNavIndicator, 120.0);
+                    else if (navAnimPumpToken == null && !navAnimTimer.Enabled)
+                        navAnimTimer.Start();
                 }
                 else
                 {
                     navIndicatorY = navIndicatorTargetY;
-                    navAnimTimer.Stop();
-                    navAnimClock.Stop();
+                    StopNavIndicatorPump();
                 }
                 sidebarNavPanel.Invalidate(new Rectangle(0, 0, S(12), sidebarNavPanel.Height));
             }
@@ -3343,6 +3841,7 @@ namespace ZapretManager
 
         void ApplyThemeSmooth(Action mutateTheme, int durationMs = 550, bool keepParticlesVisible = false)
         {
+            CancelActivePageScroll();
             if (IsDisposed || !IsHandleCreated || !Visible || WindowState == FormWindowState.Minimized || IsWindowDragActive)
             {
                 if (mutateTheme != null) mutateTheme();
@@ -3610,6 +4109,7 @@ namespace ZapretManager
             RefreshQuickThemeButtons();
             RefreshHelpTheme();
             if (btnHeroPower != null && !btnHeroPower.IsDisposed) btnHeroPower.Invalidate();
+            RefreshHappTheme();
             if (btnSidePower != null && !btnSidePower.IsDisposed) btnSidePower.Invalidate();
             if (lvProbeDiscord != null) lvProbeDiscord.Invalidate();
             if (lvProbeYouTube != null) lvProbeYouTube.Invalidate();
@@ -3806,6 +4306,7 @@ namespace ZapretManager
 
             if (btnHeroPower != null) btnHeroPower.SetState(iconState);
             if (btnSidePower != null) btnSidePower.SetState(iconState);
+            UpdateHappBypassVisuals(st, strategy);
 
             ThemePalette p = Theme.Current;
             if (!Zapret.HasActiveVersion)
@@ -4098,7 +4599,12 @@ namespace ZapretManager
                 return;
             }
             if (btnSidePower != null) btnSidePower.SetState(TrayIconState.Busy);
-            if (btnHeroPower != null) btnHeroPower.SetState(TrayIconState.Busy);
+            if (btnHeroPower != null)
+            {
+                btnHeroPower.SetState(TrayIconState.Busy);
+                btnHeroPower.OrbStatusText = lastKnownRunningForTimer ? "ОСТАНОВКА…" : "ЗАПУСК…";
+                if (pnlOrbCaption != null && !pnlOrbCaption.IsDisposed) pnlOrbCaption.Invalidate();
+            }
             sideStatusText = "Переключение…";
             UpdateSidebarPowerTooltip();
 
@@ -4229,9 +4735,11 @@ namespace ZapretManager
 
         public void HideToTray()
         {
+            CancelActivePageScroll();
             particles.Pause();
             if (particleOverlay != null) particleOverlay.Hide();
             if (updateBadgeTimer != null) updateBadgeTimer.Stop();
+            if (happUptimeTimer != null) happUptimeTimer.Stop();
             Hide();
             if (titleBar != null && !titleBar.IsDisposed) titleBar.SyncFestiveState(resetPopped: false);
             ShowInTaskbar = false;
@@ -4256,6 +4764,8 @@ namespace ZapretManager
                 particles.Start();
                 if (particleOverlay != null) particleOverlay.SyncVisibility();
             }
+            if (lastKnownRunningForTimer && happUptimeTimer != null && !happUptimeTimer.Enabled)
+                happUptimeTimer.Start();
             if (WhatsNewDialog.HasUnseen() || pendingSelfUpdate != null)
                 EnsureUpdateBadgeTimer();
         }
@@ -4287,14 +4797,18 @@ namespace ZapretManager
             ClosePresetTooltip();
             CloseHeaderPillTooltip();
             ClosePresetDropdown(immediate: true);
+            CloseHappPopups();
             CloseUpdateDropdown(immediate: true);
             if (sidebarTip != null) { sidebarTip.Dispose(); sidebarTip = null; }
             if (settingsTip != null) { settingsTip.Dispose(); settingsTip = null; }
+            StopNavIndicatorPump();
+            CancelActivePageScroll();
             if (navAnimTimer != null) navAnimTimer.Dispose();
             if (sidebarDimOverlay != null) { sidebarDimOverlay.Dispose(); sidebarDimOverlay = null; }
             if (activeThemeFade != null && !activeThemeFade.IsDisposed) { activeThemeFade.Close(); activeThemeFade.Dispose(); activeThemeFade = null; }
             if (sidebarWidthAnimTimer != null) { sidebarWidthAnimTimer.Stop(); sidebarWidthAnimTimer.Dispose(); }
             if (sidebarLeaveCheckTimer != null) { sidebarLeaveCheckTimer.Stop(); sidebarLeaveCheckTimer.Dispose(); }
+            if (happUptimeTimer != null) { happUptimeTimer.Stop(); happUptimeTimer.Dispose(); happUptimeTimer = null; }
             if (winwsLogTailTimer != null) { winwsLogTailTimer.Stop(); winwsLogTailTimer.Dispose(); }
             if (updateBadgeTimer != null) { updateBadgeTimer.Stop(); updateBadgeTimer.Dispose(); }
             if (toasts != null) toasts.Dispose();

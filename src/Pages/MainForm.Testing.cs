@@ -481,6 +481,7 @@ namespace ZapretManager
             BuildProbeList(displayTargets);
             probeCts = new CancellationTokenSource();
             CancellationToken token = probeCts.Token;
+            if (btnHappPing != null && !btnHappPing.IsDisposed) btnHappPing.IsSpinning = true;
 
             double probeStartNow = NowAnimMs;
             discordHeaderPingChannel.BeginProbe(probeStartNow);
@@ -1077,6 +1078,7 @@ namespace ZapretManager
             (int Replies, int Sent, long AvgMs, bool UsedFallback, bool MediaWsTested, bool MediaWsOk)? voiceSnap = null)
         {
             if (probeCts != null) { probeCts.Dispose(); probeCts = null; }
+            if (btnHappPing != null && !btnHappPing.IsDisposed) btnHappPing.IsSpinning = false;
             btnProbeRun.Enabled = true;
             btnProbeCancel.Enabled = false;
 

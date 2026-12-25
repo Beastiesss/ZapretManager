@@ -429,7 +429,11 @@ namespace ZapretManager
             string cb = (b ?? "").TrimStart('v', 'V').Trim();
             Version va, vb;
             if (Version.TryParse(NormalizeVerString(ca), out va) && Version.TryParse(NormalizeVerString(cb), out vb))
-                return va.CompareTo(vb);
+            {
+                Version na = new Version(va.Major, va.Minor, Math.Max(0, va.Build), Math.Max(0, va.Revision));
+                Version nb = new Version(vb.Major, vb.Minor, Math.Max(0, vb.Build), Math.Max(0, vb.Revision));
+                return na.CompareTo(nb);
+            }
             return string.Compare(ca, cb, StringComparison.OrdinalIgnoreCase);
         }
 

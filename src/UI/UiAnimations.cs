@@ -93,9 +93,41 @@ namespace ZapretManager
         float spinAngle;
         float hoverT;
         float pulsePhase;
+        float orbWavePhase;
         float rippleT = 1f;
+        readonly System.Diagnostics.Stopwatch animClock = new System.Diagnostics.Stopwatch();
+        long lastAnimTicks;
         bool hovered;
         bool pressed;
+        bool orbMode;
+        string orbStatusText = "";
+        string orbTimerText = "";
+
+        public bool OrbMode
+        {
+            get { return orbMode; }
+            set { orbMode = value; Invalidate(); }
+        }
+
+        public string OrbStatusText
+        {
+            get { return orbStatusText; }
+            set
+            {
+                string v = value ?? "";
+                if (v != orbStatusText) { orbStatusText = v; Invalidate(); }
+            }
+        }
+
+        public string OrbTimerText
+        {
+            get { return orbTimerText; }
+            set
+            {
+                string v = value ?? "";
+                if (v != orbTimerText) { orbTimerText = v; Invalidate(); }
+            }
+        }
 
         public TrayIconState State
         {
@@ -124,7 +156,11 @@ namespace ZapretManager
         void EnsureAnim()
         {
             if (!IsDisposed && !animTimer.Enabled)
+            {
+                animClock.Restart();
+                lastAnimTicks = 0;
                 animTimer.Start();
+            }
         }
 
         protected override void OnVisibleChanged(EventArgs e)
@@ -161,7 +197,10 @@ namespace ZapretManager
                 }
 
                 if (next == TrayIconState.Running && prev != TrayIconState.Running)
+                {
                     rippleT = 0f;
+                    orbWavePhase = 0f;
+                }
 
                 if (colorProgress < 1f || rippleT < 1f || next == TrayIconState.Busy || next == TrayIconState.Running)
                     EnsureAnim();
@@ -203,6 +242,10 @@ namespace ZapretManager
                 return;
             }
             bool dirty = false;
+            long nowTicks = animClock.ElapsedTicks;
+            double dt = lastAnimTicks > 0 ? (double)(nowTicks - lastAnimTicks) / System.Diagnostics.Stopwatch.Frequency : (1.0 / 60.0);
+            lastAnimTicks = nowTicks;
+            if (dt <= 0.0 || dt > 0.08) dt = 1.0 / 60.0;
 
             float targetHover = hovered ? 1f : 0f;
             if (Math.Abs(hoverT - targetHover) > 0.01f)
@@ -231,6 +274,8 @@ namespace ZapretManager
             else if (currentState == TrayIconState.Running)
             {
                 pulsePhase = (pulsePhase + 0.035f) % ((float)Math.PI * 2f);
+                if (orbMode)
+                    orbWavePhase = (orbWavePhase + (float)dt) % 2.6f;
                 dirty = true;
             }
 
@@ -270,6 +315,12 @@ namespace ZapretManager
                 int rAlpha = (int)((1f - rippleT) * 140f);
                 using (Pen rp = new Pen(Color.FromArgb(rAlpha, ColOn), Math.Max(1.5f, s * 0.045f)))
                     g.DrawEllipse(rp, ox + rPad, oy + rPad, rD, rD);
+            }
+
+            if (orbMode)
+            {
+                PaintOrb(g, s, ox, oy, col);
+                return;
             }
 
             float pad = s * (pressed ? 0.13f : (0.10f - hoverT * 0.015f));
@@ -381,6 +432,109 @@ namespace ZapretManager
                         g.DrawArc(sp, px, py, pBox, pBox, -55f, 290f);
                         g.DrawLine(sp, ox + s * 0.50f, oy + s * 0.27f, ox + s * 0.50f, oy + s * 0.48f);
                     }
+                }
+            }
+        }
+
+        void PaintOrb(Graphics g, float s, float ox, float oy, Color col)
+        {
+            ThemePalette p = Theme.Current;
+            bool isDark = p == null || p.IsDark;
+            bool isNewYear = p != null && p.IsNewYear;
+            Color accent = p != null ? p.Accent : col;
+            Color ringCol = currentState == TrayIconState.Running ? accent
+                : (currentState == TrayIconState.Busy ? accent
+                : (currentState == TrayIconState.Warning ? ColWarn
+                : (isDark ? Color.FromArgb(148, 163, 184) : Color.FromArgb(100, 116, 139))));
+            Color iconCol = currentState == TrayIconState.Running ? accent
+                : (currentState == TrayIconState.Busy ? accent
+                : (currentState == TrayIconState.Warning ? ColWarn
+                : (p != null ? p.TextSecondary : Color.Silver)));
+
+            float cx = ox + s * 0.5f;
+            float cy = oy + s * 0.5f;
+            float pulse = currentState == TrayIconState.Running ? (0.5f + 0.5f * (float)Math.Sin(pulsePhase)) : 0f;
+            float scaleAdj = pressed ? 0.96f : (1f + hoverT * 0.018f);
+
+            float outerHaloR = s * 0.48f * scaleAdj;
+            int glowA = (int)((currentState == TrayIconState.Running ? (34 + pulse * 20) : (currentState == TrayIconState.Busy ? 28 : 12)) + hoverT * 16);
+            using (GraphicsPath hp = new GraphicsPath())
+            {
+                hp.AddEllipse(cx - outerHaloR, cy - outerHaloR, outerHaloR * 2f, outerHaloR * 2f);
+                using (PathGradientBrush pgb = new PathGradientBrush(hp))
+                {
+                    pgb.CenterColor = Color.FromArgb(Math.Min(96, glowA), ringCol);
+                    pgb.SurroundColors = new[] { Color.FromArgb(0, ringCol) };
+                    g.FillPath(pgb, hp);
+                }
+            }
+
+            float discR = s * 0.34f * scaleAdj;
+            if (currentState == TrayIconState.Running)
+            {
+                float maxWaveR = s * 0.495f;
+                if (orbWavePhase < 1.25f)
+                {
+                    float w1 = orbWavePhase / 1.25f;
+                    float e1 = 1f - (float)Math.Pow(1.0 - w1, 2.4);
+                    float r1 = discR + (maxWaveR - discR) * e1;
+                    int a1 = (int)Math.Round(150.0 * Math.Pow(1.0 - w1, 1.5));
+                    float pw1 = Math.Max(0.8f, 2.1f * (1f - w1 * 0.6f));
+                    if (a1 > 1)
+                    {
+                        using (Pen wp1 = new Pen(Color.FromArgb(Math.Min(255, a1), ringCol), pw1))
+                            g.DrawEllipse(wp1, cx - r1, cy - r1, r1 * 2f, r1 * 2f);
+                    }
+                }
+                float echo = orbWavePhase - 0.26f;
+                if (echo > 0f && echo < 1.15f)
+                {
+                    float w2 = echo / 1.15f;
+                    float e2 = 1f - (float)Math.Pow(1.0 - w2, 2.2);
+                    float r2 = discR + (maxWaveR - discR) * e2;
+                    int a2 = (int)Math.Round(75.0 * Math.Pow(1.0 - w2, 1.6));
+                    float pw2 = Math.Max(0.7f, 1.4f * (1f - w2 * 0.5f));
+                    if (a2 > 1)
+                    {
+                        using (Pen wp2 = new Pen(Color.FromArgb(Math.Min(255, a2), ringCol), pw2))
+                            g.DrawEllipse(wp2, cx - r2, cy - r2, r2 * 2f, r2 * 2f);
+                    }
+                }
+            }
+
+            RectangleF discRect = new RectangleF(cx - discR, cy - discR, discR * 2f, discR * 2f);
+            Color discFill = isDark
+                ? UiAnim.LerpColor(p != null ? p.BgCard : Color.FromArgb(28, 30, 38), ringCol, currentState == TrayIconState.Running ? 0.10f : 0.02f)
+                : UiAnim.LerpColor(Color.FromArgb(252, 253, 255), ringCol, currentState == TrayIconState.Running ? 0.06f : 0.01f);
+            if (hovered && !pressed)
+                discFill = UiAnim.LerpColor(discFill, isDark ? Color.White : ringCol, isDark ? 0.05f : 0.04f);
+            using (SolidBrush db = new SolidBrush(discFill))
+                g.FillEllipse(db, discRect);
+
+            float ringWidth = Math.Max(1.8f, s * 0.012f);
+            int ringAlpha = currentState == TrayIconState.Busy ? 75 : (int)((currentState == TrayIconState.Running ? 225 : 145) + hoverT * 30);
+            using (Pen rim = new Pen(Color.FromArgb(Math.Min(255, ringAlpha), ringCol), ringWidth))
+                g.DrawEllipse(rim, discRect);
+
+            if (currentState == TrayIconState.Busy)
+            {
+                using (Pen spinPen = new Pen(accent, Math.Max(2.2f, ringWidth * 1.25f)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                    g.DrawArc(spinPen, discRect, spinAngle, 118f);
+            }
+
+            if (isNewYear)
+            {
+                float flakeAngle = currentState == TrayIconState.Busy ? spinAngle : (hoverT * 16f);
+                UiAnim.DrawSnowflake(g, cx, cy, discR * 0.48f, flakeAngle, iconCol, Math.Max(1.4f, s * 0.011f), detailed: true);
+            }
+            else
+            {
+                float glyphR = discR * 0.36f;
+                float sw = Math.Max(2.2f, s * 0.017f);
+                using (Pen sp = new Pen(iconCol, sw) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                {
+                    g.DrawArc(sp, cx - glyphR, cy - glyphR * 0.88f, glyphR * 2f, glyphR * 2f, -55f, 290f);
+                    g.DrawLine(sp, cx, cy - glyphR * 1.06f, cx, cy - glyphR * 0.06f);
                 }
             }
         }

@@ -14,6 +14,7 @@ namespace ZapretManager
         const byte AC_SRC_OVER = 0x00;
         const byte AC_SRC_ALPHA = 0x01;
         const int ULW_ALPHA = 0x02;
+        const uint SRCCOPY = 0x00CC0020;
         const uint SWP_NOSIZE = 0x0001;
         const uint SWP_NOZORDER = 0x0004;
         const uint SWP_NOACTIVATE = 0x0010;
@@ -85,6 +86,9 @@ namespace ZapretManager
         [DllImport("gdi32.dll")]
         static extern IntPtr CreateDIBSection(IntPtr hdc, ref BITMAPINFO pbmi, uint iUsage, out IntPtr ppvBits, IntPtr hSection, uint dwOffset);
 
+        [DllImport("gdi32.dll")]
+        static extern bool BitBlt(IntPtr hdcDest, int xDest, int yDest, int wDest, int hDest, IntPtr hdcSrc, int xSrc, int ySrc, uint rop);
+
         [DllImport("ntdll.dll", EntryPoint = "RtlZeroMemory")]
         static extern void ZeroMemoryBytes(IntPtr dst, IntPtr length);
 
@@ -138,6 +142,77 @@ namespace ZapretManager
         {
             if (bitsPtr != IntPtr.Zero && Width > 0 && Height > 0)
                 ZeroMemoryBytes(bitsPtr, (IntPtr)((long)Width * Height * 4));
+        }
+
+        public void BlitFrom(LayeredDibSurface src, int dstX, int dstY, int srcX, int srcY, int w, int h)
+        {
+            if (disposed || src == null || src.disposed) return;
+            if (memDc == IntPtr.Zero || src.memDc == IntPtr.Zero) return;
+            if (w <= 0 || h <= 0) return;
+
+            int copyW = w;
+            int copyH = h;
+            if (dstX < 0) { srcX -= dstX; copyW += dstX; dstX = 0; }
+            if (dstY < 0) { srcY -= dstY; copyH += dstY; dstY = 0; }
+            if (srcX < 0) { dstX -= srcX; copyW += srcX; srcX = 0; }
+            if (srcY < 0) { dstY -= srcY; copyH += srcY; srcY = 0; }
+            if (dstX + copyW > Width) copyW = Width - dstX;
+            if (dstY + copyH > Height) copyH = Height - dstY;
+            if (srcX + copyW > src.Width) copyW = src.Width - srcX;
+            if (srcY + copyH > src.Height) copyH = src.Height - srcY;
+            if (copyW <= 0 || copyH <= 0) return;
+
+            BitBlt(memDc, dstX, dstY, copyW, copyH, src.memDc, srcX, srcY, SRCCOPY);
+        }
+
+        public void BlitToHdc(IntPtr dstHdc, int dstX, int dstY, int srcX, int srcY, int w, int h)
+        {
+            if (disposed || dstHdc == IntPtr.Zero || memDc == IntPtr.Zero) return;
+            if (w <= 0 || h <= 0) return;
+
+            int copyW = w;
+            int copyH = h;
+            if (srcX < 0) { dstX -= srcX; copyW += srcX; srcX = 0; }
+            if (srcY < 0) { dstY -= srcY; copyH += srcY; srcY = 0; }
+            if (srcX + copyW > Width) copyW = Width - srcX;
+            if (srcY + copyH > Height) copyH = Height - srcY;
+            if (copyW <= 0 || copyH <= 0) return;
+
+            BitBlt(dstHdc, dstX, dstY, copyW, copyH, memDc, srcX, srcY, SRCCOPY);
+        }
+
+        public bool CaptureFromHdc(IntPtr srcHdc, int srcX, int srcY, int w, int h)
+        {
+            if (disposed || srcHdc == IntPtr.Zero || w <= 0 || h <= 0) return false;
+            if (!EnsureSize(w, h)) return false;
+            return BitBlt(memDc, 0, 0, w, h, srcHdc, srcX, srcY, SRCCOPY);
+        }
+
+        public void FillRectOpaque(Rectangle rect, Color color)
+        {
+            if (disposed || canvas == null || Width <= 0 || Height <= 0) return;
+            Rectangle clamped = Rectangle.Intersect(rect, new Rectangle(0, 0, Width, Height));
+            if (clamped.Width <= 0 || clamped.Height <= 0) return;
+            using (Graphics g = Graphics.FromImage(canvas))
+            {
+                g.CompositingMode = CompositingMode.SourceCopy;
+                using (SolidBrush br = new SolidBrush(Color.FromArgb(255, color)))
+                    g.FillRectangle(br, clamped);
+            }
+        }
+
+        public void ClearRectTransparent(Rectangle rect)
+        {
+            if (disposed || bitsPtr == IntPtr.Zero || Width <= 0 || Height <= 0) return;
+            Rectangle clamped = Rectangle.Intersect(rect, new Rectangle(0, 0, Width, Height));
+            if (clamped.Width <= 0 || clamped.Height <= 0) return;
+            int stride = Width * 4;
+            int rowBytes = clamped.Width * 4;
+            for (int y = clamped.Top; y < clamped.Bottom; y++)
+            {
+                IntPtr rowPtr = IntPtr.Add(bitsPtr, y * stride + clamped.Left * 4);
+                ZeroMemoryBytes(rowPtr, (IntPtr)rowBytes);
+            }
         }
 
         public void PushToLayeredWindow(IntPtr hwnd, int screenX, int screenY, byte sourceAlpha = 255)

@@ -119,12 +119,12 @@ namespace ZapretManager
         };
 
         public const string BuiltInReleaseNotes =
-            "## Что нового в 2.6.1\n" +
+            "## Что нового в 2.6.1.1\n" +
             "---\n" +
-            "- **Исправлена проверка видео YouTube и разбор логов Discord.** Автоподбор стратегий больше не бракует рабочие конфиги YouTube, а детектор сбоев правильно читает время из логов Discord и не учитывает старые записи.\n" +
-            "- **Сохранность списков доменов.** Выключенные домены и одиночные сайты из выключенных наборов больше не пропадают после сохранения.\n" +
-            "- **Стабильность, плавность и меньше нагрузки.** Исправлены зависания при загрузке иконок сайтов, закрытие мастера настройки во время работы, прокрутка колесом под курсором, переходы из FAQ к нужным настройкам, выбор пресетов в выпадающем списке и заметно снижена нагрузка на процессор в простое.\n" +
-            "- **Обновление, автозапуск и вёрстка.** Починены автозапуск в фоне при входе в Windows, обновление в папках со скобками в названии и переход между Portable/Light, возвращены статусы прогресса в шапку, исправлены смещения кнопок и масштабирование.";
+            "- **Новый главный экран в стиле Happ.** Слева собраны «Параметры обхода» с выбором стратегии и автоприменением настроек, справа — минималистичная кнопка включения с живым таймером работы и выбором режима (Процесс / Служба).\n" +
+            "- **Барабан «Конфигурации» и быстрые действия.** Быстрый список лучших конфигураций с плавной 120 FPS прокруткой и затуханием краёв, а также анимированные кнопки «Перезапуск» и «Пинг» по бокам и объединённый «Мастер настройки».\n" +
+            "- **Плавные 120 FPS переходы между вкладками.** Переключение разделов меню теперь сопровождается вертикальной прокруткой окна с мягким замедлением и без рывков.\n" +
+            "- **Анимации состояния и точная проверка 4-значных версий.** Добавлены пульсирующие волны у активной кнопки включения, вращающаяся подсветка кнопок пинга и перезапуска, а также корректная работа обновлений для версий формата 2.6.1.1.";
 
         public static string ResolveCurrentReleaseNotes(string explicitNotes = null)
         {
@@ -2518,7 +2518,7 @@ namespace ZapretManager
 
             lblHeaderTitle = new Label
             {
-                Text = "Сохранённые пресеты (" + items.Count + ")",
+                Text = "Конфигурации (" + items.Count + ")",
                 Font = new Font("Segoe UI Semibold", 9.4f),
                 ForeColor = p.TextPrimary,
                 BackColor = Color.Transparent,
@@ -2634,7 +2634,7 @@ namespace ZapretManager
 
         void RecalculateLayout(bool resizeNow)
         {
-            lblHeaderTitle.Text = "Сохранённые пресеты (" + items.Count + ")";
+            lblHeaderTitle.Text = "Конфигурации (" + items.Count + ")";
             int listH = items.Count == 0
                 ? S(56)
                 : Math.Min(6, items.Count) * rowHeight + S(6);
@@ -2812,7 +2812,7 @@ namespace ZapretManager
 
             if (items.Count == 0)
             {
-                TextRenderer.DrawText(g, "Сохранённых пресетов пока нет — запустите мастер настройки", FEmpty,
+                TextRenderer.DrawText(g, "Сохранённых конфигураций пока нет — запустите мастер настройки", FEmpty,
                     listCanvas.ClientRectangle, p.TextMuted,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
                 return;
@@ -2831,7 +2831,7 @@ namespace ZapretManager
 
                 Color fill = isHover ? p.BgHover : (isActive ? p.BgSelected : p.BgInput);
                 Color border = isActive ? p.Accent : (isHover ? p.Accent : p.Border);
-                using (GraphicsPath rp = RoundedRect(rr, S(6)))
+                using (GraphicsPath rp = Theme.CreateRoundedPath(new RectangleF(rr.X, rr.Y, rr.Width, rr.Height), S(6)))
                 {
                     using (SolidBrush br = new SolidBrush(fill))
                         g.FillPath(br, rp);
@@ -3235,6 +3235,642 @@ namespace ZapretManager
             ResumeLayout(false);
             PerformLayout();
             Theme.AttachFadeIn(this, 140);
+        }
+    }
+
+    public sealed class ActionDropdownItem
+    {
+        public string Title;
+        public string Subtitle;
+        public GlyphKind Icon;
+        public bool HasIcon;
+        public bool Checked;
+        public bool Danger;
+        public bool Enabled = true;
+        public Action OnClick;
+    }
+
+    public sealed class ModernActionDropdown : Form
+    {
+        static readonly Font FTitle = new Font("Segoe UI Semibold", 8.9f);
+        static readonly Font FSub = new Font("Segoe UI", 7.6f);
+        static readonly Font FCheck = new Font("Segoe UI Semibold", 9.0f);
+
+        readonly List<ActionDropdownItem> items = new List<ActionDropdownItem>();
+        readonly float dpiScale;
+        int hoverIdx = -1;
+
+        public ModernActionDropdown(IList<ActionDropdownItem> menuItems, int widthPx, float scale)
+        {
+            dpiScale = scale > 0.5f ? scale : 1f;
+            if (menuItems != null)
+            {
+                for (int i = 0; i < menuItems.Count; i++)
+                {
+                    if (menuItems[i] != null) items.Add(menuItems[i]);
+                }
+            }
+
+            ThemePalette p = Theme.Current;
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.Manual;
+            BackColor = p.BgCard;
+            DoubleBuffered = true;
+            KeyPreview = true;
+            TopMost = true;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+
+            int totalH = S(8);
+            for (int i = 0; i < items.Count; i++)
+                totalH += string.IsNullOrEmpty(items[i].Subtitle) ? S(36) : S(48);
+            int popW = Math.Max(S(210), widthPx);
+            Size = new Size(popW, Math.Max(S(44), totalH));
+
+            MouseMove += OnMenuMouseMove;
+            MouseLeave += delegate { if (hoverIdx != -1) { hoverIdx = -1; Invalidate(); } };
+            MouseDown += OnMenuMouseDown;
+            KeyDown += delegate(object s, KeyEventArgs e)
+            {
+                if (e.KeyCode == Keys.Escape)
+                {
+                    e.Handled = true;
+                    Close();
+                }
+            };
+            Deactivate += delegate { if (!IsDisposed) Close(); };
+        }
+
+        int S(int v)
+        {
+            return (int)Math.Round(v * dpiScale);
+        }
+
+        Rectangle GetItemRect(int idx)
+        {
+            int y = S(4);
+            for (int i = 0; i < idx; i++)
+                y += string.IsNullOrEmpty(items[i].Subtitle) ? S(36) : S(48);
+            int h = string.IsNullOrEmpty(items[idx].Subtitle) ? S(36) : S(48);
+            return new Rectangle(S(5), y, Math.Max(S(100), ClientSize.Width - S(10)), h - S(2));
+        }
+
+        int HitTest(Point pt)
+        {
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (GetItemRect(i).Contains(pt)) return i;
+            }
+            return -1;
+        }
+
+        void OnMenuMouseMove(object sender, MouseEventArgs e)
+        {
+            int idx = HitTest(e.Location);
+            if (idx >= 0 && !items[idx].Enabled) idx = -1;
+            Cursor = idx >= 0 ? Cursors.Hand : Cursors.Default;
+            if (idx != hoverIdx)
+            {
+                hoverIdx = idx;
+                Invalidate();
+            }
+        }
+
+        void OnMenuMouseDown(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left) return;
+            int idx = HitTest(e.Location);
+            if (idx < 0 || idx >= items.Count || !items[idx].Enabled) return;
+            Action cb = items[idx].OnClick;
+            Close();
+            if (cb != null) cb();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            ThemePalette p = Theme.Current;
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(p.BgCard);
+
+            for (int i = 0; i < items.Count; i++)
+            {
+                ActionDropdownItem it = items[i];
+                Rectangle rr = GetItemRect(i);
+                bool isHover = hoverIdx == i && it.Enabled;
+
+                if (isHover)
+                {
+                    Color hFill = it.Danger ? Color.FromArgb(32, p.Danger) : p.BgHover;
+                    Color hBorder = it.Danger ? p.Danger : p.Accent;
+                    using (GraphicsPath gp = Theme.CreateRoundedPath(new RectangleF(rr.X, rr.Y, rr.Width, rr.Height), S(6)))
+                    {
+                        using (SolidBrush br = new SolidBrush(hFill)) g.FillPath(br, gp);
+                        using (Pen pen = new Pen(hBorder, 1f)) g.DrawPath(pen, gp);
+                    }
+                }
+
+                Color titleCol = !it.Enabled ? p.TextMuted : (it.Danger ? p.Danger : p.TextPrimary);
+                Color iconCol = !it.Enabled ? p.TextMuted : (it.Danger ? p.Danger : (isHover || it.Checked ? p.Accent : p.TextSecondary));
+                int x = rr.X + S(10);
+
+                if (it.HasIcon)
+                {
+                    int iconSz = S(16);
+                    using (Bitmap bmp = AppIcons.RenderGlyph(it.Icon, iconSz, iconCol))
+                    {
+                        if (bmp != null)
+                            g.DrawImage(bmp, new Rectangle(x, rr.Y + (rr.Height - iconSz) / 2, iconSz, iconSz));
+                    }
+                    x += iconSz + S(10);
+                }
+
+                int rightEdge = rr.Right - S(8);
+                if (it.Checked)
+                {
+                    Rectangle chkRect = new Rectangle(rr.Right - S(26), rr.Y, S(20), rr.Height);
+                    TextRenderer.DrawText(g, "✓", FCheck, chkRect, p.Accent,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                    rightEdge = chkRect.Left - S(4);
+                }
+
+                int textW = Math.Max(S(60), rightEdge - x);
+                if (string.IsNullOrEmpty(it.Subtitle))
+                {
+                    TextRenderer.DrawText(g, it.Title ?? "", FTitle,
+                        new Rectangle(x, rr.Y, textW, rr.Height), titleCol,
+                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+                }
+                else
+                {
+                    TextRenderer.DrawText(g, it.Title ?? "", FTitle,
+                        new Rectangle(x, rr.Y + S(5), textW, S(19)), titleCol,
+                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+                    TextRenderer.DrawText(g, it.Subtitle, FSub,
+                        new Rectangle(x, rr.Y + S(23), textW, S(16)), p.TextMuted,
+                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+                }
+            }
+
+            using (Pen pen = new Pen(p.Border, 1f))
+                g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+        }
+
+        public void ShowAtAnchor(Control anchor, bool alignRight = false)
+        {
+            if (anchor == null || anchor.IsDisposed) return;
+            Rectangle wa = Screen.FromControl(anchor).WorkingArea;
+            Point below = anchor.PointToScreen(new Point(alignRight ? (anchor.Width - Width) : 0, anchor.Height + S(4)));
+            int x = Math.Max(wa.Left + S(6), Math.Min(below.X, wa.Right - Width - S(6)));
+            int y = below.Y;
+            if (y + Height > wa.Bottom - S(6))
+            {
+                Point above = anchor.PointToScreen(new Point(0, -Height - S(4)));
+                if (above.Y >= wa.Top + S(6)) y = above.Y;
+                else y = Math.Max(wa.Top + S(6), wa.Bottom - Height - S(6));
+            }
+            Location = new Point(x, y);
+            Show();
+            Focus();
+        }
+    }
+
+    public sealed class StrategyDropdownPopup : Form
+    {
+        static readonly Font FTitle = new Font("Segoe UI Semibold", 9.0f);
+        static readonly Font FSub = new Font("Segoe UI", 7.8f);
+        static readonly Font FRowName = new Font("Segoe UI Semibold", 9.0f);
+        static readonly Font FRowMeta = new Font("Segoe UI", 7.8f);
+        static readonly Font FBadge = new Font("Segoe UI Semibold", 7.8f);
+        static readonly Font FEmpty = new Font("Segoe UI", 8.6f);
+
+        readonly List<string> allItems = new List<string>();
+        readonly List<string> filteredItems = new List<string>();
+        readonly string activeName;
+        readonly Action<string> onSelect;
+        readonly SmoothScrollEngine scroll = new SmoothScrollEngine();
+        readonly System.Windows.Forms.Timer animTimer;
+        readonly System.Diagnostics.Stopwatch clock = new System.Diagnostics.Stopwatch();
+        readonly TextBox txtSearch;
+        readonly Button btnWorking;
+        readonly StrategyPopupCanvas listCanvas;
+        bool workingOnly;
+        long lastTicks;
+        int hoverIdx = -1;
+        float dpiScale = 1f;
+
+        sealed class StrategyPopupCanvas : Control
+        {
+            public StrategyPopupCanvas()
+            {
+                DoubleBuffered = true;
+                ResizeRedraw = true;
+                SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            }
+        }
+
+        public static List<string> FilterAndSortStrategies(IList<string> strategies, string query, bool workingOnly)
+        {
+            List<string> sorted = strategies != null ? StrategyStats.SortStrategies(strategies) : new List<string>();
+            string q = (query ?? "").Trim();
+            List<string> result = new List<string>();
+            for (int i = 0; i < sorted.Count; i++)
+            {
+                string s = sorted[i];
+                if (string.IsNullOrEmpty(s)) continue;
+                if (q.Length > 0 && s.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0)
+                    continue;
+                if (workingOnly)
+                {
+                    StrategyStatEntry st = StrategyStats.Get(s);
+                    if (st == null || !st.HasData || (!st.DiscordWorking && !st.YouTubeWorking))
+                        continue;
+                }
+                result.Add(s);
+            }
+            return result;
+        }
+
+        public StrategyDropdownPopup(IList<string> strategies, string activeStrategy, int widthPx, float scale, Action<string> onSelect)
+        {
+            dpiScale = scale > 0.5f ? scale : 1f;
+            activeName = activeStrategy ?? "";
+            this.onSelect = onSelect;
+            if (strategies != null)
+                allItems.AddRange(StrategyStats.SortStrategies(strategies));
+
+            ThemePalette p = Theme.Current;
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.Manual;
+            BackColor = p.BgCard;
+            DoubleBuffered = true;
+            KeyPreview = true;
+            TopMost = true;
+
+            int rowH = S(46);
+            int maxVisRows = 7;
+            int headerH = S(32);
+            int filterH = S(36);
+            int listH = Math.Max(rowH * 2, Math.Min(allItems.Count, maxVisRows) * rowH + S(8));
+            int popW = Math.Max(S(320), widthPx);
+            Size = new Size(popW, headerH + filterH + listH + S(6));
+
+            Panel header = new Panel { Dock = DockStyle.Top, Height = headerH, BackColor = p.BgSidebar };
+            Label lblTitle = new Label
+            {
+                Text = "Выбор стратегии",
+                Font = FTitle,
+                ForeColor = p.TextPrimary,
+                AutoSize = true,
+                Location = new Point(S(12), S(7))
+            };
+            Label lblHint = new Label
+            {
+                Text = "Лучшие сверху",
+                Font = FSub,
+                ForeColor = p.TextMuted,
+                AutoSize = true,
+                Location = new Point(popW - S(98), S(9))
+            };
+            header.Controls.Add(lblTitle);
+            header.Controls.Add(lblHint);
+            header.Paint += delegate(object s, PaintEventArgs e)
+            {
+                using (Pen pen = new Pen(Theme.Current.Border, 1f))
+                    e.Graphics.DrawLine(pen, 0, header.Height - 1, header.Width, header.Height - 1);
+            };
+            header.Resize += delegate
+            {
+                lblHint.Location = new Point(Math.Max(lblTitle.Right + S(8), header.Width - lblHint.PreferredWidth - S(12)), S(9));
+            };
+
+            Panel filterBar = new Panel { Dock = DockStyle.Top, Height = filterH, BackColor = p.BgCard };
+            Rectangle searchBox = new Rectangle(S(10), S(6), Math.Max(S(120), popW - S(104)), S(24));
+            txtSearch = new TextBox
+            {
+                BorderStyle = BorderStyle.None,
+                BackColor = p.BgInput,
+                ForeColor = p.TextPrimary,
+                Font = new Font("Segoe UI", 8.6f),
+                Location = new Point(searchBox.X + S(8), searchBox.Y + S(5)),
+                Size = new Size(Math.Max(S(80), searchBox.Width - S(16)), S(16))
+            };
+            Theme.SetCueBanner(txtSearch, "Поиск стратегии…");
+            txtSearch.TextChanged += delegate { RebuildFilter(); };
+
+            btnWorking = Theme.CreateButton("Рабочие");
+            btnWorking.Font = new Font("Segoe UI Semibold", 7.8f);
+            btnWorking.Bounds = new Rectangle(popW - S(86), S(6), S(76), S(24));
+            btnWorking.Click += delegate
+            {
+                workingOnly = !workingOnly;
+                btnWorking.Tag = workingOnly ? "primary" : "secondary";
+                Theme.StyleButton(btnWorking, Theme.Current);
+                RebuildFilter();
+            };
+
+            filterBar.Controls.Add(txtSearch);
+            filterBar.Controls.Add(btnWorking);
+            filterBar.Paint += delegate(object s, PaintEventArgs e)
+            {
+                ThemePalette cp = Theme.Current;
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                RectangleF rf = new RectangleF(searchBox.X + 0.5f, searchBox.Y + 0.5f, searchBox.Width - 1f, searchBox.Height - 1f);
+                using (GraphicsPath gp = Theme.CreateRoundedPath(rf, S(5)))
+                {
+                    using (SolidBrush br = new SolidBrush(cp.BgInput)) e.Graphics.FillPath(br, gp);
+                    using (Pen pen = new Pen(cp.Border, 1f)) e.Graphics.DrawPath(pen, gp);
+                }
+                using (Pen sep = new Pen(cp.Border, 1f))
+                    e.Graphics.DrawLine(sep, 0, filterBar.Height - 1, filterBar.Width, filterBar.Height - 1);
+            };
+
+            listCanvas = new StrategyPopupCanvas
+            {
+                Dock = DockStyle.Fill,
+                BackColor = p.BgCard,
+                Cursor = Cursors.Hand
+            };
+            listCanvas.Paint += OnListPaint;
+            listCanvas.MouseMove += OnListMouseMove;
+            listCanvas.MouseLeave += delegate
+            {
+                hoverIdx = -1;
+                if (!scroll.Dragging && scroll.Hovering) scroll.Hovering = false;
+                listCanvas.Invalidate();
+            };
+            listCanvas.MouseDown += OnListMouseDown;
+            listCanvas.MouseUp += delegate
+            {
+                if (scroll.Dragging)
+                {
+                    scroll.EndDrag();
+                    listCanvas.Capture = false;
+                    EnsureAnim();
+                }
+            };
+            listCanvas.MouseWheel += delegate(object s, MouseEventArgs e)
+            {
+                if (scroll.HasScrollbar)
+                {
+                    scroll.AddWheelDelta(e.Delta, S(46) * 2);
+                    EnsureAnim();
+                }
+            };
+
+            animTimer = new System.Windows.Forms.Timer { Interval = 16 };
+            animTimer.Tick += delegate { StepAnim(); };
+
+            Controls.Add(listCanvas);
+            Controls.Add(filterBar);
+            Controls.Add(header);
+
+            Padding = new Padding(1);
+            Paint += delegate(object s, PaintEventArgs e)
+            {
+                using (Pen pen = new Pen(Theme.Current.Border, 1f))
+                    e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+            };
+
+            KeyDown += delegate(object s, KeyEventArgs e)
+            {
+                if (e.KeyCode == Keys.Escape)
+                {
+                    e.Handled = true;
+                    Close();
+                }
+            };
+            Deactivate += delegate { if (!IsDisposed) Close(); };
+
+            RebuildFilter();
+        }
+
+        int S(int v)
+        {
+            return (int)Math.Round(v * dpiScale);
+        }
+
+        void RebuildFilter()
+        {
+            filteredItems.Clear();
+            filteredItems.AddRange(FilterAndSortStrategies(allItems, txtSearch != null ? txtSearch.Text : "", workingOnly));
+            hoverIdx = -1;
+            scroll.Reset();
+            SyncScrollBounds();
+            if (listCanvas != null && !listCanvas.IsDisposed) listCanvas.Invalidate();
+        }
+
+        void SyncScrollBounds()
+        {
+            if (listCanvas == null || listCanvas.IsDisposed) return;
+            int totalH = filteredItems.Count * S(46) + S(8);
+            scroll.SetBounds(totalH, listCanvas.ClientSize.Height, clampImmediate: true);
+        }
+
+        void EnsureAnim()
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            if (!clock.IsRunning) { clock.Restart(); lastTicks = 0; }
+            if (!animTimer.Enabled) animTimer.Start();
+        }
+
+        void StepAnim()
+        {
+            if (IsDisposed) { animTimer.Stop(); return; }
+            long now = clock.ElapsedTicks;
+            double dt = (double)(now - lastTicks) / System.Diagnostics.Stopwatch.Frequency;
+            lastTicks = now;
+            if (dt <= 0.0 || dt > 0.08) dt = 1.0 / 60.0;
+            bool active = scroll.Step(dt);
+            if (listCanvas != null && !listCanvas.IsDisposed) listCanvas.Invalidate();
+            if (!active) { animTimer.Stop(); clock.Stop(); }
+        }
+
+        Rectangle GetRowRect(int i)
+        {
+            int rowH = S(46);
+            int rightPad = scroll.HasScrollbar ? S(14) : S(6);
+            int y = S(4) + i * rowH - (int)Math.Round(scroll.CurrentY);
+            return new Rectangle(S(6), y, Math.Max(S(100), listCanvas.ClientSize.Width - S(6) - rightPad), rowH - S(4));
+        }
+
+        int HitTestRow(Point pt)
+        {
+            for (int i = 0; i < filteredItems.Count; i++)
+            {
+                Rectangle rr = GetRowRect(i);
+                if (rr.Contains(pt)) return i;
+            }
+            return -1;
+        }
+
+        void OnListMouseMove(object sender, MouseEventArgs e)
+        {
+            if (scroll.Dragging)
+            {
+                scroll.DragMove(e.Y, listCanvas.ClientSize.Height, dpiScale);
+                listCanvas.Invalidate();
+                return;
+            }
+            bool overSb = scroll.HitTestScrollbarArea(e.Location, listCanvas.ClientSize.Width, listCanvas.ClientSize.Height, dpiScale);
+            if (overSb != scroll.Hovering)
+            {
+                scroll.Hovering = overSb;
+                EnsureAnim();
+            }
+            int idx = overSb ? -1 : HitTestRow(e.Location);
+            if (idx != hoverIdx)
+            {
+                hoverIdx = idx;
+                listCanvas.Invalidate();
+            }
+        }
+
+        void OnListMouseDown(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left) return;
+            if (scroll.HitTestScrollbarArea(e.Location, listCanvas.ClientSize.Width, listCanvas.ClientSize.Height, dpiScale))
+            {
+                Rectangle thumb = scroll.GetThumbRect(listCanvas.ClientSize.Width, listCanvas.ClientSize.Height, dpiScale);
+                if (thumb.Contains(e.Location))
+                {
+                    scroll.BeginDrag(e.Y);
+                    listCanvas.Capture = true;
+                }
+                else
+                {
+                    scroll.JumpToTrackPoint(e.Y, listCanvas.ClientSize.Height, dpiScale);
+                    EnsureAnim();
+                }
+                return;
+            }
+            int idx = HitTestRow(e.Location);
+            if (idx >= 0 && idx < filteredItems.Count)
+            {
+                string chosen = filteredItems[idx];
+                Close();
+                if (onSelect != null) onSelect(chosen);
+            }
+        }
+
+        void OnListPaint(object sender, PaintEventArgs e)
+        {
+            ThemePalette p = Theme.Current;
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(p.BgCard);
+
+            if (filteredItems.Count == 0)
+            {
+                TextRenderer.DrawText(g, "Стратегии не найдены", FEmpty,
+                    listCanvas.ClientRectangle, p.TextMuted,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                return;
+            }
+
+            for (int i = 0; i < filteredItems.Count; i++)
+            {
+                Rectangle rr = GetRowRect(i);
+                if (rr.Bottom < 0 || rr.Top > listCanvas.ClientSize.Height) continue;
+
+                string name = filteredItems[i];
+                bool isActive = !string.IsNullOrEmpty(activeName) && string.Equals(name, activeName, StringComparison.OrdinalIgnoreCase);
+                bool isHover = hoverIdx == i;
+                StrategyStatEntry st = StrategyStats.Get(name);
+
+                Color fill = isHover ? p.BgHover : (isActive ? p.BgSelected : p.BgInput);
+                Color border = isActive ? p.Accent : (isHover ? p.Accent : p.Border);
+                using (GraphicsPath rp = Theme.CreateRoundedPath(new RectangleF(rr.X, rr.Y, rr.Width, rr.Height), S(6)))
+                {
+                    using (SolidBrush br = new SolidBrush(fill)) g.FillPath(br, rp);
+                    using (Pen pen = new Pen(border, 1f)) g.DrawPath(pen, rp);
+                }
+
+                if (isActive)
+                {
+                    using (SolidBrush bar = new SolidBrush(p.Accent))
+                        g.FillRectangle(bar, rr.X + 1, rr.Y + S(5), S(3), rr.Height - S(10));
+                }
+
+                Color dotCol = p.TextMuted;
+                if (st != null && st.HasData)
+                {
+                    if (st.DiscordWorking && st.YouTubeWorking) dotCol = p.Success;
+                    else if (st.DiscordWorking || st.YouTubeWorking) dotCol = p.Warning;
+                    else dotCol = p.Danger;
+                }
+                int dotSz = Math.Max(6, S(8));
+                using (SolidBrush dbr = new SolidBrush(dotCol))
+                    g.FillEllipse(dbr, rr.X + S(11), rr.Y + (rr.Height - dotSz) / 2, dotSz, dotSz);
+
+                int pingW = S(58);
+                Rectangle pingRect = new Rectangle(rr.Right - pingW - S(8), rr.Y + S(4), pingW, S(18));
+                string pingText = (st != null && st.HasData && st.AvgPingMs >= 0) ? (st.AvgPingMs + " мс") : "—";
+                Color pingCol = (st != null && st.HasData && st.AvgPingMs >= 0)
+                    ? (st.AvgPingMs <= 80 ? p.Success : (st.AvgPingMs <= 180 ? p.Accent : p.Warning))
+                    : p.TextMuted;
+                TextRenderer.DrawText(g, pingText, FBadge, pingRect, pingCol,
+                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+
+                int stabW = S(58);
+                Rectangle stabRect = new Rectangle(rr.Right - stabW - S(8), rr.Y + S(21), stabW, S(16));
+                string stabText = (st != null && st.HasData) ? st.FormatStability() : "";
+                if (!string.IsNullOrEmpty(stabText))
+                {
+                    TextRenderer.DrawText(g, stabText, FRowMeta, stabRect, p.TextMuted,
+                        TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                }
+
+                int textX = rr.X + S(26);
+                int textW = Math.Max(S(60), pingRect.Left - textX - S(6));
+                TextRenderer.DrawText(g, name, FRowName,
+                    new Rectangle(textX, rr.Y + S(4), textW, S(19)), p.TextPrimary,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+
+                string meta = "Ещё не проверялась";
+                if (st != null && st.HasData)
+                {
+                    meta = "DS " + (st.DiscordWorking ? "✓" : "✕")
+                        + "  •  Voice " + (st.VoiceTested ? (st.VoiceUdpMs >= 0 ? (st.VoiceUdpMs + " мс") : st.FormatVoice()) : "—")
+                        + "  •  YT " + (st.YouTubeWorking ? "✓" : "✕");
+                }
+                TextRenderer.DrawText(g, meta, FRowMeta,
+                    new Rectangle(textX, rr.Y + S(22), textW, S(16)), p.TextSecondary,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+            }
+
+            if (scroll.HasScrollbar)
+                scroll.DrawScrollbar(g, listCanvas.ClientSize.Width, listCanvas.ClientSize.Height, dpiScale, p);
+        }
+
+        public void ShowAtAnchor(Control anchor)
+        {
+            if (anchor == null || anchor.IsDisposed) return;
+            Rectangle wa = Screen.FromControl(anchor).WorkingArea;
+            Point below = anchor.PointToScreen(new Point(0, anchor.Height + S(4)));
+            int x = Math.Max(wa.Left + S(6), Math.Min(below.X, wa.Right - Width - S(6)));
+            int y = below.Y;
+            if (y + Height > wa.Bottom - S(6))
+            {
+                Point above = anchor.PointToScreen(new Point(0, -Height - S(4)));
+                if (above.Y >= wa.Top + S(6)) y = above.Y;
+                else y = Math.Max(wa.Top + S(6), wa.Bottom - Height - S(6));
+            }
+            Location = new Point(x, y);
+            Show();
+            SyncScrollBounds();
+            if (txtSearch != null && !txtSearch.IsDisposed) txtSearch.Focus();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                animTimer.Stop();
+                animTimer.Dispose();
+            }
+            base.Dispose(disposing);
         }
     }
 }

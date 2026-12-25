@@ -168,7 +168,8 @@ namespace ZapretManager
                 {
                     Subscriber sub = snapshot[i];
                     if (sub.Removed) continue;
-                    if (nowMs - sub.LastTickMs < sub.IntervalMs - 0.35) continue;
+                    double tol = Math.Min(1.2, sub.IntervalMs * 0.12);
+                    if (nowMs - sub.LastTickMs < sub.IntervalMs - tol) continue;
 
                     Control tgt = sub.Target;
                     if (tgt == null || tgt.IsDisposed || !tgt.IsHandleCreated)
@@ -177,7 +178,7 @@ namespace ZapretManager
                     if (Interlocked.CompareExchange(ref sub.InFlight, 1, 0) != 0)
                         continue;
 
-                    sub.LastTickMs = nowMs;
+                    sub.LastTickMs = (nowMs - sub.LastTickMs > sub.IntervalMs * 2.0) ? nowMs : (sub.LastTickMs + sub.IntervalMs);
                     Subscriber captured = sub;
                     try
                     {
@@ -207,9 +208,10 @@ namespace ZapretManager
                     nextWakeMs = afterMs + minPeriodMs;
 
                 double remainMs = nextWakeMs - afterMs;
-                int sleepMs = (int)Math.Floor(remainMs);
-                if (sleepMs >= 1)
-                    Thread.Sleep(sleepMs);
+                if (remainMs > 2.2)
+                    Thread.Sleep((int)Math.Floor(remainMs - 2.0));
+                else if (remainMs > 0.2)
+                    Thread.Sleep(0);
                 else
                     Thread.Yield();
             }
